@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import type { ChannelDto, ChatEventDto, IdeaDto, MessageDto, ProjectDto } from "@collective/contracts";
 import { api, type BoardDto } from "./api.js";
+import { Dashboard } from "./Dashboard.js";
 
 export function App() {
   const [channels, setChannels] = useState<ChannelDto[]>([]);
@@ -12,6 +13,12 @@ export function App() {
   const [ideaTitle, setIdeaTitle] = useState("");
   const [ideaDesc, setIdeaDesc] = useState("");
   const [board, setBoard] = useState<BoardDto | null>(null);
+  const [view, setView] = useState<"chat" | "dashboard">("dashboard");
+
+  const tabStyle = (active: boolean): CSSProperties => ({
+    padding: "6px 14px", borderRadius: 6, border: "1px solid " + (active ? "#4f46e5" : "#ccc"),
+    background: active ? "#eef2ff" : "#fff", cursor: "pointer", fontWeight: active ? 600 : 400,
+  });
 
   useEffect(() => { api.channels().then(setChannels).catch(console.error); }, []);
   useEffect(() => { api.projects().then(setProjects).catch(console.error); }, []);
@@ -49,7 +56,16 @@ export function App() {
   const activeChannel = channels.find((c) => c.id === active);
 
   return (
-    <div style={{ display: "flex", height: "100vh", fontFamily: "system-ui, sans-serif" }}>
+    <div style={{ display: "flex", flexDirection: "column", height: "100vh", fontFamily: "system-ui, sans-serif" }}>
+      <nav style={{ display: "flex", gap: 8, padding: "8px 12px", borderBottom: "1px solid #ddd", background: "#fff", flexShrink: 0 }}>
+        <button onClick={() => setView("chat")} style={tabStyle(view === "chat")}>Chat</button>
+        <button onClick={() => setView("dashboard")} style={tabStyle(view === "dashboard")}>Dashboard</button>
+        <span style={{ marginLeft: "auto", color: "#888", fontSize: 12, alignSelf: "center" }}>The Collective</span>
+      </nav>
+      {view === "dashboard" ? (
+        <div style={{ flex: 1, minHeight: 0 }}><Dashboard /></div>
+      ) : (
+        <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
       <aside style={{ width: 220, borderRight: "1px solid #ddd", padding: 12, background: "#fafafa" }}>
         <h2 style={{ fontSize: 15, marginTop: 0 }}>Channels</h2>
         <ul style={{ listStyle: "none", padding: 0 }}>
@@ -121,6 +137,8 @@ export function App() {
           </div>
         ))}
       </aside>
+        </div>
+      )}
     </div>
   );
 }

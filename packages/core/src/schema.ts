@@ -52,4 +52,22 @@ export const SCHEMA_SQL = [
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    identity TEXT NOT NULL,
+    role TEXT NOT NULL,
+    token TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER
+  )`,
+  `CREATE TABLE IF NOT EXISTS activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_id INTEGER NOT NULL,
+    actor_email TEXT,
+    actor_role TEXT,
+    action TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  )`,
 ];

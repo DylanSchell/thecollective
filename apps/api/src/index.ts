@@ -13,6 +13,7 @@ import { TOOLS, callTool } from "@collective/mcp";
 import * as issues from "@collective/issues";
 import { gitHostFromEnv } from "@collective/gitproviders";
 import { roleSystemPrompt } from "@collective/agentkit";
+import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, logActivity } from "@collective/core";
 import type { Role } from "@collective/core";
 import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput } from "@collective/contracts";
 
@@ -21,13 +22,32 @@ app.use("*", cors());
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
 
 // ---------- Agent sessions (identity -> role -> tools) ----------
-interface Session { userId: number; role: Role; }
+interface Session { userId: number; role: Role; email: string | null; name: string; }
 const SESSIONS = new Map<string, Session>(); // token -> session
 
 function bearer(c: Context): Session | null {
   const auth = c.req.header("Authorization");
   const token = auth?.replace(/^Bearer\s+/i, "");
   return token ? SESSIONS.get(token) ?? null : null;
+}
+
+function summarizeTool(name: string, args: Record<string, unknown> | undefined): string {
+  const a = args ?? {};
+  switch (name) {
+    case "post_message": return "posted a message to channel #" + a.channelId;
+    case "list_messages": return "read messages in channel #" + a.channelId;
+    case "update_issue_status": return "moved issue #" + a.issueId + " to " + a.status;
+    case "create_issue": return "created issue \"" + a.title + "\"";
+    case "assign_issue": return "assigned issue #" + a.issueId + " to user " + a.assigneeId;
+    case "create_project": return "created project \"" + a.name + "\"";
+    case "create_idea": return "seeded idea \"" + a.title + "\"";
+    case "list_issues": return "listed issues" + (a.projectId ? " for project " + a.projectId : "");
+    case "list_board": return "viewed the board";
+    case "list_projects": return "listed projects";
+    case "list_channels": return "listed channels";
+    case "list_ideas": return "listed ideas";
+    default: return name;
+  }
 }
 
 app.get("/health", (c) => c.json({ ok: true, service: "thecollective" }));
@@ -111,7 +131,9 @@ app.post("/api/agent/session", zValidator("json", z.object({ identity: z.string(
   if (!user) return c.json({ error: "unknown identity: " + identity }, 404);
   const role = user.role as Role;
   const token = randomUUID();
-  SESSIONS.set(token, { userId: user.id, role });
+  SESSIONS.set(token, { userId: user.id, role, email: user.email, name: user.name });
+  startSession(db, { identity, role, token });
+  logActivity(db, { actorId: user.id, actorEmail: user.email, actorRole: role, action: "session.start", summary: user.name + " connected as " + role });
   return c.json({
     token,
     identity,
@@ -145,14 +167,35 @@ app.post("/api/agent/tool", zValidator("json", z.object({ name: z.string().min(1
   if (!s) return c.json({ error: "unauthorized" }, 401);
   const { name, args } = c.req.valid("json");
   const result = await callTool(name, args ?? {}, { db, actorId: s.userId, actorRole: s.role });
+  logActivity(db, { actorId: s.userId, actorEmail: s.email, actorRole: s.role, action: name, summary: summarizeTool(name, args) });
   return c.json({ name, result });
 });
 
 app.post("/api/agent/session/end", (c) => {
   const auth = c.req.header("Authorization");
   const token = auth?.replace(/^Bearer\s+/i, "");
-  if (token) SESSIONS.delete(token);
+  if (token) {
+    const sess = SESSIONS.get(token);
+    SESSIONS.delete(token);
+    endSessionByToken(db, token);
+    if (sess) logActivity(db, { actorId: sess.userId, actorEmail: sess.email, actorRole: sess.role, action: "session.end", summary: "disconnected" });
+  }
   return c.json({ ok: true });
+});
+
+// ---------- Dashboard / observability ----------
+app.get("/api/agents", (c) => c.json(listUsers(db)));
+app.get("/api/activity", (c) => c.json(listActivity(db, Number(c.req.query("limit") ?? 50))));
+app.get("/api/sessions", (c) => c.json(listSessions(db, Number(c.req.query("limit") ?? 30), c.req.query("active") === "1")));
+app.get("/api/dashboard", (c) => {
+  const counts = getCounts(db);
+  const activeSessions = listSessions(db, 30, true);
+  const recentActivity = listActivity(db, 30);
+  const recentMessages = db.query<{ id: number; channel: string; author: string; body: string; created_at: number }>(
+    "SELECT m.id, ch.name AS channel, u.name AS author, m.body, m.created_at FROM messages m JOIN channels ch ON ch.id=m.channel_id JOIN users u ON u.id=m.author_id ORDER BY m.created_at DESC LIMIT 12",
+  );
+  const pendingWork = (ROLES as Role[]).map((role) => ({ role, count: projects.getPendingWork(db, role).length }));
+  return c.json({ counts, activeSessions, recentActivity, recentMessages, pendingWork });
 });
 
 // ---------- Realtime chat ----------
