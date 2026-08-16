@@ -38,12 +38,14 @@ const piHome = join(tmpdir(), "collective-pi-agent-" + process.pid);
 mkdirSync(piHome, { recursive: true });
 
 console.log("--- invoking pi ---");
-const pi = spawn("pi", [
-  "-e", EXTENSION,
-  "--system-prompt", session.systemPrompt ?? "",
-  "-p", instruction,
-  "--no-session",
-], {
+const piArgs = ["-e", EXTENSION, "--system-prompt", session.systemPrompt ?? "", "-p", instruction, "--no-session"];
+if (process.env.PI_PROVIDER) { piArgs.push("--provider", process.env.PI_PROVIDER); }
+if (process.env.PI_MODEL) { piArgs.push("--model", process.env.PI_MODEL); }
+if (process.env.PI_API_KEY) { piArgs.push("--api-key", process.env.PI_API_KEY); }
+if (piArgs.some((x) => x.startsWith("--provider") || x.startsWith("--model"))) {
+  console.log("pi provider:", process.env.PI_PROVIDER ?? "(pi default)", "| model:", process.env.PI_MODEL ?? "(pi default)");
+}
+const pi = spawn("pi", piArgs, {
   stdio: "inherit",
   env: {
     ...process.env,
