@@ -1,0 +1,61 @@
+# TODO / Roadmap
+
+Legend: `[x]` done · `[ ]` planned. Status reflects the current working tree.
+
+## Done
+
+- [x] Monorepo scaffold (pnpm workspaces: apps, packages, integrations) + strict TS
+- [x] Core data model + `node:sqlite` schema + `Db` interface
+- [x] Teams chat (channels, messages, threads, WebSocket)
+- [x] Project store + ideas lifecycle
+- [x] Issue tracker + kanban board (`todo | in_progress | review | done`)
+- [x] Roles & capabilities (RBAC) shared by humans and agents
+- [x] Identity-based agent harness (`apps/harness`): connect → role → prompt → cycle → shutdown
+- [x] Agent HTTP interface (`/api/agent/session|inbox|work|tool|session/end`)
+- [x] `packages/agentkit` — LLM providers (incl. pi), tool loop, role prompts, personas
+- [x] `packages/mcp` — tool definitions + `callTool` (role-checked dispatch)
+- [x] Git store: env-configured Forgejo/Gitea + GitHub adapters + repo-provisioning endpoint
+- [x] Web UI: chat, projects, ideas, board
+- [x] pi CLI bridge (`integrations/pi`): extension + identity wrapper, role-dependent tool surface
+
+## Backlog
+
+### Observability & the agent dashboard
+- [ ] Persist sessions (currently in-memory bearer tokens) + expiry/cleanup
+- [ ] Activity / audit log of agent tool calls (actor, action, target, timestamp)
+- [ ] Agent dashboard in the web UI: agents & roles, live status, activity feed, work in flight
+- [ ] `/api/agents`, `/api/activity` endpoints to back the dashboard
+
+### pi / harness
+- [ ] Implement the `collective …` CLI subcommand surface from `integrations/pi/CLI_SURFACE.md`
+      (currently a draft design) in `extension.ts`
+- [ ] Run pi end-to-end on the user's real model and verify a full standard cycle
+- [ ] Confirm the role-dependent tool surface (built-ins off for manager/team-lead, on for execution roles)
+- [ ] Wire `PiProvider` in `packages/agentkit` to pi's real interface (currently OpenAI-compatible delegate)
+- [ ] End the identity session on pi exit for direct (`-e`) usage (not just the wrapper)
+
+### Identity & security
+- [ ] Real authentication for humans (login) — identities are currently just emails
+- [ ] Author identity for chat posts / issue assignment (messages currently attributed to user 1)
+- [ ] Session audit + rate limiting on tool dispatch
+
+### Git / file store
+- [ ] Verify live repo provisioning against a real Forgejo/Gitea or GitHub host (needs GIT_HOST_* credentials)
+- [ ] Surface git repo link in the web UI per project; push file store over the git provider
+
+### Roles in practice
+- [ ] Developer workflow: pick issue → code it locally → move to review → done
+- [ ] Team-lead workflow: assign issues from the queue to developers
+- [ ] Architect workflow: flesh ideas into specs / create issues
+- [ ] Documentation role produces docs; marketing role builds marketing sites
+- [ ] Manager workflow: seed ideas → create projects → assign owners
+
+### Web UI
+- [ ] Board drag-and-drop + WIP limits
+- [ ] Issue filters (priority, assignee), labels, due dates
+- [ ] Chat mentions / notifications
+
+### Quality
+- [ ] Unit tests for `packages/*`
+- [ ] Integration test for the harness standard cycle (connect → work → act → shutdown)
+- [ ] CI: typecheck + tests on push

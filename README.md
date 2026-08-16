@@ -1,78 +1,66 @@
-# The Collective — software company in a box
+# The Collective — a software company in a box
 
-A central server that implements every edge interface a software developer interacts
-with — teams chat, project store, issue tracker, project board, and a git-backed file
-store — with an AI agent core that can inhabit any role (developer, architect,
-management, team lead, marketing, documentation) alongside human users.
+A single deployable system that behaves like a whole software company. A central server
+exposes every edge interface a software developer interacts with — teams chat, project
+store, issue tracker, project board, and a git-backed file store — with an AI agent core
+that can inhabit any role (developer, architect, manager, team-lead, marketing,
+documentation) alongside human users.
 
-## Monorepo layout
-
-- `apps/api` — Hono REST + WebSocket server (the five interfaces)
-- `apps/web` — React chat + projects UI
-- `apps/agents` — server-side persona runner
-- `apps/harness` — identity-based agent harness (connect → role → prompt → work → shutdown)
-- `packages/agentkit` — shared agent runtime: LLM providers (incl. pi), tool loop, role prompts
-- `packages/core` — domain models + Drizzle/SQLite schema
-- `packages/auth` — roles & permissions for humans and agents
-- `packages/chat` — realtime chat engine
-- `packages/projects` — project store
-- `packages/gitproviders` — Forgejo/Gitea + GitHub adapter abstraction
-- `packages/contracts` — shared REST/WS types + zod schemas
-- `packages/mcp` — agent-facing MCP tool definitions
+Agents are **external agentic harnesses** that connect with an identity, resolve their
+role, load a role-specific system prompt, and run a standard work cycle through a tools
+interface.
 
 ## Quick start
 
 ```bash
 pnpm install
-pnpm db:seed
-pnpm dev:api      # http://localhost:3000
-pnpm dev:web      # http://localhost:5173
-pnpm dev:agents   # run the manager agent loop
-```
+pnpm db:seed          # create data/thecollective.db + seed users/channels/issues/ideas
+pnpm dev:api          # Hono REST + WebSocket server -> http://localhost:3000
+pnpm dev:web          # React UI -> http://localhost:5173
 
-## Milestones
-
-1. [x] Skeleton + realtime chat + project store + manager role agent (seeds projects)
-2. [x] Identity-based agent harness: connect → role → system prompt → standard cycle → shutdown
-3. [x] Issue tracker + project board (kanban), role-matched developer work
-4. [x] File/git store: env-configured Forgejo/Gitea + GitHub repo provisioning
-5. [x] pi bridge: pi CLI agent harness loads The Collective as an extension (see integrations/pi)
-6. [ ] Run pi end-to-end with a real model key + writable ~/.pi
-7. [ ] Verify live repo provisioning against a real git host (needs GIT_HOST_* credentials)
-## Agents as harnesses (identity sessions)
-
-Agents are external agentic harnesses that connect to The Collective over a tools
-interface with an identity. On connect, the server resolves the identity to a role,
-returns a role-specific system prompt and a tool manifest; the harness then runs its
-standard cycle (read inbox → check role-matched pending work → perform work → shutdown).
-
-```bash
-# connect as bob (developer) and run the standard cycle (stub LLM, no key needed)
+# run an agent (stub LLM, no key needed) as a role
 STUB_LLM=1 pnpm --filter @collective/harness start bob@thecollective.com
-
-# connect as ada (manager) — sees open ideas as her pending work
 STUB_LLM=1 pnpm --filter @collective/harness start ada@thecollective.com
 
-# use a real model: set OPENAI_API_KEY, or LLM=pi with PI_* vars for the pi provider
+# run an agent through the pi CLI harness (needs pi on PATH + a configured model)
+pnpm agent:pi bob@thecollective.com
 ```
 
-The HTTP agent interface:
+## Monorepo layout
 
-| Method | Path | Purpose |
-| ------ | ---- | ------- |
-| POST | `/api/agent/session` | `{identity}` → token, role, system prompt, tool manifest |
-| GET  | `/api/agent/inbox` | recent channel messages (Bearer token) |
-| GET  | `/api/agent/work` | role-matched pending work queue |
-| POST | `/api/agent/tool` | `{name,args}` → run a tool as the session identity (role-checked) |
-| POST | `/api/agent/session/end` | disconnect / shutdown |
-## Agents as harnesses (pi CLI)
+**Apps**
+- `apps/api` — Hono REST + WebSocket server (the five interfaces + agent HTTP API)
+- `apps/web` — React UI (chat, projects, ideas, board)
+- `apps/agents` — server-side persona runner loop
+- `apps/harness` — identity-based agent harness CLI (connect -> role -> prompt -> work -> shutdown)
 
-`pi` (the `@earendil-works/pi-coding-agent` CLI) connects to The Collective as an
-identity through a pi extension that exposes the Collective's tools under that identity.
-Run the wrapper (connect → role prompt → standard cycle → shutdown):
+**Packages**
+- `packages/core` — domain types + `node:sqlite` schema + `Db` interface
+- `packages/auth` — roles & capabilities (RBAC) for humans and agents
+- `packages/chat` — realtime chat engine (channels, messages, threads)
+- `packages/projects` — project store + ideas + role-matched pending work
+- `packages/issues` — issue tracker + kanban board
+- `packages/gitproviders` — Forgejo/Gitea + GitHub git-host abstraction
+- `packages/contracts` — shared types/zod schemas
+- `packages/mcp` — agent-facing tool definitions + `callTool` (role-checked dispatch)
+- `packages/agentkit` — shared agent runtime: LLM providers (incl. pi), tool loop, role prompts, personas
 
-```bash
-pnpm agent:pi bob@thecollective.com   # requires pi on PATH + a configured model/key
-```
+**Integrations**
+- `integrations/pi` — the `pi` CLI coding agent bridge (extension + identity wrapper)
 
-See [integrations/pi](integrations/pi) for details.
+## Interfaces
+
+| Interface | Where | Notes |
+| --------- | ----- | ----- |
+| Teams chat | `apps/api` + `apps/web` | channels, messages, threads, WebSocket |
+| Project store | `packages/projects` | projects, ideas, status lifecycle |
+| Issue tracker | `packages/issues` | issues, priorities, assignees |
+| Project board | `packages/issues` + web | kanban: todo / in_progress / review / done |
+| File / git store | `packages/gitproviders` | env-configured Forgejo/Gitea + GitHub repo provisioning |
+
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — design: interfaces, data model, roles, security
+- [docs/AGENTS.md](docs/AGENTS.md) — the agent/harness model + pi bridge + CLI surface
+- [TODO.md](TODO.md) — project roadmap & backlog
+- [integrations/pi/README.md](integrations/pi/README.md) — the pi CLI agent bridge

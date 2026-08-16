@@ -24,11 +24,21 @@ console.log("inbox:", inbox.length, "messages | pending work:", work.length, "it
 
 const sessionFile = writeSession(session);
 
-const BRIDGE_GUIDANCE =
-  "\n\nIMPORTANT — You are connected to The Collective as a remote agent through its tools interface. " +
-  "Do NOT inspect or edit the local filesystem, and do not use local coding or bash tools. " +
-  "All of your work happens through the Collective tools provided to you (list_issues, update_issue_status, " +
-  "post_message, list_projects, list_board, etc.). Use those tools to read your work, act on it, and report back.";
+// Role-dependent tool surface:
+//  - coordination-only roles (manager, team-lead) act purely through the Collective's tools
+//  - execution roles (developer, architect, marketing, documentation) also keep pi's local
+//    coding tools (read/bash/edit/write) so they can write code/sites/docs in the repo
+const COORDINATION_ONLY = new Set(["manager", "team-lead"]);
+const coordinationOnly = COORDINATION_ONLY.has(session.role);
+const BRIDGE_GUIDANCE = coordinationOnly
+  ? "\n\nIMPORTANT — You are connected to The Collective as a remote coordination agent through its tools interface. " +
+    "Operate ONLY through the Collective tools provided to you (list_issues, update_issue_status, post_message, " +
+    "list_projects, list_board, list_ideas, etc.). Do not use local coding or bash tools. " +
+    "Read your work, act on it, and report back — all through those tools."
+  : "\n\nIMPORTANT — You are connected to The Collective as an agent. Use your local coding tools " +
+    "(read/bash/edit/write) to do hands-on work in the repository when needed, and use the Collective tools " +
+    "(list_issues, update_issue_status, post_message, list_projects, list_board, etc.) to read your assigned " +
+    "work, coordinate with the team, and report back on what you did.";
 
 const systemPrompt = (session.systemPrompt ?? "") + BRIDGE_GUIDANCE;
 
@@ -44,14 +54,18 @@ const instruction =
 // user's model setup and make pi fall back to its default (credit-based) provider.
 console.log("--- invoking pi ---");
 const piArgs = ["-e", EXTENSION, "--system-prompt", systemPrompt, "-p", instruction, "--no-session"];
-// Agents act on The Collective through its tools; disable pi's local read/bash/edit/write
-// so pi must use the Collective extension tools. Opt out with PI_BUILTIN_TOOLS=1.
-if (process.env.PI_BUILTIN_TOOLS !== "1") piArgs.push("--no-builtin-tools");
+// coordination roles: disable pi's local read/bash/edit/write so pi must use the
+// Collective tools (opt out with PI_BUILTIN_TOOLS=1)
+if (coordinationOnly) {
+  if (process.env.PI_BUILTIN_TOOLS !== "1") piArgs.push("--no-builtin-tools");
+} else if (process.env.PI_BUILTIN_TOOLS === "0") {
+  piArgs.push("--no-builtin-tools");
+}
 if (process.env.PI_PROVIDER) { piArgs.push("--provider", process.env.PI_PROVIDER); }
 if (process.env.PI_MODEL) { piArgs.push("--model", process.env.PI_MODEL); }
 if (process.env.PI_API_KEY) { piArgs.push("--api-key", process.env.PI_API_KEY); }
 if (piArgs.some((x) => x.startsWith("--provider") || x.startsWith("--model"))) {
-  console.log("pi provider:", process.env.PI_PROVIDER ?? "(pi default)", "| model:", process.env.PI_MODEL ?? "(pi default)");
+  console.log("pi provider:", process.env.PI_PROVIDER ?? "(pi default)", "| model:", process.env.PI_MODEL ?? "(pi default)", "| builtin tools:", coordinationOnly ? "off (coordination role)" : "on");
 }
 const pi = spawn("pi", piArgs, {
   stdio: "inherit",
