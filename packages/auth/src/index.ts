@@ -1,0 +1,41 @@
+import type { Role } from "@collective/core";
+
+/** Capabilities are coarse, product-level permissions shared by humans and agents. */
+export type Capability =
+  | "ideas.seed"        // management: seed new ideas
+  | "ideas.flesh"       // architect: expand an idea into a spec
+  | "projects.create"
+  | "projects.assign"   // management/team-lead: assign agents to projects
+  | "projects.list"
+  | "chat.read"
+  | "chat.post"
+  | "tasks.assign"      // team-lead: divvy up work for developers
+  | "docs.write"
+  | "marketing.build";
+
+export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
+  manager:        ["ideas.seed", "projects.create", "projects.assign", "projects.list", "chat.read", "chat.post"],
+  "team-lead":    ["projects.list", "tasks.assign", "chat.read", "chat.post"],
+  architect:      ["ideas.flesh", "projects.list", "chat.read", "chat.post", "docs.write"],
+  developer:      ["projects.list", "chat.read", "chat.post"],
+  marketing:      ["projects.list", "chat.read", "chat.post", "marketing.build"],
+  documentation:  ["projects.list", "chat.read", "chat.post", "docs.write"],
+};
+
+export function can(role: Role, cap: Capability): boolean {
+  return ROLE_CAPABILITIES[role].includes(cap);
+}
+
+export class PermissionError extends Error {
+  constructor(role: Role, cap: Capability) {
+    super(`Role "${role}" is not permitted to "${cap}"`);
+    this.name = "PermissionError";
+  }
+}
+
+/** Throws unless the given role may perform the capability. */
+export function assertCan(role: Role, cap: Capability): void {
+  if (!can(role, cap)) throw new PermissionError(role, cap);
+}
+
+export const ROLES = Object.keys(ROLE_CAPABILITIES) as Role[];

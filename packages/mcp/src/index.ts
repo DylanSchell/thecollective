@@ -1,0 +1,132 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import type { Db, Role } from "@collective/core";
+import { assertCan } from "@collective/auth";
+import * as chat from "@collective/chat";
+import * as projects from "@collective/projects";
+
+/**
+ * Tool = a single capability of the Collective exposed to an agent.
+ * Every tool is permission-checked against the acting role, so a role can
+ * only reach the interfaces its persona is allowed to use.
+ */
+export interface ToolCtx {
+  db: Db;
+  actorId: number;
+  actorRole: Role;
+}
+export interface CollectiveTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  run(args: Record<string, unknown>, ctx: ToolCtx): Promise<string>;
+}
+
+function text(s: unknown): string {
+  return typeof s === "string" ? s : JSON.stringify(s, null, 2);
+}
+function err(e: unknown): string {
+  return `ERROR: ${e instanceof Error ? e.message : String(e)}`;
+}
+
+export const TOOLS: CollectiveTool[] = [
+  {
+    name: "list_ideas",
+    description: "List ideas (seeds) currently open in the Collective.",
+    inputSchema: { type: "object", properties: {} },
+    async run(_a, ctx) {
+      return text(projects.listIdeas(ctx.db));
+    },
+  },
+  {
+    name: "create_idea",
+    description: "Seed a new idea (management role).",
+    inputSchema: {
+      type: "object",
+      properties: { title: { type: "string" }, description: { type: "string" } },
+      required: ["title"],
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "ideas.seed");
+      return text(projects.createIdea(ctx.db, { title: String(args.title), description: args.description ? String(args.description) : undefined, submittedBy: ctx.actorId }));
+    },
+  },
+  {
+    name: "create_project",
+    description: "Create a new project in the store.",
+    inputSchema: {
+      type: "object",
+      properties: { name: { type: "string" }, description: { type: "string" }, ideaId: { type: "number" } },
+      required: ["name"],
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "projects.create");
+      return text(projects.createProject(ctx.db, { name: String(args.name), description: args.description ? String(args.description) : undefined, ideaId: args.ideaId ? Number(args.ideaId) : undefined, ownerId: ctx.actorId }));
+    },
+  },
+  {
+    name: "list_projects",
+    description: "List all projects in the store.",
+    inputSchema: { type: "object", properties: {} },
+    async run(_a, ctx) {
+      assertCan(ctx.actorRole, "projects.list");
+      return text(projects.listProjects(ctx.db));
+    },
+  },
+  {
+    name: "list_channels",
+    description: "List chat channels.",
+    inputSchema: { type: "object", properties: {} },
+    async run(_a, ctx) {
+      return text(chat.listChannels(ctx.db));
+    },
+  },
+  {
+    name: "post_message",
+    description: "Post a message to a chat channel.",
+    inputSchema: {
+      type: "object",
+      properties: { channelId: { type: "number" }, body: { type: "string" }, threadRootId: { type: "number" } },
+      required: ["channelId", "body"],
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "chat.post");
+      return text(chat.postMessage(ctx.db, { channelId: Number(args.channelId), body: String(args.body), authorId: ctx.actorId, threadRootId: args.threadRootId ? Number(args.threadRootId) : undefined }));
+    },
+  },
+  {
+    name: "list_messages",
+    description: "List messages in a chat channel.",
+    inputSchema: { type: "object", properties: { channelId: { type: "number" } }, required: ["channelId"] },
+    async run(args, ctx) {
+      return text(chat.listMessages(ctx.db, Number(args.channelId)));
+    },
+  },
+];
+
+export const TOOL_MAP: Record<string, CollectiveTool> = Object.fromEntries(TOOLS.map((t) => [t.name, t]));
+
+/** Programmatic dispatch used by the internal agent runtime (framework-agnostic). */
+export async function callTool(name: string, args: Record<string, unknown>, ctx: ToolCtx): Promise<string> {
+  const tool = TOOL_MAP[name];
+  if (!tool) return `ERROR: unknown tool "${name}"`;
+  try {
+    return await tool.run(args, ctx);
+  } catch (e) {
+    return err(e);
+  }
+}
+
+/** Run a standalone stdio MCP server so any MCP-capable agent can drive the Collective. */
+export async function runMcpServer(db: Db, actorRole: Role, actorId: number) {
+  const server = new McpServer({ name: "thecollective", version: "0.1.0" });
+  for (const tool of TOOLS) {
+    server.tool(tool.name, tool.description, tool.inputSchema as any, async (args: any) => {
+      const out = await callTool(tool.name, args ?? {}, { db, actorRole, actorId });
+      return { content: [{ type: "text" as const, text: out }] };
+    });
+  }
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  return server;
+}

@@ -1,0 +1,24 @@
+export interface User {
+  id: number; name: string; role: string; kind: "human" | "agent"; created_at: number;
+}
+export interface Channel {
+  id: number; name: string; kind: "team" | "direct"; created_at: number;
+}
+export interface Message {
+  id: number; channel_id: number; author_id: number; body: string;
+  thread_root_id: number | null; created_at: number;
+}
+export interface Idea {
+  id: number; title: string; description: string; submitted_by: number | null;
+  status: string; created_at: number;
+}
+export interface Project {
+  id: number; name: string; description: string; status: string;
+  owner_id: number | null; idea_id: number | null;
+  git_host: string | null; git_repo: string | null;
+  created_at: number; updated_at: number;
+}
+export type Role =
+  | "manager" | "team-lead" | "architect" | "developer"
+  | "marketing" | "documentation";
+export type ProjectStatus = "idea" | "spec" | "in_progress" | "shipped";

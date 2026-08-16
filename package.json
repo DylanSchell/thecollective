@@ -1,0 +1,19 @@
+{
+  "name": "thecollective",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.0",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "pnpm -r build",
+    "dev:api": "pnpm --filter @collective/api dev",
+    "dev:web": "pnpm --filter @collective/web dev",
+    "dev:agents": "pnpm --filter @collective/agents dev",
+    "db:seed": "pnpm --filter @collective/api seed",
+    "test": "pnpm -r test"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "@types/node": "^22.0.0"
+  }
+}
