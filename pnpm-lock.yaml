@@ -17,6 +17,9 @@ importers:
 
   apps/agents:
     dependencies:
+      '@collective/agentkit':
+        specifier: workspace:*
+        version: link:../../packages/agentkit
       '@collective/chat':
         specifier: workspace:*
         version: link:../../packages/chat
@@ -39,6 +42,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@collective/agentkit':
+        specifier: workspace:*
+        version: link:../../packages/agentkit
       '@collective/auth':
         specifier: workspace:*
         version: link:../../packages/auth
@@ -69,6 +75,22 @@ importers:
       hono:
         specifier: ^4.6.0
         version: 4.13.2
+      zod:
+        specifier: ^3.23.8
+        version: 3.25.76
+    devDependencies:
+      tsx:
+        specifier: ^4.19.0
+        version: 4.23.12
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
+
+  apps/harness:
+    dependencies:
+      '@collective/agentkit':
+        specifier: workspace:*
+        version: link:../../packages/agentkit
     devDependencies:
       tsx:
         specifier: ^4.19.0
@@ -104,6 +126,22 @@ importers:
       vite:
         specifier: ^5.4.0
         version: 5.4.21(@types/node@22.20.1)
+
+  packages/agentkit:
+    dependencies:
+      '@collective/auth':
+        specifier: workspace:*
+        version: link:../auth
+      '@collective/core':
+        specifier: workspace:*
+        version: link:../core
+      '@collective/mcp':
+        specifier: workspace:*
+        version: link:../mcp
+    devDependencies:
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
 
   packages/auth:
     dependencies:

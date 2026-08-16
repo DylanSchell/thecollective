@@ -1,5 +1,5 @@
 export interface User {
-  id: number; name: string; role: string; kind: "human" | "agent"; created_at: number;
+  id: number; name: string; email: string | null; role: string; kind: "human" | "agent"; created_at: number;
 }
 export interface Channel {
   id: number; name: string; kind: "team" | "direct"; created_at: number;

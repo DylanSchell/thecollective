@@ -1,4 +1,4 @@
-import type { Db, Idea, Project, ProjectStatus } from "@collective/core";
+import type { Db, Idea, Project, ProjectStatus, Role } from "@collective/core";
 
 export function listIdeas(db: Db): Idea[] {
   return db.query<Idea>("SELECT * FROM ideas ORDER BY created_at DESC");
@@ -46,4 +46,47 @@ export function updateProjectStatus(db: Db, id: number, status: ProjectStatus): 
 export function assignProjectOwner(db: Db, id: number, ownerId: number): Project | undefined {
   db.run("UPDATE projects SET owner_id = ?, updated_at = ? WHERE id = ?", ownerId, Date.now(), id);
   return db.get<Project>("SELECT * FROM projects WHERE id = ?", id);
+}
+export interface WorkItem {
+  kind: "idea" | "project";
+  id: number;
+  title: string;
+  hint: string;
+}
+
+/** Role-matched work queue: what each persona should check when it connects. */
+export function getPendingWork(db: Db, role: Role): WorkItem[] {
+  const projects = listProjects(db);
+  const ideas = listIdeas(db);
+  switch (role) {
+    case "manager":
+      return ideas.filter((i) => i.status === "open").map((i): WorkItem => ({
+        kind: "idea", id: i.id, title: i.title, hint: "Open idea: accept it and seed a project.",
+      }));
+    case "architect": {
+      const specs = ideas.filter((i) => i.status === "accepted").map((i): WorkItem => ({
+        kind: "idea", id: i.id, title: i.title, hint: "Accepted idea: flesh it out into a spec.",
+      }));
+      const ideaStage = projects.filter((p) => p.status === "idea").map((p): WorkItem => ({
+        kind: "project", id: p.id, title: p.name, hint: "Idea-stage project: write the specification.",
+      }));
+      return [...specs, ...ideaStage];
+    }
+    case "team-lead":
+      return projects.filter((p) => p.status === "spec" || p.status === "idea").map((p): WorkItem => ({
+        kind: "project", id: p.id, title: p.name, hint: "Awaiting assignment: divvy up implementation work for developers.",
+      }));
+    case "developer":
+      return projects.filter((p) => p.status === "in_progress" || p.status === "spec").map((p): WorkItem => ({
+        kind: "project", id: p.id, title: p.name, hint: "Implementation task: produce code for this project.",
+      }));
+    case "documentation":
+      return projects.map((p): WorkItem => ({
+        kind: "project", id: p.id, title: p.name, hint: "Write documentation for end users, developers, and agents.",
+      }));
+    case "marketing":
+      return projects.filter((p) => p.status !== "idea").map((p): WorkItem => ({
+        kind: "project", id: p.id, title: p.name, hint: "Market this project / build a landing page.",
+      }));
+  }
 }

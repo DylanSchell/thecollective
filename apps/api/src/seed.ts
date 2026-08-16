@@ -9,18 +9,19 @@ if (existing > 0) {
 }
 
 const now = Date.now();
-const ins = (name: string, role: string, kind: "human" | "agent") => {
+const ins = (name: string, email: string, role: string, kind: "human" | "agent") => {
   const { lastInsertRowid } = db.run(
-    "INSERT INTO users (name, role, kind, created_at) VALUES (?, ?, ?, ?)",
-    name, role, kind, now,
+    "INSERT INTO users (name, email, role, kind, created_at) VALUES (?, ?, ?, ?, ?)",
+    name, email, role, kind, now,
   );
   return lastInsertRowid;
 };
 
-const ada = ins("Ada", "manager", "human");
-const archi = ins("Archi", "architect", "agent");
-const devon = ins("Devon", "developer", "agent");
-const managerBot = ins("ManagerBot", "manager", "agent");
+const ada = ins("Ada", "ada@thecollective.com", "manager", "human");
+const archi = ins("Archi", "archi@thecollective.com", "architect", "agent");
+const devon = ins("Devon", "devon@thecollective.com", "developer", "agent");
+const managerBot = ins("ManagerBot", "managerbot@thecollective.com", "manager", "agent");
+const bob = ins("Bob", "bob@thecollective.com", "developer", "human");
 
 createChannel(db, "general");
 createChannel(db, "management");
@@ -37,4 +38,4 @@ createIdea(db, {
 });
 
 console.log("Seeded: users, channels, ideas.");
-console.log({ ada, archi, devon, managerBot });
+console.log({ ada, archi, devon, managerBot, bob });

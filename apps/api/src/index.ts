@@ -1,17 +1,32 @@
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { zValidator } from "@hono/zod-validator";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { db } from "./db.js";
 import * as chat from "@collective/chat";
 import * as projects from "@collective/projects";
-import { ROLES } from "@collective/auth";
+import { ROLES, ROLE_CAPABILITIES } from "@collective/auth";
+import { TOOLS, callTool } from "@collective/mcp";
+import { roleSystemPrompt } from "@collective/agentkit";
+import type { Role } from "@collective/core";
 import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput } from "@collective/contracts";
 
 const app = new Hono();
 app.use("*", cors());
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
+
+// ---------- Agent sessions (identity -> role -> tools) ----------
+interface Session { userId: number; role: Role; }
+const SESSIONS = new Map<string, Session>(); // token -> session
+
+function bearer(c: Context): Session | null {
+  const auth = c.req.header("Authorization");
+  const token = auth?.replace(/^Bearer\s+/i, "");
+  return token ? SESSIONS.get(token) ?? null : null;
+}
 
 app.get("/health", (c) => c.json({ ok: true, service: "thecollective" }));
 app.get("/api/roles", (c) => c.json(ROLES));
@@ -43,8 +58,60 @@ app.post("/api/channels", zValidator("json", CreateChannelInput), (c) => {
 app.get("/api/channels/:id/messages", (c) => c.json(chat.listMessages(db, Number(c.req.param("id")))));
 app.post("/api/messages", zValidator("json", CreateMessageInput), (c) => {
   const { channelId, body, threadRootId } = c.req.valid("json");
-  // Milestone 1: a single acting human (Ada). Multi-identity auth comes next.
   return c.json(chat.postMessage(db, { channelId, body, authorId: 1, threadRootId }), 201);
+});
+
+// ---------- Agent interface: identity sessions + tools ----------
+app.post("/api/agent/session", zValidator("json", z.object({ identity: z.string().min(1) })), (c) => {
+  const { identity } = c.req.valid("json");
+  const user = db.get<{ id: number; name: string; email: string | null; role: string; kind: string }>(
+    "SELECT * FROM users WHERE email = ? OR name = ?", identity, identity,
+  );
+  if (!user) return c.json({ error: "unknown identity: " + identity }, 404);
+  const role = user.role as Role;
+  const token = randomUUID();
+  SESSIONS.set(token, { userId: user.id, role });
+  return c.json({
+    token,
+    identity,
+    userId: user.id,
+    name: user.name,
+    role,
+    kind: user.kind,
+    systemPrompt: roleSystemPrompt(role),
+    capabilities: ROLE_CAPABILITIES[role],
+    tools: TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
+  });
+});
+
+app.get("/api/agent/inbox", (c) => {
+  const s = bearer(c);
+  if (!s) return c.json({ error: "unauthorized" }, 401);
+  const msgs = db.query<{ id: number; channel_id: number; channel: string; author: string; body: string; created_at: number }>(
+    "SELECT m.id, m.channel_id, ch.name AS channel, u.name AS author, m.body, m.created_at FROM messages m JOIN channels ch ON ch.id = m.channel_id JOIN users u ON u.id = m.author_id ORDER BY m.created_at DESC LIMIT 20",
+  );
+  return c.json(msgs);
+});
+
+app.get("/api/agent/work", (c) => {
+  const s = bearer(c);
+  if (!s) return c.json({ error: "unauthorized" }, 401);
+  return c.json(projects.getPendingWork(db, s.role));
+});
+
+app.post("/api/agent/tool", zValidator("json", z.object({ name: z.string().min(1), args: z.record(z.any()).optional() })), async (c) => {
+  const s = bearer(c);
+  if (!s) return c.json({ error: "unauthorized" }, 401);
+  const { name, args } = c.req.valid("json");
+  const result = await callTool(name, args ?? {}, { db, actorId: s.userId, actorRole: s.role });
+  return c.json({ name, result });
+});
+
+app.post("/api/agent/session/end", (c) => {
+  const auth = c.req.header("Authorization");
+  const token = auth?.replace(/^Bearer\s+/i, "");
+  if (token) SESSIONS.delete(token);
+  return c.json({ ok: true });
 });
 
 // ---------- Realtime chat ----------

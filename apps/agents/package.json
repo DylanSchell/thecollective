@@ -17,6 +17,7 @@
   "dependencies": {
     "@collective/core": "workspace:*",
     "@collective/mcp": "workspace:*",
+    "@collective/agentkit": "workspace:*",
     "@collective/chat": "workspace:*",
     "@collective/projects": "workspace:*"
   },

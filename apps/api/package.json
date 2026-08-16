@@ -18,12 +18,14 @@
     "@collective/chat": "workspace:*",
     "@collective/projects": "workspace:*",
     "@collective/contracts": "workspace:*",
+    "@collective/agentkit": "workspace:*",
     "@collective/auth": "workspace:*",
     "@collective/mcp": "workspace:*",
     "hono": "^4.6.0",
     "@hono/node-server": "^1.13.0",
     "@hono/node-ws": "^1.1.0",
-    "@hono/zod-validator": "^0.4.0"
+    "@hono/zod-validator": "^0.4.0",
+    "zod": "^3.23.8"
   },
   "devDependencies": {
     "tsx": "^4.19.0",
