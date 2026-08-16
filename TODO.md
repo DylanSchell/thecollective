@@ -17,6 +17,7 @@ Legend: `[x]` done · `[ ]` planned. Status reflects the current working tree.
 - [x] Git store: env-configured Forgejo/Gitea + GitHub adapters + repo-provisioning endpoint
 - [x] Web UI: chat, projects, ideas, board
 - [x] pi CLI bridge (`integrations/pi`): extension + identity wrapper, role-dependent tool surface
+- [x] pi agent run end-to-end on the user's local model (llama-swap) — full standard cycle verified, action persisted
 
 ## Backlog
 
@@ -29,8 +30,8 @@ Legend: `[x]` done · `[ ]` planned. Status reflects the current working tree.
 ### pi / harness
 - [ ] Implement the `collective …` CLI subcommand surface from `integrations/pi/CLI_SURFACE.md`
       (currently a draft design) in `extension.ts`
-- [ ] Run pi end-to-end on the user's real model and verify a full standard cycle
-- [ ] Confirm the role-dependent tool surface (built-ins off for manager/team-lead, on for execution roles)
+- [x] Run pi end-to-end on the user's real model and verify a full standard cycle
+- [ ] Confirm the role-dependent tool surface for a coordination role (manager/team-lead; developer path verified)
 - [ ] Wire `PiProvider` in `packages/agentkit` to pi's real interface (currently OpenAI-compatible delegate)
 - [ ] End the identity session on pi exit for direct (`-e`) usage (not just the wrapper)
 
