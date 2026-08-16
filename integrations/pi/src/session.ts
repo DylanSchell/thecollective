@@ -45,6 +45,24 @@ export function writeSession(session: PiSession): string {
   return file;
 }
 
+/** Connect to The Collective as an identity and resolve a session. */
+export async function connectSession(baseUrl: string, identity: string): Promise<PiSession> {
+  const res = await fetch(baseUrl.replace(/\/$/, "") + "/api/agent/session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ identity }),
+  });
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error("connect failed " + res.status + ": " + body);
+  }
+  const data = (await res.json()) as {
+    token: string; role: string; systemPrompt: string;
+    tools: PiSessionTool[];
+  };
+  return { baseUrl, token: data.token, identity, role: data.role, systemPrompt: data.systemPrompt, tools: data.tools };
+}
+
 export function removeSession(file: string): void {
   try { rmSync(file, { force: true }); } catch {}
 }

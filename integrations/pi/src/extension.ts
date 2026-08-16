@@ -46,7 +46,7 @@ export default function collectiveExtension(pi: ExtensionAPI): void {
   if (!session) {
     pi.on("session_start", (_e, ctx) => {
       (ctx.ui as { notify?: (m: string, kind?: string) => void })?.notify?.(
-        "The Collective extension: no session. Set COLLECTIVE_SESSION or COLLECTIVE_TOKEN.", "warning",
+        "The Collective extension has no session. Run the wrapper instead: pnpm agent:pi <identity> (e.g. bob@thecollective.com). Or set COLLECTIVE_BASE_URL + COLLECTIVE_TOKEN for direct use.", "warning",
       );
     });
     return;

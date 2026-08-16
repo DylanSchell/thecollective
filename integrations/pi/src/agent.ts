@@ -3,29 +3,12 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadSession, removeSession, writeSession, type PiSession } from "./session.js";
+import { connectSession, removeSession, writeSession } from "./session.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EXTENSION = join(HERE, "extension.ts");
 const BASE = process.env.DSH_API ?? "http://localhost:3000";
 const identity = process.env.IDENTITY ?? process.argv[2] ?? "bob@thecollective.com";
-
-async function connect(): Promise<PiSession> {
-  const res = await fetch(BASE + "/api/agent/session", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ identity }),
-  });
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error("connect failed " + res.status + ": " + body);
-  }
-  const s = await res.json() as {
-    token: string; role: string; systemPrompt: string;
-    tools: { name: string; description: string; inputSchema: Record<string, unknown> }[];
-  };
-  return { baseUrl: BASE, token: s.token, identity, role: s.role, systemPrompt: s.systemPrompt, tools: s.tools };
-}
 
 async function authed<T>(token: string, path: string): Promise<T> {
   const res = await fetch(BASE + path, { headers: { Authorization: "Bearer " + token } });
@@ -33,7 +16,7 @@ async function authed<T>(token: string, path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-const session = await connect();
+const session = await connectSession(BASE, identity);
 const inbox = await authed<unknown[]>(session.token, "/api/agent/inbox");
 const work = await authed<unknown[]>(session.token, "/api/agent/work");
 
