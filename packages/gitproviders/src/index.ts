@@ -6,6 +6,7 @@ export * from "./types.js";
 export { ForgejoProvider } from "./forgejo.js";
 export { GitHubProvider } from "./github.js";
 export { GitHostError } from "./http.js";
+export * from "./env.js";
 
 export function createGitHostProvider(cfg: GitHostConfig): GitHostProvider {
   switch (cfg.kind) {

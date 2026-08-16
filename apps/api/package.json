@@ -18,6 +18,7 @@
     "@collective/chat": "workspace:*",
     "@collective/projects": "workspace:*",
     "@collective/issues": "workspace:*",
+    "@collective/gitproviders": "workspace:*",
     "@collective/contracts": "workspace:*",
     "@collective/agentkit": "workspace:*",
     "@collective/auth": "workspace:*",

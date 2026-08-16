@@ -57,6 +57,9 @@ importers:
       '@collective/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@collective/gitproviders':
+        specifier: workspace:*
+        version: link:../../packages/gitproviders
       '@collective/issues':
         specifier: workspace:*
         version: link:../../packages/issues

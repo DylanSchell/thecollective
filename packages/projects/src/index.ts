@@ -91,3 +91,7 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
       }));
   }
 }
+export function updateProjectGit(db: Db, id: number, gitHost: string, gitRepo: string): Project | undefined {
+  db.run("UPDATE projects SET git_host = ?, git_repo = ?, updated_at = ? WHERE id = ?", gitHost, gitRepo, Date.now(), id);
+  return db.get<Project>("SELECT * FROM projects WHERE id = ?", id);
+}

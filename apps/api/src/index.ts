@@ -11,6 +11,7 @@ import * as projects from "@collective/projects";
 import { ROLES, ROLE_CAPABILITIES } from "@collective/auth";
 import { TOOLS, callTool } from "@collective/mcp";
 import * as issues from "@collective/issues";
+import { gitHostFromEnv } from "@collective/gitproviders";
 import { roleSystemPrompt } from "@collective/agentkit";
 import type { Role } from "@collective/core";
 import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput } from "@collective/contracts";
@@ -48,6 +49,25 @@ app.get("/api/projects/:id", (c) => {
 app.post("/api/projects", zValidator("json", CreateProjectInput), (c) => {
   const input = c.req.valid("json");
   return c.json(projects.createProject(db, input), 201);
+});
+
+// ---------- File / git store ----------
+// Provision a repository on the configured git host (Forgejo/Gitea or GitHub)
+// and attach it to a project. This is the git-backed file store for specs/docs.
+app.post("/api/projects/:id/git-repo", async (c) => {
+  const project = projects.getProject(db, Number(c.req.param("id")));
+  if (!project) return c.json({ error: "not found" }, 404);
+  const host = gitHostFromEnv();
+  if (!host) {
+    return c.json({ error: "no git host configured", hint: "set GIT_HOST_KIND, GIT_HOST_TOKEN (and GIT_HOST_BASE_URL for forgejo)" }, 400);
+  }
+  try {
+    const repo = await host.createRepo({ name: project.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "project-" + project.id });
+    const updated = projects.updateProjectGit(db, project.id, host.kind, repo.fullName);
+    return c.json({ project: updated, repo });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 502);
+  }
 });
 
 // ---------- Issues + Board ----------
