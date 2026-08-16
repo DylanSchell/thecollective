@@ -1,0 +1,87 @@
+import type { ExtensionAPI, RegisterToolOpts } from "@earendil-works/pi-coding-agent";
+import { loadSession, type PiSessionTool } from "./session.js";
+import { jsonSchemaToTypebox } from "./schema-to-typebox.js";
+
+/**
+ * pi extension: exposes The Collective's tools to the pi CLI agent harness
+ * under an identity. Load it with:
+ *   pi -e integrations/pi/src/extension.ts --system-prompt "<role prompt>" -p "<instruction>"
+ * It reads the identity session from COLLECTIVE_SESSION (a JSON file written by
+ * the wrapper in agent.ts) or from COLLECTIVE_BASE_URL/COLLECTIVE_TOKEN.
+ */
+
+/** Fallback tool manifest when no session manifest is provided. */
+const DEFAULT_TOOLS: PiSessionTool[] = [
+  { name: "list_ideas", description: "List open ideas (seeds) in the Collective.", inputSchema: { type: "object", properties: {} } },
+  { name: "create_idea", description: "Seed a new idea (management role).", inputSchema: { type: "object", properties: { title: { type: "string" }, description: { type: "string" } }, required: ["title"] } },
+  { name: "create_project", description: "Create a new project in the store.", inputSchema: { type: "object", properties: { name: { type: "string" }, description: { type: "string" } }, required: ["name"] } },
+  { name: "list_projects", description: "List all projects.", inputSchema: { type: "object", properties: {} } },
+  { name: "list_channels", description: "List chat channels.", inputSchema: { type: "object", properties: {} } },
+  { name: "list_messages", description: "List messages in a channel.", inputSchema: { type: "object", properties: { channelId: { type: "number" } }, required: ["channelId"] } },
+  { name: "post_message", description: "Post a message to a chat channel.", inputSchema: { type: "object", properties: { channelId: { type: "number" }, body: { type: "string" } }, required: ["channelId", "body"] } },
+  { name: "list_board", description: "List the project board (issues grouped by status).", inputSchema: { type: "object", properties: { projectId: { type: "number" } } } },
+  { name: "list_issues", description: "List issues.", inputSchema: { type: "object", properties: { projectId: { type: "number" }, status: { type: "string" } } } },
+  { name: "create_issue", description: "Create an issue/task.", inputSchema: { type: "object", properties: { title: { type: "string" }, description: { type: "string" }, priority: { type: "string", enum: ["low", "medium", "high", "urgent"] } }, required: ["title"] } },
+  { name: "update_issue_status", description: "Move an issue between board columns.", inputSchema: { type: "object", properties: { issueId: { type: "number" }, status: { type: "string", enum: ["todo", "in_progress", "review", "done"] } }, required: ["issueId", "status"] } },
+  { name: "assign_issue", description: "Assign an issue to a developer by user id.", inputSchema: { type: "object", properties: { issueId: { type: "number" }, assigneeId: { type: "number" } }, required: ["issueId", "assigneeId"] } },
+];
+
+/** Call one Collective tool over the identity-scoped HTTP interface. */
+async function callCollective(baseUrl: string, token: string, name: string, args: Record<string, unknown>): Promise<string> {
+  const res = await fetch(baseUrl.replace(/\/$/, "") + "/api/agent/tool", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+    body: JSON.stringify({ name, args }),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    return "ERROR " + res.status + ": " + body;
+  }
+  const data = (await res.json()) as { result?: string };
+  return data.result ?? "no result";
+}
+
+export default function collectiveExtension(pi: ExtensionAPI): void {
+  const session = loadSession();
+  if (!session) {
+    pi.on("session_start", (_e, ctx) => {
+      (ctx.ui as { notify?: (m: string, kind?: string) => void })?.notify?.(
+        "The Collective extension: no session. Set COLLECTIVE_SESSION or COLLECTIVE_TOKEN.", "warning",
+      );
+    });
+    return;
+  }
+  const baseUrl = session.baseUrl;
+  const token = session.token;
+  const tools = session.tools.length > 0 ? session.tools : DEFAULT_TOOLS;
+
+  for (const tool of tools) {
+    const opts: RegisterToolOpts = {
+      name: tool.name,
+      label: "collective_" + tool.name,
+      description: tool.description + " (The Collective, identity " + session.identity + ")",
+      promptSnippet: "Use " + tool.name + " to act on The Collective as " + session.identity,
+      parameters: jsonSchemaToTypebox(tool.inputSchema),
+      async execute(_toolCallId, params) {
+        const result = await callCollective(baseUrl, token, tool.name, (params ?? {}) as Record<string, unknown>);
+        return { content: [{ type: "text", text: result }], details: { tool: tool.name } };
+      },
+    };
+    pi.registerTool(opts);
+  }
+
+  pi.registerCommand("collective", {
+    description: "Show the current Collective identity session.",
+    handler: (_args, ctx) => {
+      (ctx.ui as { notify?: (m: string, kind?: string) => void })?.notify?.(
+        "Collective: " + session.identity + " (" + session.role + ") @ " + baseUrl, "info",
+      );
+    },
+  });
+
+  pi.on("session_start", (_e, ctx) => {
+    (ctx.ui as { notify?: (m: string, kind?: string) => void })?.notify?.(
+      "Connected to The Collective as " + session.identity + " (" + session.role + "). " + tools.length + " tools registered.", "info",
+    );
+  });
+}

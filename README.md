@@ -36,8 +36,9 @@ pnpm dev:agents   # run the manager agent loop
 2. [x] Identity-based agent harness: connect → role → system prompt → standard cycle → shutdown
 3. [x] Issue tracker + project board (kanban), role-matched developer work
 4. [x] File/git store: env-configured Forgejo/Gitea + GitHub repo provisioning
-5. [ ] Wire the pi provider to Pi's real interface (needs Pi's endpoint/schema)
-6. [ ] Verify live repo provisioning against a real git host (needs GIT_HOST_* credentials)
+5. [x] pi bridge: pi CLI agent harness loads The Collective as an extension (see integrations/pi)
+6. [ ] Run pi end-to-end with a real model key + writable ~/.pi
+7. [ ] Verify live repo provisioning against a real git host (needs GIT_HOST_* credentials)
 ## Agents as harnesses (identity sessions)
 
 Agents are external agentic harnesses that connect to The Collective over a tools
@@ -64,3 +65,14 @@ The HTTP agent interface:
 | GET  | `/api/agent/work` | role-matched pending work queue |
 | POST | `/api/agent/tool` | `{name,args}` → run a tool as the session identity (role-checked) |
 | POST | `/api/agent/session/end` | disconnect / shutdown |
+## Agents as harnesses (pi CLI)
+
+`pi` (the `@earendil-works/pi-coding-agent` CLI) connects to The Collective as an
+identity through a pi extension that exposes the Collective's tools under that identity.
+Run the wrapper (connect → role prompt → standard cycle → shutdown):
+
+```bash
+pnpm agent:pi bob@thecollective.com   # requires pi on PATH + a configured model/key
+```
+
+See [integrations/pi](integrations/pi) for details.

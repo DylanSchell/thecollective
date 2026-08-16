@@ -10,6 +10,7 @@
     "dev:web": "pnpm --filter @collective/web dev",
     "dev:agents": "pnpm --filter @collective/agents dev",
     "db:seed": "pnpm --filter @collective/api seed",
+    "agent:pi": "pnpm --filter @collective/pi-bridge agent",
     "test": "pnpm -r test"
   },
   "devDependencies": {

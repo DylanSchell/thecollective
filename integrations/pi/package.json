@@ -1,0 +1,19 @@
+{
+  "name": "@collective/pi-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "pi CLI agent harness bridge for The Collective (pi extension + identity wrapper)",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "agent": "tsx src/agent.ts"
+  },
+  "dependencies": {
+    "typebox": "^1.3.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
