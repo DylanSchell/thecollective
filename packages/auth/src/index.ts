@@ -10,14 +10,17 @@ export type Capability =
   | "chat.read"
   | "chat.post"
   | "tasks.assign"      // team-lead: divvy up work for developers
+  | "issues.create"
+  | "issues.update"     // move an issue between board columns
+  | "issues.assign"     // assign an issue to a developer
   | "docs.write"
   | "marketing.build";
 
 export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
-  manager:        ["ideas.seed", "projects.create", "projects.assign", "projects.list", "chat.read", "chat.post"],
-  "team-lead":    ["projects.list", "tasks.assign", "chat.read", "chat.post"],
-  architect:      ["ideas.flesh", "projects.list", "chat.read", "chat.post", "docs.write"],
-  developer:      ["projects.list", "chat.read", "chat.post"],
+  manager:        ["ideas.seed", "projects.create", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.assign"],
+  "team-lead":    ["projects.list", "tasks.assign", "issues.create", "issues.assign", "chat.read", "chat.post"],
+  architect:      ["ideas.flesh", "projects.list", "chat.read", "chat.post", "docs.write", "issues.create"],
+  developer:      ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update"],
   marketing:      ["projects.list", "chat.read", "chat.post", "marketing.build"],
   documentation:  ["projects.list", "chat.read", "chat.post", "docs.write"],
 };

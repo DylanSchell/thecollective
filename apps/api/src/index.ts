@@ -10,9 +10,10 @@ import * as chat from "@collective/chat";
 import * as projects from "@collective/projects";
 import { ROLES, ROLE_CAPABILITIES } from "@collective/auth";
 import { TOOLS, callTool } from "@collective/mcp";
+import * as issues from "@collective/issues";
 import { roleSystemPrompt } from "@collective/agentkit";
 import type { Role } from "@collective/core";
-import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput } from "@collective/contracts";
+import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput } from "@collective/contracts";
 
 const app = new Hono();
 app.use("*", cors());
@@ -47,6 +48,26 @@ app.get("/api/projects/:id", (c) => {
 app.post("/api/projects", zValidator("json", CreateProjectInput), (c) => {
   const input = c.req.valid("json");
   return c.json(projects.createProject(db, input), 201);
+});
+
+// ---------- Issues + Board ----------
+app.get("/api/issues", (c) => c.json(issues.listIssues(db, {
+  projectId: c.req.query("projectId") ? Number(c.req.query("projectId")) : undefined,
+  status: c.req.query("status") ?? undefined,
+})));
+app.get("/api/board", (c) => c.json(issues.listBoard(db, c.req.query("projectId") ? Number(c.req.query("projectId")) : undefined)));
+app.get("/api/issues/:id", (c) => {
+  const i = issues.getIssue(db, Number(c.req.param("id")));
+  return i ? c.json(i) : c.json({ error: "not found" }, 404);
+});
+app.post("/api/issues", zValidator("json", CreateIssueInput), (c) => c.json(issues.createIssue(db, c.req.valid("json")), 201));
+app.patch("/api/issues/:id", zValidator("json", UpdateIssueInput), (c) => {
+  const { status, assigneeId } = c.req.valid("json");
+  const id = Number(c.req.param("id"));
+  let out;
+  if (status) out = issues.updateIssueStatus(db, id, status);
+  else if (assigneeId != null) out = issues.assignIssue(db, id, assigneeId);
+  return out ? c.json(out) : c.json({ error: "not found" }, 404);
 });
 
 // ---------- Chat ----------

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ChannelDto, ChatEventDto, IdeaDto, MessageDto, ProjectDto } from "@collective/contracts";
-import { api } from "./api.js";
+import { api, type BoardDto } from "./api.js";
 
 export function App() {
   const [channels, setChannels] = useState<ChannelDto[]>([]);
@@ -11,10 +11,12 @@ export function App() {
   const [ideas, setIdeas] = useState<IdeaDto[]>([]);
   const [ideaTitle, setIdeaTitle] = useState("");
   const [ideaDesc, setIdeaDesc] = useState("");
+  const [board, setBoard] = useState<BoardDto | null>(null);
 
   useEffect(() => { api.channels().then(setChannels).catch(console.error); }, []);
   useEffect(() => { api.projects().then(setProjects).catch(console.error); }, []);
   useEffect(() => { api.ideas().then(setIdeas).catch(console.error); }, []);
+  useEffect(() => { api.board().then(setBoard).catch(console.error); }, []);
 
   useEffect(() => {
     if (active == null) return;
@@ -105,6 +107,19 @@ export function App() {
         <textarea value={ideaDesc} onChange={(e) => setIdeaDesc(e.target.value)} placeholder="Description" rows={4} style={{ width: "100%", padding: 8, marginBottom: 8, border: "1px solid #ccc", borderRadius: 6 }} />
         <button onClick={submitIdea} style={{ width: "100%" }}>Submit idea</button>
         <p style={{ fontSize: 12, color: "#888" }}>The manager agent can turn an open idea into a project.</p>
+        <h2 style={{ fontSize: 15, marginTop: 20 }}>Board</h2>
+        {board && board.columns.map((col) => (
+          <div key={col.status} style={{ marginBottom: 10 }}>
+            <strong style={{ fontSize: 13 }}>{col.title} ({col.issues.length})</strong>
+            <ul style={{ listStyle: "none", padding: 0, fontSize: 12 }}>
+              {col.issues.map((i) => (
+                <li key={i.id} style={{ padding: "3px 0", borderBottom: "1px solid #eee" }}>
+                  {i.title} <span style={{ color: "#888" }}>[{i.priority}]</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </aside>
     </div>
   );

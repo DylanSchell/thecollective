@@ -17,6 +17,7 @@
     "@collective/auth": "workspace:*",
     "@collective/chat": "workspace:*",
     "@collective/projects": "workspace:*",
+    "@collective/issues": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.5.0"
   },
   "devDependencies": {

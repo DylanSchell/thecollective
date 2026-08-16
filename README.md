@@ -34,7 +34,7 @@ pnpm dev:agents   # run the manager agent loop
 
 1. [x] Skeleton + realtime chat + project store + manager role agent (seeds projects)
 2. [x] Identity-based agent harness: connect → role → system prompt → standard cycle → shutdown
-3. [ ] Issue tracker + project board + developer/architect roles
+3. [x] Issue tracker + project board (kanban), role-matched developer work
 4. [ ] Git-provider integration (Forgejo/Gitea, GitHub) for the file store
 5. [ ] Wire the pi provider to Pi's real interface
 ## Agents as harnesses (identity sessions)

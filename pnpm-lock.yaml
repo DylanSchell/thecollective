@@ -57,6 +57,9 @@ importers:
       '@collective/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@collective/issues':
+        specifier: workspace:*
+        version: link:../../packages/issues
       '@collective/mcp':
         specifier: workspace:*
         version: link:../../packages/mcp
@@ -185,6 +188,16 @@ importers:
         specifier: ^5.6.0
         version: 5.9.3
 
+  packages/issues:
+    dependencies:
+      '@collective/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
+
   packages/mcp:
     dependencies:
       '@collective/auth':
@@ -196,6 +209,9 @@ importers:
       '@collective/core':
         specifier: workspace:*
         version: link:../core
+      '@collective/issues':
+        specifier: workspace:*
+        version: link:../issues
       '@collective/projects':
         specifier: workspace:*
         version: link:../projects
@@ -212,6 +228,9 @@ importers:
       '@collective/core':
         specifier: workspace:*
         version: link:../core
+      '@collective/issues':
+        specifier: workspace:*
+        version: link:../issues
     devDependencies:
       typescript:
         specifier: ^5.6.0

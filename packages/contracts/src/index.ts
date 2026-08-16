@@ -27,6 +27,19 @@ export const ProjectSchema = z.object({
   git_host: z.string().nullable(), git_repo: z.string().nullable(),
   created_at: z.number(), updated_at: z.number(),
 });
+export const IssueSchema = z.object({
+  id: z.number(), project_id: z.number().nullable(), title: z.string(), description: z.string(),
+  status: z.enum(["todo", "in_progress", "review", "done"]), priority: z.enum(["low", "medium", "high", "urgent"]),
+  assignee_id: z.number().nullable(), created_at: z.number(), updated_at: z.number(),
+});
+export const CreateIssueInput = z.object({
+  projectId: z.number().optional(), title: z.string().min(1), description: z.string().optional(),
+  priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
+});
+export const UpdateIssueInput = z.object({
+  status: z.enum(["todo", "in_progress", "review", "done"]).optional(),
+  assigneeId: z.number().optional(),
+});
 export const CreateProjectInput = z.object({
   name: z.string().min(1), description: z.string().optional(),
   ownerId: z.number().optional(), ideaId: z.number().optional(),
@@ -37,6 +50,7 @@ export type ChannelDto = z.infer<typeof ChannelSchema>;
 export type MessageDto = z.infer<typeof MessageSchema>;
 export type IdeaDto = z.infer<typeof IdeaSchema>;
 export type ProjectDto = z.infer<typeof ProjectSchema>;
+export type IssueDto = z.infer<typeof IssueSchema>;
 
 export const ChatEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("message.created"), message: MessageSchema, author: z.string() }),

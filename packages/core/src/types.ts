@@ -18,6 +18,13 @@ export interface Project {
   git_host: string | null; git_repo: string | null;
   created_at: number; updated_at: number;
 }
+export interface Issue {
+  id: number; project_id: number | null; title: string; description: string;
+  status: string; priority: string; assignee_id: number | null;
+  created_at: number; updated_at: number;
+}
+export type IssueStatus = "todo" | "in_progress" | "review" | "done";
+export type IssuePriority = "low" | "medium" | "high" | "urgent";
 export type Role =
   | "manager" | "team-lead" | "architect" | "developer"
   | "marketing" | "documentation";

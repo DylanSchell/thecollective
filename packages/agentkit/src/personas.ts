@@ -19,27 +19,27 @@ export const PERSONAS: Record<Role, Persona> = {
   },
   "team-lead": {
     name: "TeamLeadBot", role: "team-lead",
-    tools: byName(["list_projects", "list_channels", "list_messages", "post_message"]),
+    tools: byName(["list_projects", "list_issues", "list_board", "assign_issue", "create_issue", "list_channels", "list_messages", "post_message"]),
     systemPrompt: roleSystemPrompt("team-lead"),
   },
   architect: {
     name: "ArchiBot", role: "architect",
-    tools: byName(["list_ideas", "list_projects", "list_channels", "list_messages", "post_message"]),
+    tools: byName(["list_ideas", "list_projects", "list_issues", "list_board", "create_issue", "list_channels", "list_messages", "post_message"]),
     systemPrompt: roleSystemPrompt("architect"),
   },
   developer: {
     name: "DevonBot", role: "developer",
-    tools: byName(["list_projects", "list_channels", "list_messages", "post_message"]),
+    tools: byName(["list_projects", "list_issues", "list_board", "create_issue", "update_issue_status", "list_channels", "list_messages", "post_message"]),
     systemPrompt: roleSystemPrompt("developer"),
   },
   marketing: {
     name: "MarkBot", role: "marketing",
-    tools: byName(["list_projects", "list_channels", "list_messages", "post_message"]),
+    tools: byName(["list_projects", "list_issues", "list_board", "list_channels", "list_messages", "post_message"]),
     systemPrompt: roleSystemPrompt("marketing"),
   },
   documentation: {
     name: "DocBot", role: "documentation",
-    tools: byName(["list_projects", "list_channels", "list_messages", "post_message"]),
+    tools: byName(["list_projects", "list_issues", "list_board", "list_channels", "list_messages", "post_message"]),
     systemPrompt: roleSystemPrompt("documentation"),
   },
 };

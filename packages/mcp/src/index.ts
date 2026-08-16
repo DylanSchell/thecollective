@@ -4,6 +4,7 @@ import type { Db, Role } from "@collective/core";
 import { assertCan } from "@collective/auth";
 import * as chat from "@collective/chat";
 import * as projects from "@collective/projects";
+import * as issues from "@collective/issues";
 
 /**
  * Tool = a single capability of the Collective exposed to an agent.
@@ -92,6 +93,78 @@ export const TOOLS: CollectiveTool[] = [
     async run(args, ctx) {
       assertCan(ctx.actorRole, "chat.post");
       return text(chat.postMessage(ctx.db, { channelId: Number(args.channelId), body: String(args.body), authorId: ctx.actorId, threadRootId: args.threadRootId ? Number(args.threadRootId) : undefined }));
+    },
+  },
+  {
+    name: "list_board",
+    description: "List the project board (issues grouped by status).",
+    inputSchema: { type: "object", properties: { projectId: { type: "number" } } },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "projects.list");
+      return text(issues.listBoard(ctx.db, args.projectId ? Number(args.projectId) : undefined));
+    },
+  },
+  {
+    name: "create_issue",
+    description: "Create a new issue/task (optionally on a project).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { type: "number" }, title: { type: "string" }, description: { type: "string" },
+        priority: { enum: ["low", "medium", "high", "urgent"] },
+      },
+      required: ["title"],
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "issues.create");
+      return text(issues.createIssue(ctx.db, {
+        projectId: args.projectId ? Number(args.projectId) : undefined,
+        title: String(args.title),
+        description: args.description ? String(args.description) : undefined,
+        priority: args.priority as any,
+        assigneeId: ctx.actorId,
+      }));
+    },
+  },
+  {
+    name: "list_issues",
+    description: "List issues, optionally filtered by project/status.",
+    inputSchema: {
+      type: "object",
+      properties: { projectId: { type: "number" }, status: { type: "string" } },
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "projects.list");
+      return text(issues.listIssues(ctx.db, {
+        projectId: args.projectId ? Number(args.projectId) : undefined,
+        status: args.status ? String(args.status) : undefined,
+      }));
+    },
+  },
+  {
+    name: "update_issue_status",
+    description: "Move an issue between board columns (todo/in_progress/review/done).",
+    inputSchema: {
+      type: "object",
+      properties: { issueId: { type: "number" }, status: { enum: ["todo", "in_progress", "review", "done"] } },
+      required: ["issueId", "status"],
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "issues.update");
+      return text(issues.updateIssueStatus(ctx.db, Number(args.issueId), args.status as any) ?? "not found");
+    },
+  },
+  {
+    name: "assign_issue",
+    description: "Assign an issue to a developer by user id.",
+    inputSchema: {
+      type: "object",
+      properties: { issueId: { type: "number" }, assigneeId: { type: "number" } },
+      required: ["issueId", "assigneeId"],
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "issues.assign");
+      return text(issues.assignIssue(ctx.db, Number(args.issueId), Number(args.assigneeId)) ?? "not found");
     },
   },
   {

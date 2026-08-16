@@ -1,4 +1,5 @@
 import type { Db, Idea, Project, ProjectStatus, Role } from "@collective/core";
+import { listIssues } from "@collective/issues";
 
 export function listIdeas(db: Db): Idea[] {
   return db.query<Idea>("SELECT * FROM ideas ORDER BY created_at DESC");
@@ -48,7 +49,7 @@ export function assignProjectOwner(db: Db, id: number, ownerId: number): Project
   return db.get<Project>("SELECT * FROM projects WHERE id = ?", id);
 }
 export interface WorkItem {
-  kind: "idea" | "project";
+  kind: "idea" | "project" | "issue";
   id: number;
   title: string;
   hint: string;
@@ -73,12 +74,12 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
       return [...specs, ...ideaStage];
     }
     case "team-lead":
-      return projects.filter((p) => p.status === "spec" || p.status === "idea").map((p): WorkItem => ({
-        kind: "project", id: p.id, title: p.name, hint: "Awaiting assignment: divvy up implementation work for developers.",
+      return listIssues(db, { status: "todo" }).map((i): WorkItem => ({
+        kind: "issue", id: i.id, title: i.title, hint: "Unassigned task: assign it to a developer on the board.",
       }));
     case "developer":
-      return projects.filter((p) => p.status === "in_progress" || p.status === "spec").map((p): WorkItem => ({
-        kind: "project", id: p.id, title: p.name, hint: "Implementation task: produce code for this project.",
+      return [...listIssues(db, { status: "todo" }), ...listIssues(db, { status: "in_progress" })].map((i): WorkItem => ({
+        kind: "issue", id: i.id, title: i.title, hint: "Implementation task: move this issue toward done.",
       }));
     case "documentation":
       return projects.map((p): WorkItem => ({

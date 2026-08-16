@@ -1,6 +1,7 @@
 import { db } from "./db.js";
 import { createChannel } from "@collective/chat";
 import { createIdea } from "@collective/projects";
+import { createIssue } from "@collective/issues";
 
 const existing = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM users")?.n ?? 0;
 if (existing > 0) {
@@ -37,5 +38,9 @@ createIdea(db, {
   submittedBy: ada,
 });
 
-console.log("Seeded: users, channels, ideas.");
+createIssue(db, { title: "Design the CLI command surface", description: "Map the Collective interfaces to CLI subcommands.", priority: "high", assigneeId: devon });
+createIssue(db, { title: "Implement chat via the CLI", description: "Read and post messages from the terminal.", priority: "medium", assigneeId: devon });
+createIssue(db, { title: "Write the landing page copy", description: "Draft marketing copy for the public site.", priority: "low" });
+
+console.log("Seeded: users, channels, ideas, issues.");
 console.log({ ada, archi, devon, managerBot, bob });
