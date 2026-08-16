@@ -24,6 +24,14 @@ console.log("inbox:", inbox.length, "messages | pending work:", work.length, "it
 
 const sessionFile = writeSession(session);
 
+const BRIDGE_GUIDANCE =
+  "\n\nIMPORTANT — You are connected to The Collective as a remote agent through its tools interface. " +
+  "Do NOT inspect or edit the local filesystem, and do not use local coding or bash tools. " +
+  "All of your work happens through the Collective tools provided to you (list_issues, update_issue_status, " +
+  "post_message, list_projects, list_board, etc.). Use those tools to read your work, act on it, and report back.";
+
+const systemPrompt = (session.systemPrompt ?? "") + BRIDGE_GUIDANCE;
+
 const instruction =
   "You are the " + session.role + " of The Collective. " +
   "Run your standard work cycle now. " +
@@ -35,7 +43,10 @@ const instruction =
 // lives in its config dir (default ~/.pi/agent); redirecting it would discard the
 // user's model setup and make pi fall back to its default (credit-based) provider.
 console.log("--- invoking pi ---");
-const piArgs = ["-e", EXTENSION, "--system-prompt", session.systemPrompt ?? "", "-p", instruction, "--no-session"];
+const piArgs = ["-e", EXTENSION, "--system-prompt", systemPrompt, "-p", instruction, "--no-session"];
+// Agents act on The Collective through its tools; disable pi's local read/bash/edit/write
+// so pi must use the Collective extension tools. Opt out with PI_BUILTIN_TOOLS=1.
+if (process.env.PI_BUILTIN_TOOLS !== "1") piArgs.push("--no-builtin-tools");
 if (process.env.PI_PROVIDER) { piArgs.push("--provider", process.env.PI_PROVIDER); }
 if (process.env.PI_MODEL) { piArgs.push("--model", process.env.PI_MODEL); }
 if (process.env.PI_API_KEY) { piArgs.push("--api-key", process.env.PI_API_KEY); }
