@@ -1,6 +1,4 @@
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectSession, removeSession, writeSession } from "./session.js";
@@ -33,10 +31,9 @@ const instruction =
   "Pending work: " + JSON.stringify(work) + ". " +
   "Take one useful, permitted action using your Collective tools (e.g. post a message reporting your review, create a project from an idea, or move an issue), then summarize what you did.";
 
-// Point pi's config dir into a temp workspace path so it runs without touching ~/.pi.
-const piHome = join(tmpdir(), "collective-pi-agent-" + process.pid);
-mkdirSync(piHome, { recursive: true });
-
+// NOTE: do not override PI_CODING_AGENT_DIR here. pi's local-model / provider config
+// lives in its config dir (default ~/.pi/agent); redirecting it would discard the
+// user's model setup and make pi fall back to its default (credit-based) provider.
 console.log("--- invoking pi ---");
 const piArgs = ["-e", EXTENSION, "--system-prompt", session.systemPrompt ?? "", "-p", instruction, "--no-session"];
 if (process.env.PI_PROVIDER) { piArgs.push("--provider", process.env.PI_PROVIDER); }
@@ -50,8 +47,6 @@ const pi = spawn("pi", piArgs, {
   env: {
     ...process.env,
     COLLECTIVE_SESSION: sessionFile,
-    PI_CODING_AGENT_DIR: piHome,
-    PI_CODING_AGENT_SESSION_DIR: join(piHome, "sessions"),
   },
 });
 
