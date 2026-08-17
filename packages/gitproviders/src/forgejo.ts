@@ -17,7 +17,12 @@ export class ForgejoProvider implements GitHostProvider {
   }
 
   async createRepo(opts: { name: string; description?: string; private?: boolean }): Promise<GitRepo> {
-    const data = await request(`${this.base}/api/v1/user/repos`, this.cfg.token, {
+    // Honor the configured default owner: create under an org when set, else the
+    // authenticated user's own namespace.
+    const path = this.cfg.defaultOwner
+      ? `${this.base}/api/v1/orgs/${encodeURIComponent(this.cfg.defaultOwner)}/repos`
+      : `${this.base}/api/v1/user/repos`;
+    const data = await request(path, this.cfg.token, {
       method: "POST",
       body: JSON.stringify({ name: opts.name, description: opts.description, private: opts.private ?? false }),
     });
