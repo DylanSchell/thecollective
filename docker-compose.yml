@@ -3,9 +3,13 @@
 #   api     : Hono API serving the REST/WS agent interface + the built web UI (same origin)
 #   agents  : continuous agent scheduler that connects to the API and works the backlog
 #
-# Both share one image (see Dockerfile). Secrets/config come from the environment:
-# copy deploy/.env.example to .env at the repo root (or the location of your choice)
-# and set GIT_HOST_* if you want git-backed features.
+# Both share one image (see Dockerfile). Values with ${VAR:-default} are resolved by
+# docker compose from the .env at the repo root (see deploy/.env.example).
+#
+# LLM: agents reach a model via LLM_BASE_URL (OpenAI-compatible). For a model hosted on
+# the host machine (e.g. llama-swap / Ollama / vLLM), point it at
+# http://host.docker.internal:<port>/v1 — the agents service has host.docker.internal
+# mapped via extra_hosts so it can reach host services.
 
 services:
   api:
@@ -17,11 +21,11 @@ services:
       PORT: "3000"
       DSH_DB: /data/thecollective.db
       WEB_DIST: /app/apps/web/dist
-      # Git host config (optional): uncomment and set in .env
-      # GIT_HOST_KIND: $${GIT_HOST_KIND}
-      # GIT_HOST_BASE_URL: $${GIT_HOST_BASE_URL}
-      # GIT_HOST_DEFAULT_OWNER: $${GIT_HOST_DEFAULT_OWNER}
-      # GIT_HOST_TOKEN: $${GIT_HOST_TOKEN}
+      # Git host config (from .env)
+      GIT_HOST_KIND: ${GIT_HOST_KIND:-}
+      GIT_HOST_BASE_URL: ${GIT_HOST_BASE_URL:-}
+      GIT_HOST_DEFAULT_OWNER: ${GIT_HOST_DEFAULT_OWNER:-}
+      GIT_HOST_TOKEN: ${GIT_HOST_TOKEN:-}
     volumes:
       - collective-data:/data
     ports:
@@ -34,16 +38,24 @@ services:
     restart: unless-stopped
     depends_on:
       - api
+    # Let the agents reach services running on the host (e.g. the LLM endpoint).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       DSH_API: http://api:3000
       # Agent runtime config
-      IDENTITIES: $${IDENTITIES:-managerbot@thecollective.com,archi@thecollective.com,devon@thecollective.com}
-      TICK_MS: $${TICK_MS:-60000}
-      COOLDOWN_MS: $${COOLDOWN_MS:-120000}
-      # LLM config: set OPENAI_API_KEY (or DSH_LLM_KEY) to use a real model, else stub
-      OPENAI_API_KEY: $${OPENAI_API_KEY:-}
-      DSH_LLM_KEY: $${DSH_LLM_KEY:-}
-      DSH_LLM_MODEL: $${DSH_LLM_MODEL:-}
+      IDENTITIES: ${IDENTITIES:-managerbot@thecollective.com,archi@thecollective.com,devon@thecollective.com}
+      TICK_MS: ${TICK_MS:-60000}
+      COOLDOWN_MS: ${COOLDOWN_MS:-120000}
+      # LLM config (OpenAI-compatible endpoint). Default points at a host llama-swap.
+      # Override LLM_BASE_URL / LLM_MODEL / LLM_API_KEY in .env as needed.
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:8080/v1}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DSH_LLM_KEY: ${DSH_LLM_KEY:-}
+      DSH_LLM_MODEL: ${DSH_LLM_MODEL:-}
+      STUB_LLM: ${STUB_LLM:-}
     command: ["pnpm", "--filter", "@collective/agents", "start"]
 
 volumes:
