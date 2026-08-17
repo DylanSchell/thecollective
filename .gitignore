@@ -10,4 +10,5 @@ data
 .corepack
 .pnpm-store
 .npm-cache
+.npmrc
 .node-gyp-cache*.tsbuildinfo
