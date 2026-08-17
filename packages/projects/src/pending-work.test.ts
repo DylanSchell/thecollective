@@ -1,0 +1,47 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
+import { getPendingWork } from "./index.js";
+
+function makeDb(): Db {
+  const db = openDb(":memory:");
+  for (const sql of SCHEMA_SQL) db.run(sql);
+  return db;
+}
+function seed(db: Db): void {
+  db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('bob','bob@c.com','developer','human',1)");
+  db.run("INSERT INTO ideas (title, description, submitted_by, status, created_at) VALUES ('idea-open','',1,'open',1)");
+  db.run("INSERT INTO ideas (title, description, submitted_by, status, created_at) VALUES ('idea-accepted','',1,'accepted',1)");
+  db.run("INSERT INTO projects (name, description, status, owner_id, created_at, updated_at) VALUES ('proj-idea','','idea',1,1,1)");
+  db.run("INSERT INTO projects (name, description, status, owner_id, created_at, updated_at) VALUES ('proj-built','','building',1,1,1)");
+  db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-todo','','todo','medium',1,1)");
+  db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-inprog','','in_progress','medium',1,1)");
+  db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-done','','done','medium',1,1)");
+}
+describe("getPendingWork role-matched queue", () => {
+  let db: Db;
+  beforeEach(() => { db = makeDb(); seed(db); });
+  it("manager sees only open ideas", () => {
+    const w = getPendingWork(db, "manager");
+    expect(w.map((i) => i.kind + ":" + i.title)).toEqual(["idea:idea-open"]);
+  });
+  it("architect sees accepted ideas and idea-stage projects", () => {
+    const w = getPendingWork(db, "architect");
+    expect(w.map((i) => i.kind + ":" + i.title).sort()).toEqual(["idea:idea-accepted", "project:proj-idea"]);
+  });
+  it("developer sees todo and in_progress issues", () => {
+    const w = getPendingWork(db, "developer");
+    expect(w.map((i) => i.title).sort()).toEqual(["issue-inprog", "issue-todo"]);
+  });
+  it("team-lead sees todo issues", () => {
+    const w = getPendingWork(db, "team-lead");
+    expect(w.map((i) => i.title)).toEqual(["issue-todo"]);
+  });
+  it("documentation sees every project", () => {
+    const w = getPendingWork(db, "documentation");
+    expect(w.map((i) => i.title).sort()).toEqual(["proj-built", "proj-idea"]);
+  });
+  it("marketing sees only non-idea projects", () => {
+    const w = getPendingWork(db, "marketing");
+    expect(w.map((i) => i.title)).toEqual(["proj-built"]);
+  });
+});

@@ -1,0 +1,26 @@
+import { describe, it, expect } from "vitest";
+import { can, assertCan, PermissionError, ROLES, ROLE_CAPABILITIES } from "./index.js";
+
+describe("auth RBAC", () => {
+  it("ROLES covers every role and each has capabilities", () => {
+    const roles = ["manager", "team-lead", "architect", "developer", "marketing", "documentation"];
+    expect([...ROLES].sort()).toEqual([...roles].sort());
+    for (const r of roles) {
+      expect(ROLE_CAPABILITIES[r as keyof typeof ROLE_CAPABILITIES].length).toBeGreaterThan(0);
+    }
+  });
+  it("can() is true only for granted capabilities", () => {
+    expect(can("manager", "ideas.seed")).toBe(true);
+    expect(can("developer", "ideas.seed")).toBe(false);
+    expect(can("developer", "issues.update")).toBe(true);
+    expect(can("team-lead", "marketing.build")).toBe(false);
+    expect(can("documentation", "docs.write")).toBe(true);
+  });
+  it("assertCan throws PermissionError for a disallowed capability", () => {
+    expect(() => assertCan("developer", "projects.create")).toThrow(PermissionError);
+    expect(() => assertCan("developer", "projects.create")).toThrow(/not permitted/);
+  });
+  it("assertCan allows a granted capability", () => {
+    expect(() => assertCan("manager", "ideas.seed")).not.toThrow();
+  });
+});

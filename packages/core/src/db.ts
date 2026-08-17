@@ -16,10 +16,10 @@ export interface Db {
 const DEFAULT_DB = fileURLToPath(new URL("../../../data/thecollective.db", import.meta.url));
 
 export function openDb(file = process.env.DSH_DB || DEFAULT_DB): Db {
-  const abs = resolve(file);
+  const abs = file === ":memory:" ? ":memory:" : resolve(file);
   if (abs !== ":memory:") mkdirSync(dirname(abs), { recursive: true });
   const sqlite = new DatabaseSync(abs);
-  sqlite.exec("PRAGMA journal_mode = WAL;");
+  if (abs !== ":memory:") sqlite.exec("PRAGMA journal_mode = WAL;");
   return {
     query(sql, ...p) { return sqlite.prepare(sql).all(...(p as any)) as any; },
     get(sql, ...p) { return sqlite.prepare(sql).get(...(p as any)) as any; },
