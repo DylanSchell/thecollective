@@ -41,8 +41,9 @@ Legend: `[x]` done · `[ ]` planned. Status reflects the current working tree.
 - [ ] Session audit + rate limiting on tool dispatch
 
 ### Git / file store
-- [ ] Verify live repo provisioning against a real Forgejo/Gitea or GitHub host (needs GIT_HOST_* credentials)
+- [x] Verify live repo provisioning against a real Forgejo host (forgejo.schell.io) + load GIT_HOST_* from .env
 - [ ] Surface git repo link in the web UI per project; push file store over the git provider
+- [ ] Git-backed agent dev workflow: branch -> commit -> push -> PR/review -> merge, tied to the board
 
 ### Roles in practice
 - [ ] Developer workflow: pick issue → code it locally → move to review → done

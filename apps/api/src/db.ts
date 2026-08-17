@@ -1,3 +1,4 @@
+import "./env.js";
 import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
 
 export function migrate(db: Db): Db {
