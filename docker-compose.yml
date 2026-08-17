@@ -6,6 +6,10 @@
 # Both share one image (see Dockerfile). Values with ${VAR:-default} are resolved by
 # docker compose from the .env at the repo root (see deploy/.env.example).
 #
+# Git model: agents work in their OWN workspaces (local clones) and open PRs via the
+# thin open_pr tool. The API does NOT hold project checkouts, so no repo mount is
+# required for project work.
+#
 # LLM: agents reach a model via LLM_BASE_URL (OpenAI-compatible). For a model hosted on
 # the host machine (e.g. llama-swap / Ollama / vLLM), point it at
 # http://host.docker.internal:<port>/v1 — the agents service has host.docker.internal

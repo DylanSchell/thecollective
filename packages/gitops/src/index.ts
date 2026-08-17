@@ -25,6 +25,8 @@ export interface SubmitChangeInput {
   repo?: string;
   /** Optional issue number(s) to reference in the PR body. */
   issues?: number[];
+  /** Committer identity used for the commit (name/email). Defaults to "Collective Agent". */
+  author?: { name: string; email: string };
 }
 
 export interface SubmitChangeResult {
@@ -37,6 +39,20 @@ export interface ListPrsInput {
   owner?: string;
   repo?: string;
   state?: "open" | "closed" | "all";
+}
+
+export interface OpenPrInput {
+  /** Source branch (already pushed to the remote). */
+  head: string;
+  /** Target branch (default "main"). */
+  base?: string;
+  title: string;
+  body?: string;
+  draft?: boolean;
+  /** Repo owner (defaults to provider defaultOwner or git remote owner). */
+  owner?: string;
+  /** Repo name (defaults to the git remote repo name). */
+  repo?: string;
 }
 
 export interface PrStatusInput {
@@ -70,14 +86,16 @@ export class GitWorkspace {
     const remote = await this.git(["remote", "get-url", "origin"]).catch(() => "");
     // remote: http(s)://host[:port]/owner/repo(.git) or git@host:owner/repo.git
     const match = remote.match(/(?:^|[^\w\d])([^\/:.]+)\/([^\/]+?)(?:\.git)?$/);
-    const remoteOwner = match?.[1] ?? "";
-    const remoteRepo = match?.[2] ?? "";
-    const defaultOwner = (this.provider as { defaultOwner?: string } & GitHostProvider).defaultOwner;
+    const remoteOwner = match?.[1] || undefined;
+    const remoteRepo = match?.[2] || undefined;
+    const defaultOwner = this.provider.defaultOwner;
+    const resolvedOwner = owner || remoteOwner || defaultOwner || "";
+    const resolvedRepo = repo || remoteRepo || "";
     return {
       // For the current repo the git remote is authoritative; defaultOwner is
       // only a fallback for repos that don't exist locally yet.
-      owner: owner ?? remoteOwner ?? defaultOwner,
-      repo: repo ?? remoteRepo,
+      owner: resolvedOwner,
+      repo: resolvedRepo,
     };
   }
 
@@ -105,6 +123,15 @@ export class GitWorkspace {
    * Throws if there is nothing to commit.
    */
   async submitChange(input: SubmitChangeInput): Promise<SubmitChangeResult> {
+    // submit_change commits the SERVER's working tree, which can sweep unrelated
+    // local changes. It is only enabled explicitly (ENABLE_SERVER_SUBMIT=1); the
+    // preferred path for agents is their own workspace + open_pr.
+    if (process.env.ENABLE_SERVER_SUBMIT !== "1") {
+      throw new Error(
+        "submit_change is disabled: it commits the server's working tree. " +
+        "Set ENABLE_SERVER_SUBMIT=1 to enable, or work in your own clone and use open_pr.",
+      );
+    }
     const base = input.base ?? "main";
     const branch = input.branch ?? this.branchNameFromCommit(input.commitMessage);
     const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
@@ -129,7 +156,12 @@ export class GitWorkspace {
     }
 
     await this.git(["add", "-A"]);
-    await this.git(["commit", "-m", input.commitMessage]);
+    const author = input.author ?? { name: "Collective Agent", email: "agent@thecollective.local" };
+    await this.git([
+      "-c", "user.name=" + author.name,
+      "-c", "user.email=" + author.email,
+      "commit", "-m", input.commitMessage,
+    ]);
     await this.git(["push", "-u", "origin", branch]);
 
     const body = input.body ?? "";
@@ -145,6 +177,23 @@ export class GitWorkspace {
     });
 
     return { branch, commit: "", pr };
+  }
+
+  /**
+   * Open a PR for an already-pushed branch — no checkout needed, purely the
+   * git-host API. This is the tool an agent uses from its own workspace after
+   * it cloned a repo, made changes, and pushed them locally.
+   */
+  async openPr(input: OpenPrInput): Promise<PullRequest> {
+    const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
+    if (!owner || !repo) throw new Error("could not determine repo owner/name");
+    return this.provider.openPr(owner, repo, {
+      head: input.head,
+      base: input.base ?? "main",
+      title: input.title,
+      body: input.body,
+      draft: input.draft,
+    });
   }
 
   async listPrs(input: ListPrsInput = {}): Promise<PullRequest[]> {

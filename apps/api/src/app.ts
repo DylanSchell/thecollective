@@ -178,7 +178,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const s = bearer(c);
     if (!s) return c.json({ error: "unauthorized" }, 401);
     const { name, args } = c.req.valid("json");
-    const result = await callTool(name, args ?? {}, { db, actorId: s.userId, actorRole: s.role, git: gitWorkspace } satisfies ToolCtx);
+    const result = await callTool(name, args ?? {}, {
+      db, actorId: s.userId, actorRole: s.role, git: gitWorkspace,
+      actorName: s.name, actorEmail: s.email ?? undefined,
+    } satisfies ToolCtx);
     logActivity(db, { actorId: s.userId, actorEmail: s.email, actorRole: s.role, action: name, summary: summarizeTool(name, args) });
     return c.json({ name, result });
   });

@@ -37,6 +37,8 @@ export interface OpenPrOptions {
 
 export interface GitHostProvider {
   readonly kind: GitHostKind;
+  /** Default owner (org/user) for repos referenced without an explicit owner. */
+  readonly defaultOwner?: string;
   /** Create an empty repository and return its metadata. */
   createRepo(opts: { owner?: string; name: string; description?: string; private?: boolean }): Promise<GitRepo>;
   listRepos(opts?: { owner?: string }): Promise<GitRepo[]>;
