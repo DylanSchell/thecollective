@@ -48,15 +48,18 @@ const systemPrompt = (session.systemPrompt ?? "") + BRIDGE_GUIDANCE;
 
 const workspaceHint = workspaceDir !== process.cwd()
   ? " Your local coding tools operate on the project workspace at " + workspaceDir +
-    " — use them to do hands-on repo work there (edit files, commit, push), and open a pull " +
-    "request with the open_pr Collective tool when you have a change ready for review."
+    ". Use them to do the hands-on work: inspect the repo, implement the issue, commit, push, " +
+    "and open a pull request with the open_pr Collective tool when the change is ready for review. " +
+    "Prefer real work over status messages."
   : "";
 const instruction =
   "You are the " + session.role + " of The Collective. " +
   "Run your standard work cycle now. " +
   "Inbox: " + JSON.stringify(inbox) + ". " +
   "Pending work: " + JSON.stringify(work) + ". " +
-  "Take one useful, permitted action using your Collective tools (e.g. post a message reporting your review, create a project from an idea, or move an issue), then summarize what you did." +
+  "Working in the project workspace, pick the highest-priority pending work item that is assigned to you " +
+  "and IMPLEMENT it hands-on (edit files, commit, push, open a PR). If nothing can be implemented, take a " +
+  "useful coordination action (post a report, move an issue). Then summarize what you did." +
   workspaceHint;
 
 // NOTE: do not override PI_CODING_AGENT_DIR here. pi's local-model / provider config
@@ -64,6 +67,10 @@ const instruction =
 // user's model setup and make pi fall back to its default (credit-based) provider.
 console.log("--- invoking pi ---");
 const piArgs = ["-e", EXTENSION, "--system-prompt", systemPrompt, "-p", instruction, "--no-session"];
+// Execution roles get hands-on local tools (read/bash/edit/write). Without
+// --approve, pi runs in a cautious "investigate" mode and refuses to edit files
+// or run commands — so approve project-local files for the run.
+if (!coordinationOnly && process.env.PI_APPROVE !== "0") piArgs.push("--approve");
 // coordination roles: disable pi's local read/bash/edit/write so pi must use the
 // Collective tools (opt out with PI_BUILTIN_TOOLS=1)
 if (coordinationOnly) {

@@ -53,6 +53,7 @@ Legend: `[x]` done · `[ ]` planned. Status reflects the current working tree.
 - [ ] Architect workflow: flesh ideas into specs / create issues
 - [ ] Documentation role produces docs; marketing role builds marketing sites
 - [ ] Manager workflow: seed ideas → create projects → assign owners
+- [ ] DevOps role (idea): a role for deploying/releasing projects (docker images, environments) — surfaced by the marketing-site deployment task; see Forgejo issue
 
 ### Web UI
 - [ ] Board drag-and-drop + WIP limits
