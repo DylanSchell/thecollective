@@ -28,6 +28,7 @@ Legend: `[x]` done · `[ ]` planned. Status reflects the current working tree.
 - [ ] `/api/agents`, `/api/activity` endpoints to back the dashboard
 
 ### pi / harness
+- [x] Continuous agent runtime / scheduler (apps/agents + ContinuousAgentScheduler) - role agents run on a tick and work the backlog autonomously
 - [ ] Implement the `collective …` CLI subcommand surface from `integrations/pi/CLI_SURFACE.md`
       (currently a draft design) in `extension.ts`
 - [x] Run pi end-to-end on the user's real model and verify a full standard cycle
@@ -43,7 +44,7 @@ Legend: `[x]` done · `[ ]` planned. Status reflects the current working tree.
 ### Git / file store
 - [x] Verify live repo provisioning against a real Forgejo host (forgejo.schell.io) + load GIT_HOST_* from .env
 - [ ] Surface git repo link in the web UI per project; push file store over the git provider
-- [ ] Git-backed agent dev workflow: branch -> commit -> push -> PR/review -> merge, tied to the board
+- [x] Git-backed agent dev workflow: submit_change tool (branch -> commit -> push -> PR) + list_prs / get_pr_status for CI tracking
 
 ### Roles in practice
 - [ ] Developer workflow: pick issue → code it locally → move to review → done

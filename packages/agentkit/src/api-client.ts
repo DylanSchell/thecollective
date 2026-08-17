@@ -7,11 +7,12 @@ export interface Session {
 export interface WorkItem { kind: string; id: number; title: string; hint: string; }
 export interface InboxItem { id: number; channel_id: number; channel: string; author: string; body: string; created_at: number; }
 
+/** HTTP client for The Collective's agent interface (sessions, inbox, work, tools). */
 export class ApiClient {
   constructor(private base: string) {}
 
   async connect(identity: string): Promise<Session> {
-    const res = await fetch(this.base + "/api/agent/session", {
+    const res = await fetch(this.base.replace(/\/$/, "") + "/api/agent/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ identity }),
@@ -24,7 +25,7 @@ export class ApiClient {
   }
 
   private async authed<T>(token: string, path: string, init?: RequestInit): Promise<T> {
-    const res = await fetch(this.base + path, {
+    const res = await fetch(this.base.replace(/\/$/, "") + path, {
       ...init,
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + token, ...(init?.headers ?? {}) },
     });

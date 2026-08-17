@@ -34,8 +34,28 @@ manifest, and the harness runs a standard cycle before shutting down.
 ## `apps/harness`
 
 A reference CLI harness (`pnpm --filter @collective/harness start <identity>`) that
-walks the standard cycle. Use `STUB_LLM=1` for a no-key stub LLM, or configure a real
-model via `OPENAI_API_KEY` / LLM provider env.
+walks the standard cycle once. Use `STUB_LLM=1` for a no-key stub LLM, or configure a
+real model via `OPENAI_API_KEY` / LLM provider env.
+
+## `apps/agents` — continuous agent runtime
+
+A scheduler that runs the standard cycle for a set of agent identities on a fixed
+tick, so the Collective works its backlog autonomously instead of only on-demand.
+
+Run forever: `pnpm --filter @collective/agents start`
+Single tick (CI-friendly): `RUN_ONCE=1 pnpm --filter @collective/agents start`
+Original one-shot loop: `AGENT_MODE=once pnpm --filter @collective/agents start`
+
+Env:
+- `DSH_API` — API base URL (default `http://localhost:3000`).
+- `IDENTITIES` — comma-separated agent emails to run (default the seeded agent accounts).
+- `TICK_MS` / `COOLDOWN_MS` — tick interval and per-agent idle cooldown (defaults 60s/120s).
+- `LLM` (auto|openai) and `STUB_LLM=1` for the stub provider.
+- `RUN_ONCE=1` — run a single tick then exit.
+
+Each tick, an agent is skipped when it has no pending work or is still inside its
+cooldown. Agents run sequentially (one at a time) to keep the shared working tree
+and issue board consistent.
 
 ## `packages/agentkit`
 
@@ -45,6 +65,10 @@ Shared agent runtime:
 - `runToolLoop` — model ↔ tools loop.
 - `prompts.ts` — `STANDARD_CYCLE` + `roleSystemPrompt(role)`.
 - `personas.ts` — per-role personas + tool lists.
+- `api-client.ts` — `ApiClient`, the HTTP client for the agent interface (used by
+  the harness, the scheduler, and tests).
+- `scheduler.ts` — `ContinuousAgentScheduler`, the continuous runtime behind
+  `apps/agents`.
 
 ## pi CLI bridge (`integrations/pi`)
 
