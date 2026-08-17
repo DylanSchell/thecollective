@@ -63,4 +63,5 @@ pnpm agent:pi bob@thecollective.com
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — design: interfaces, data model, roles, security
 - [docs/AGENTS.md](docs/AGENTS.md) — the agent/harness model + pi bridge + CLI surface
 - [TODO.md](TODO.md) — project roadmap & backlog
+- [docs/WORKFLOW.md](docs/WORKFLOW.md) — git workflow (branches, conventional commits, CI)
 - [integrations/pi/README.md](integrations/pi/README.md) — the pi CLI agent bridge
