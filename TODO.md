@@ -60,4 +60,7 @@ Legend: `[x]` done · `[ ]` planned. Status reflects the current working tree.
 ### Quality
 - [ ] Unit tests for `packages/*`
 - [ ] Integration test for the harness standard cycle (connect → work → act → shutdown)
-- [ ] CI: typecheck + tests on push
+- [x] CI: Forgejo Actions on `main` (self-hosted dockerized runner `mac-studio`; checkout → pnpm/action-setup → setup-node → pnpm install → typecheck → web build) — green
+  - [ ] Re-enable CI caching (pnpm): disabled because the runner's internal cache proxy (on the container bridge) is unreachable from job containers; needs the docker-in-dind setup or host networking
+- [ ] CI: add unit/integration tests to the pipeline
+- [ ] Protect `main`: require CI + PR review before merge
