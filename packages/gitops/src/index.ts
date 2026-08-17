@@ -1,0 +1,186 @@
+import { execFile } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import { createGitHostProvider, type GitHostProvider, type PullRequest } from "@collective/gitproviders";
+
+/**
+ * gitops: run local git operations against a working tree and turn them into
+ * pull requests on the configured git host. This is how agents submit code
+ * changes for review instead of writing directly to main.
+ */
+
+export interface SubmitChangeInput {
+  /** Conventional commit message, e.g. "feat: add git tool surface". */
+  commitMessage: string;
+  /** PR title (defaults to the commit message). */
+  title?: string;
+  /** PR body / description. */
+  body?: string;
+  /** Base branch to branch from and target in the PR (default "main"). */
+  base?: string;
+  /** Explicit branch name. Defaults to a slug derived from the commit message. */
+  branch?: string;
+  /** Repo owner (defaults to provider defaultOwner or git remote owner). */
+  owner?: string;
+  /** Repo name (defaults to the git remote repo name). */
+  repo?: string;
+  /** Optional issue number(s) to reference in the PR body. */
+  issues?: number[];
+}
+
+export interface SubmitChangeResult {
+  branch: string;
+  commit: string;
+  pr: PullRequest;
+}
+
+export interface ListPrsInput {
+  owner?: string;
+  repo?: string;
+  state?: "open" | "closed" | "all";
+}
+
+export interface PrStatusInput {
+  owner?: string;
+  repo?: string;
+  prNumber: number;
+}
+
+/** A git working directory plus the remote host used to open PRs. */
+export class GitWorkspace {
+  constructor(
+    private readonly workdir: string,
+    private readonly provider: GitHostProvider,
+  ) {}
+
+  /** Run a git command, returning stdout trimmed. Throws with stderr on failure. */
+  private git(args: string[]): Promise<string> {
+    return new Promise((resolve, reject) => {
+      execFile("git", args, { cwd: this.workdir }, (err, stdout, stderr) => {
+        if (err) {
+          reject(new Error((stderr || err.message).trim()));
+        } else {
+          resolve(stdout.trim());
+        }
+      });
+    });
+  }
+
+  /** Owner/repo pair resolved from provider default, then the git remote. */
+  private async resolveOwnerRepo(owner?: string, repo?: string): Promise<{ owner: string; repo: string }> {
+    const remote = await this.git(["remote", "get-url", "origin"]).catch(() => "");
+    // remote: http(s)://host[:port]/owner/repo(.git) or git@host:owner/repo.git
+    const match = remote.match(/(?:^|[^\w\d])([^\/:.]+)\/([^\/]+?)(?:\.git)?$/);
+    const remoteOwner = match?.[1] ?? "";
+    const remoteRepo = match?.[2] ?? "";
+    const defaultOwner = (this.provider as { defaultOwner?: string } & GitHostProvider).defaultOwner;
+    return {
+      // For the current repo the git remote is authoritative; defaultOwner is
+      // only a fallback for repos that don't exist locally yet.
+      owner: owner ?? remoteOwner ?? defaultOwner,
+      repo: repo ?? remoteRepo,
+    };
+  }
+
+  /** Slugify the conventional-commit type+subject into a branch name. */
+  private branchNameFromCommit(message: string): string {
+    const type = message.match(/^([a-z]+)(?:\([^)]+\))?:/)?.[1] ?? "change";
+    const subject = (message.split(":")[1] ?? message)
+      .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+    const suffix = Date.now().toString(36);
+    return `${type}/${subject || "change"}-${suffix}`;
+  }
+
+  /** Current branch name. */
+  async currentBranch(): Promise<string> {
+    return this.git(["branch", "--show-current"]);
+  }
+
+  /** True when the working tree is clean. */
+  async isClean(): Promise<boolean> {
+    return (await this.git(["status", "--porcelain"])) === "";
+  }
+
+  /**
+   * Create a branch from base, commit all current changes, push, and open a PR.
+   * Throws if there is nothing to commit.
+   */
+  async submitChange(input: SubmitChangeInput): Promise<SubmitChangeResult> {
+    const base = input.base ?? "main";
+    const branch = input.branch ?? this.branchNameFromCommit(input.commitMessage);
+    const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
+    if (!owner || !repo) {
+      throw new Error("could not determine repo owner/name from provider or git remote origin");
+    }
+
+    // Ensure we start from the base branch and have the latest.
+    await this.git(["fetch", "origin"]);
+    await this.git(["checkout", base]).catch(async () => {
+      // local base may not exist yet (e.g. first run) — fall back to origin/base
+      await this.git(["checkout", "-b", base, `origin/${base}`]);
+    });
+    // Create/reset the feature branch from base.
+    await this.git(["checkout", "-B", branch, `origin/${base}`]);
+
+    const dirty = (await this.git(["status", "--porcelain"])) !== "";
+    if (!dirty) {
+      // Nothing to commit on top of base — clean up the empty branch.
+      await this.git(["checkout", base]).catch(() => undefined);
+      throw new Error("no changes to submit — working tree is identical to " + base);
+    }
+
+    await this.git(["add", "-A"]);
+    await this.git(["commit", "-m", input.commitMessage]);
+    await this.git(["push", "-u", "origin", branch]);
+
+    const body = input.body ?? "";
+    const issueRefs = input.issues && input.issues.length > 0
+      ? body + (body ? "\n\n" : "") + "Closes " + input.issues.map((n) => "#" + n).join(", ") + "."
+      : body;
+
+    const pr = await this.provider.openPr(owner, repo, {
+      head: branch,
+      base,
+      title: input.title ?? input.commitMessage,
+      body: issueRefs,
+    });
+
+    return { branch, commit: "", pr };
+  }
+
+  async listPrs(input: ListPrsInput = {}): Promise<PullRequest[]> {
+    const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
+    if (!owner || !repo) throw new Error("could not determine repo owner/name");
+    return this.provider.listPrs(owner, repo, { state: input.state });
+  }
+
+  async getPrStatus(input: PrStatusInput): Promise<import("@collective/gitproviders").CommitStatus> {
+    const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
+    if (!owner || !repo) throw new Error("could not determine repo owner/name");
+    return this.provider.getPrStatus(owner, repo, input.prNumber);
+  }
+}
+
+/** Resolve the git repository root by walking up from a starting directory. */
+export function resolveRepoRoot(start: string = process.cwd()): string {
+  return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: start }).toString().trim();
+}
+
+/**
+ * Build a GitWorkspace from GIT_HOST_* environment variables, operating on the
+ * repository root (or COLLECTIVE_REPO_DIR when set). Returns null when no git
+ * host is configured.
+ */
+export function gitOpsFromEnv(env: NodeJS.ProcessEnv = process.env): GitWorkspace | null {
+  const kind = (env.GIT_HOST_KIND ?? "") as "forgejo" | "github";
+  if (kind !== "forgejo" && kind !== "github") return null;
+  const token = env.GIT_HOST_TOKEN;
+  if (!token) return null;
+  const provider = createGitHostProvider({
+    kind,
+    baseUrl: env.GIT_HOST_BASE_URL,
+    token,
+    defaultOwner: env.GIT_HOST_DEFAULT_OWNER,
+  });
+  const repoDir = env.COLLECTIVE_REPO_DIR ?? (() => { try { return resolveRepoRoot(); } catch { return process.cwd(); } })();
+  return new GitWorkspace(repoDir, provider);
+}

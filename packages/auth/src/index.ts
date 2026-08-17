@@ -14,15 +14,17 @@ export type Capability =
   | "issues.update"     // move an issue between board columns
   | "issues.assign"     // assign an issue to a developer
   | "docs.write"
-  | "marketing.build";
+  | "marketing.build"
+  | "git.submit"      // submit code changes as a pull request
+  | "git.read";       // list PRs / read CI status
 
 export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
   manager:        ["ideas.seed", "projects.create", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.assign"],
   "team-lead":    ["projects.list", "tasks.assign", "issues.create", "issues.assign", "chat.read", "chat.post"],
-  architect:      ["ideas.flesh", "projects.list", "chat.read", "chat.post", "docs.write", "issues.create"],
-  developer:      ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update"],
+  architect:      ["ideas.flesh", "projects.list", "chat.read", "chat.post", "docs.write", "issues.create", "git.read"],
+  developer:      ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "git.read", "git.submit"],
   marketing:      ["projects.list", "chat.read", "chat.post", "marketing.build"],
-  documentation:  ["projects.list", "chat.read", "chat.post", "docs.write"],
+  documentation:  ["projects.list", "chat.read", "chat.post", "docs.write", "git.read"],
 };
 
 export function can(role: Role, cap: Capability): boolean {

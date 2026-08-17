@@ -5,6 +5,7 @@ import { assertCan } from "@collective/auth";
 import * as chat from "@collective/chat";
 import * as projects from "@collective/projects";
 import * as issues from "@collective/issues";
+import type { GitWorkspace } from "@collective/gitops";
 
 /**
  * Tool = a single capability of the Collective exposed to an agent.
@@ -15,6 +16,8 @@ export interface ToolCtx {
   db: Db;
   actorId: number;
   actorRole: Role;
+  /** Git workspace for submit_change/list_prs/get_pr_status; absent when unconfigured. */
+  git?: GitWorkspace | null;
 }
 export interface CollectiveTool {
   name: string;
@@ -173,6 +176,69 @@ export const TOOLS: CollectiveTool[] = [
     inputSchema: { type: "object", properties: { channelId: { type: "number" } }, required: ["channelId"] },
     async run(args, ctx) {
       return text(chat.listMessages(ctx.db, Number(args.channelId)));
+    },
+  },
+  {
+    name: "submit_change",
+    description: "Commit all current working-tree changes on a feature branch and open a pull request for review (developer role).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        commitMessage: { type: "string" },
+        title: { type: "string" },
+        body: { type: "string" },
+        branch: { type: "string" },
+        base: { type: "string" },
+        issues: { type: "array", items: { type: "number" } },
+      },
+      required: ["commitMessage"],
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "git.submit");
+      if (!ctx.git) return "ERROR: git host not configured (COLLECTIVE_GIT not available)";
+      const out = await ctx.git.submitChange({
+        commitMessage: String(args.commitMessage),
+        title: args.title ? String(args.title) : undefined,
+        body: args.body ? String(args.body) : undefined,
+        branch: args.branch ? String(args.branch) : undefined,
+        base: args.base ? String(args.base) : undefined,
+        issues: Array.isArray(args.issues) ? args.issues.map((n) => Number(n)) : undefined,
+      });
+      return text({
+        branch: out.branch,
+        prNumber: out.pr.number,
+        prTitle: out.pr.title,
+        prUrl: out.pr.url,
+      });
+    },
+  },
+  {
+    name: "list_prs",
+    description: "List pull requests (optionally filtered by state).",
+    inputSchema: {
+      type: "object",
+      properties: { state: { enum: ["open", "closed", "all"] } },
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "git.read");
+      if (!ctx.git) return "ERROR: git host not configured";
+      const prs = await ctx.git.listPrs({ state: args.state as any });
+      return text(prs.map((p) => ({ number: p.number, title: p.title, state: p.state, url: p.url, head: p.head })));
+    },
+  },
+  {
+    name: "get_pr_status",
+    description: "Read the combined CI status of a pull request.",
+    inputSchema: {
+      type: "object",
+      properties: { prNumber: { type: "number" } },
+      required: ["prNumber"],
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "git.read");
+      if (!ctx.git) return "ERROR: git host not configured";
+      const st = await ctx.git.getPrStatus({ prNumber: Number(args.prNumber) });
+      return text({ state: st.state, statuses: st.statuses });
     },
   },
 ];

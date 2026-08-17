@@ -24,6 +24,9 @@ const DEFAULT_TOOLS: PiSessionTool[] = [
   { name: "create_issue", description: "Create an issue/task.", inputSchema: { type: "object", properties: { title: { type: "string" }, description: { type: "string" }, priority: { type: "string", enum: ["low", "medium", "high", "urgent"] } }, required: ["title"] } },
   { name: "update_issue_status", description: "Move an issue between board columns.", inputSchema: { type: "object", properties: { issueId: { type: "number" }, status: { type: "string", enum: ["todo", "in_progress", "review", "done"] } }, required: ["issueId", "status"] } },
   { name: "assign_issue", description: "Assign an issue to a developer by user id.", inputSchema: { type: "object", properties: { issueId: { type: "number" }, assigneeId: { type: "number" } }, required: ["issueId", "assigneeId"] } },
+  { name: "submit_change", description: "Commit all current working-tree changes on a feature branch and open a pull request for review (developer role).", inputSchema: { type: "object", properties: { commitMessage: { type: "string" }, title: { type: "string" }, body: { type: "string" }, branch: { type: "string" }, base: { type: "string" }, issues: { type: "array", items: { type: "number" } } }, required: ["commitMessage"] } },
+  { name: "list_prs", description: "List pull requests (optionally filtered by state).", inputSchema: { type: "object", properties: { state: { enum: ["open", "closed", "all"] } } } },
+  { name: "get_pr_status", description: "Read the combined CI status of a pull request.", inputSchema: { type: "object", properties: { prNumber: { type: "number" } }, required: ["prNumber"] } },
 ];
 
 /** Call one Collective tool over the identity-scoped HTTP interface. */

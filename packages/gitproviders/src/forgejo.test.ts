@@ -23,3 +23,36 @@ describe("ForgejoProvider.createRepo", () => {
     expect(requestMock).toHaveBeenCalledWith("http://g/api/v1/user/repos", "user:tok", expect.objectContaining({ method: "POST" }));
   });
 });
+
+describe("ForgejoProvider PR methods", () => {
+  beforeEach(() => requestMock.mockReset());
+  const p = new ForgejoProvider({ kind: "forgejo", token: "tok", baseUrl: "http://g" });
+
+  it("openPr posts to pulls with head/base/title and maps html_url", async () => {
+    requestMock.mockResolvedValue({ number: 3, title: "feat", body: "b", html_url: "http://g/pr/3", state: "open", head: { ref: "feat/x", sha: "abc" }, base: { ref: "main" }, draft: false });
+    const out = await p.openPr("dylan", "r", { head: "feat/x", base: "main", title: "feat" });
+    expect(requestMock).toHaveBeenCalledWith("http://g/api/v1/repos/dylan/r/pulls", "tok", expect.objectContaining({ method: "POST" }));
+    expect(out.number).toBe(3);
+    expect(out.url).toBe("http://g/pr/3");
+    expect(out.head).toBe("feat/x");
+    expect(out.headSha).toBe("abc");
+  });
+
+  it("listPrs requests open state by default and maps entries", async () => {
+    requestMock.mockResolvedValue([{ number: 1, title: "a", html_url: "u", state: "open", head: { ref: "h" }, base: { ref: "main" } }]);
+    const out = await p.listPrs("dylan", "r");
+    expect(requestMock).toHaveBeenCalledWith("http://g/api/v1/repos/dylan/r/pulls?state=open&limit=50", "tok");
+    expect(out).toHaveLength(1);
+    expect(out[0].head).toBe("h");
+  });
+
+  it("getPrStatus resolves head sha then queries commit status", async () => {
+    requestMock.mockResolvedValueOnce({ head: { sha: "abc" } });
+    requestMock.mockResolvedValueOnce({ state: "success", statuses: [{ context: "CI / build", state: "success" }] });
+    const out = await p.getPrStatus("dylan", "r", 3);
+    expect(requestMock).toHaveBeenNthCalledWith(1, "http://g/api/v1/repos/dylan/r/pulls/3", "tok");
+    expect(requestMock).toHaveBeenNthCalledWith(2, "http://g/api/v1/repos/dylan/r/commits/abc/status", "tok");
+    expect(out.state).toBe("success");
+    expect(out.statuses[0].context).toBe("CI / build");
+  });
+});

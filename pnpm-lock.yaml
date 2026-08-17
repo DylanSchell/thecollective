@@ -63,6 +63,9 @@ importers:
       '@collective/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@collective/gitops':
+        specifier: workspace:*
+        version: link:../../packages/gitops
       '@collective/gitproviders':
         specifier: workspace:*
         version: link:../../packages/gitproviders
@@ -207,6 +210,16 @@ importers:
         specifier: ^5.6.0
         version: 5.9.3
 
+  packages/gitops:
+    dependencies:
+      '@collective/gitproviders':
+        specifier: workspace:*
+        version: link:../gitproviders
+    devDependencies:
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
+
   packages/gitproviders:
     devDependencies:
       typescript:
@@ -234,6 +247,12 @@ importers:
       '@collective/core':
         specifier: workspace:*
         version: link:../core
+      '@collective/gitops':
+        specifier: workspace:*
+        version: link:../gitops
+      '@collective/gitproviders':
+        specifier: workspace:*
+        version: link:../gitproviders
       '@collective/issues':
         specifier: workspace:*
         version: link:../issues
