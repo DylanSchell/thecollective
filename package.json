@@ -12,6 +12,9 @@
     "dev:web": "pnpm --filter @collective/web dev",
     "dev:agents": "pnpm --filter @collective/agents dev",
     "db:seed": "pnpm --filter @collective/api seed",
+    "deploy:build": "docker compose build",
+    "deploy:up": "docker compose up -d",
+    "deploy:down": "docker compose down",
     "agent:pi": "pnpm --filter @collective/pi-bridge agent",
     "test": "vitest run"
   },

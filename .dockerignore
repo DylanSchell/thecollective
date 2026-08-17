@@ -1,0 +1,14 @@
+node_modules
+**/node_modules
+dist
+**/dist
+*.log
+.env
+.env.*
+data
+.tmp
+.corepack
+.pnpm-store
+.npm-cache
+.npmrc
+.git
