@@ -28,3 +28,40 @@ describe("callTool dispatch + role checks", () => {
     expect(names).toContain("assign_issue");
   });
 });
+
+describe("tool input schemas are well-specified", () => {
+  const schema = (name: string) => TOOLS.find((t) => t.name === name)!.inputSchema;
+
+  it("update_issue_status constrains status to an enum", () => {
+    const s = schema("update_issue_status") as any;
+    expect(s.properties.status.enum).toEqual(["todo", "in_progress", "review", "done"]);
+    expect(s.required).toEqual(["issueId", "status"]);
+    expect(s.additionalProperties).toBe(false);
+  });
+
+  it("list_issues status is an enum, not a free string", () => {
+    const s = schema("list_issues") as any;
+    expect(s.properties.status.enum).toBeDefined();
+  });
+
+  it("create_issue documents priority as an enum", () => {
+    const s = schema("create_issue") as any;
+    expect(s.properties.priority.enum).toEqual(["low", "medium", "high", "urgent"]);
+    expect(s.properties.priority.type).toBe("string");
+  });
+
+  it("every parameter property has a description", () => {
+    for (const t of TOOLS) {
+      const s = t.inputSchema as any;
+      for (const [k, v] of Object.entries(s.properties ?? {})) {
+        expect((v as any).description, `${t.name}.${k} lacks a description`).toBeTruthy();
+      }
+    }
+  });
+
+  it("every tool sets additionalProperties: false", () => {
+    for (const t of TOOLS) {
+      expect((t.inputSchema as any).additionalProperties, `${t.name} missing additionalProperties:false`).toBe(false);
+    }
+  });
+});

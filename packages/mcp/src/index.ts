@@ -40,7 +40,7 @@ export const TOOLS: CollectiveTool[] = [
   {
     name: "list_ideas",
     description: "List ideas (seeds) currently open in the Collective.",
-    inputSchema: { type: "object", properties: {} },
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
     async run(_a, ctx) {
       return text(projects.listIdeas(ctx.db));
     },
@@ -50,8 +50,12 @@ export const TOOLS: CollectiveTool[] = [
     description: "Seed a new idea (management role).",
     inputSchema: {
       type: "object",
-      properties: { title: { type: "string" }, description: { type: "string" } },
+      properties: {
+        title: { type: "string", description: "Short idea title" },
+        description: { type: "string", description: "One or two sentences describing the idea" },
+      },
       required: ["title"],
+      additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "ideas.seed");
@@ -63,8 +67,13 @@ export const TOOLS: CollectiveTool[] = [
     description: "Create a new project in the store.",
     inputSchema: {
       type: "object",
-      properties: { name: { type: "string" }, description: { type: "string" }, ideaId: { type: "number" } },
+      properties: {
+        name: { type: "string", description: "Project name" },
+        description: { type: "string", description: "Project description / goals" },
+        ideaId: { type: "number", description: "Id of the idea this project is seeded from (optional)" },
+      },
       required: ["name"],
+      additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "projects.create");
@@ -74,7 +83,7 @@ export const TOOLS: CollectiveTool[] = [
   {
     name: "list_projects",
     description: "List all projects in the store.",
-    inputSchema: { type: "object", properties: {} },
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
     async run(_a, ctx) {
       assertCan(ctx.actorRole, "projects.list");
       return text(projects.listProjects(ctx.db));
@@ -83,7 +92,7 @@ export const TOOLS: CollectiveTool[] = [
   {
     name: "list_channels",
     description: "List chat channels.",
-    inputSchema: { type: "object", properties: {} },
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
     async run(_a, ctx) {
       return text(chat.listChannels(ctx.db));
     },
@@ -93,8 +102,13 @@ export const TOOLS: CollectiveTool[] = [
     description: "Post a message to a chat channel.",
     inputSchema: {
       type: "object",
-      properties: { channelId: { type: "number" }, body: { type: "string" }, threadRootId: { type: "number" } },
+      properties: {
+        channelId: { type: "number", description: "Id of the channel to post to" },
+        body: { type: "string", description: "Message text" },
+        threadRootId: { type: "number", description: "Id of the root message if this is a thread reply (optional)" },
+      },
       required: ["channelId", "body"],
+      additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "chat.post");
@@ -104,7 +118,7 @@ export const TOOLS: CollectiveTool[] = [
   {
     name: "list_board",
     description: "List the project board (issues grouped by status).",
-    inputSchema: { type: "object", properties: { projectId: { type: "number" } } },
+    inputSchema: { type: "object", properties: { projectId: { type: "number", description: "Scope the board to one project (optional)" } }, additionalProperties: false },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "projects.list");
       return text(issues.listBoard(ctx.db, args.projectId ? Number(args.projectId) : undefined));
@@ -116,10 +130,13 @@ export const TOOLS: CollectiveTool[] = [
     inputSchema: {
       type: "object",
       properties: {
-        projectId: { type: "number" }, title: { type: "string" }, description: { type: "string" },
-        priority: { enum: ["low", "medium", "high", "urgent"] },
+        projectId: { type: "number", description: "Project to create the issue under (optional)" },
+        title: { type: "string", description: "Issue title" },
+        description: { type: "string", description: "Issue description / acceptance criteria" },
+        priority: { type: "string", enum: ["low", "medium", "high", "urgent"], description: "Priority (optional, default medium)" },
       },
       required: ["title"],
+      additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "issues.create");
@@ -137,7 +154,11 @@ export const TOOLS: CollectiveTool[] = [
     description: "List issues, optionally filtered by project/status.",
     inputSchema: {
       type: "object",
-      properties: { projectId: { type: "number" }, status: { type: "string" } },
+      properties: {
+        projectId: { type: "number", description: "Filter issues by project (optional)" },
+        status: { type: "string", enum: ["todo", "in_progress", "review", "done"], description: "Filter by board column (optional)" },
+      },
+      additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "projects.list");
@@ -152,8 +173,12 @@ export const TOOLS: CollectiveTool[] = [
     description: "Move an issue between board columns (todo/in_progress/review/done).",
     inputSchema: {
       type: "object",
-      properties: { issueId: { type: "number" }, status: { enum: ["todo", "in_progress", "review", "done"] } },
+      properties: {
+        issueId: { type: "number", description: "Id of the issue to move" },
+        status: { type: "string", enum: ["todo", "in_progress", "review", "done"], description: "Target board column" },
+      },
       required: ["issueId", "status"],
+      additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "issues.update");
@@ -165,8 +190,12 @@ export const TOOLS: CollectiveTool[] = [
     description: "Assign an issue to a developer by user id.",
     inputSchema: {
       type: "object",
-      properties: { issueId: { type: "number" }, assigneeId: { type: "number" } },
+      properties: {
+        issueId: { type: "number", description: "Id of the issue to assign" },
+        assigneeId: { type: "number", description: "User id of the assignee" },
+      },
       required: ["issueId", "assigneeId"],
+      additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "issues.assign");
@@ -176,7 +205,7 @@ export const TOOLS: CollectiveTool[] = [
   {
     name: "list_messages",
     description: "List messages in a chat channel.",
-    inputSchema: { type: "object", properties: { channelId: { type: "number" } }, required: ["channelId"] },
+    inputSchema: { type: "object", properties: { channelId: { type: "number", description: "Id of the channel to read" } }, required: ["channelId"], additionalProperties: false },
     async run(args, ctx) {
       return text(chat.listMessages(ctx.db, Number(args.channelId)));
     },
@@ -187,14 +216,15 @@ export const TOOLS: CollectiveTool[] = [
     inputSchema: {
       type: "object",
       properties: {
-        commitMessage: { type: "string" },
-        title: { type: "string" },
-        body: { type: "string" },
-        branch: { type: "string" },
-        base: { type: "string" },
-        issues: { type: "array", items: { type: "number" } },
+        commitMessage: { type: "string", description: "Conventional commit message, e.g. \"feat: add CLI tool\"" },
+        title: { type: "string", description: "PR title (defaults to the commit message)" },
+        body: { type: "string", description: "PR description" },
+        branch: { type: "string", description: "Explicit branch name (defaults to a slug of the commit message)" },
+        base: { type: "string", description: "Base branch to target (default \"main\")" },
+        issues: { type: "array", items: { type: "number", description: "Issue number" }, description: "Issue numbers to reference as Closes in the PR body" },
       },
       required: ["commitMessage"],
+      additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "git.submit");
@@ -225,13 +255,14 @@ export const TOOLS: CollectiveTool[] = [
     inputSchema: {
       type: "object",
       properties: {
-        head: { type: "string" },
-        base: { type: "string" },
-        title: { type: "string" },
-        body: { type: "string" },
-        repo: { type: "string" },
+        head: { type: "string", description: "Source branch you already pushed, e.g. \"feat/foo\"" },
+        base: { type: "string", description: "Target branch (default \"main\")" },
+        title: { type: "string", description: "PR title" },
+        body: { type: "string", description: "PR description" },
+        repo: { type: "string", description: "Repo name, or \"owner/name\" (defaults to the git host default owner)" },
       },
       required: ["head", "title"],
+      additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "git.submit");
@@ -256,7 +287,8 @@ export const TOOLS: CollectiveTool[] = [
     description: "List pull requests (optionally filtered by state).",
     inputSchema: {
       type: "object",
-      properties: { state: { enum: ["open", "closed", "all"] } },
+      properties: { state: { type: "string", enum: ["open", "closed", "all"], description: "Filter by PR state (default open)" } },
+      additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "git.read");
@@ -270,8 +302,9 @@ export const TOOLS: CollectiveTool[] = [
     description: "Read the combined CI status of a pull request.",
     inputSchema: {
       type: "object",
-      properties: { prNumber: { type: "number" } },
+      properties: { prNumber: { type: "number", description: "Pull request number" } },
       required: ["prNumber"],
+      additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "git.read");
