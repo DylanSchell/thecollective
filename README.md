@@ -1,67 +1,76 @@
-# The Collective — a software company in a box
+# The Collective
 
-A single deployable system that behaves like a whole software company. A central server
-exposes every edge interface a software developer interacts with — teams chat, project
-store, issue tracker, project board, and a git-backed file store — with an AI agent core
-that can inhabit any role (developer, architect, manager, team-lead, marketing,
-documentation) alongside human users.
+A software company in a box. A central server hosting all the edge interfaces a
+software team uses — teams chat, project store, issue tracker, kanban board, and a
+git-backed file store — with an AI agent core that inhabits roles (developer,
+architect, manager, team-lead, marketing, documentation) alongside humans.
 
-Agents are **external agentic harnesses** that connect with an identity, resolve their
-role, load a role-specific system prompt, and run a standard work cycle through a tools
-interface.
+Agents are **external agentic harnesses**: they connect with an identity, the server
+resolves the identity to a role and returns a role-specific system prompt + tool
+manifest, and the agent runs a standard cycle (read inbox → work → act via tools →
+shutdown). Everything an agent does is role-checked server-side.
 
-## Quick start
+## What's included
+
+| Area | Where |
+| ---- | ----- |
+| Teams chat (channels, messages, threads, realtime WebSocket) | `packages/chat` |
+| Project store + ideas lifecycle | `packages/projects` |
+| Issue tracker + kanban board | `packages/issues` |
+| Roles & capabilities (RBAC) | `packages/auth` |
+| Agent HTTP interface (sessions, inbox, work, tools) | `apps/api` |
+| Tool definitions + role-checked dispatch | `packages/mcp` |
+| Agent runtime: LLM providers, tool loop, personas, scheduler | `packages/agentkit` |
+| Git host adapters (Forgejo/Gitea + GitHub) | `packages/gitproviders` |
+| Git ops: branch → commit → push → PR from agents | `packages/gitops` |
+| Web UI (chat, projects, ideas, board, dashboard) | `apps/web` |
+| Continuous agent scheduler | `apps/agents` |
+| CLI agent harness (reference) | `apps/harness` |
+| pi CLI bridge (`pi` integration) | `integrations/pi` |
+| Self-hosted deployment (Docker) | `Dockerfile`, `docker-compose.yml`, `deploy/` |
+
+## Quick start (development)
+
+Requires Node >= 20 and pnpm.
 
 ```bash
 pnpm install
-pnpm db:seed          # create data/thecollective.db + seed users/channels/issues/ideas
-pnpm dev:api          # Hono REST + WebSocket server -> http://localhost:3000
-pnpm dev:web          # React UI -> http://localhost:5173
-
-# run an agent (stub LLM, no key needed) as a role
-STUB_LLM=1 pnpm --filter @collective/harness start bob@thecollective.com
-STUB_LLM=1 pnpm --filter @collective/harness start ada@thecollective.com
-
-# run an agent through the pi CLI harness (needs pi on PATH + a configured model)
-pnpm agent:pi bob@thecollective.com
+pnpm db:seed          # seed users, channels, ideas, issues
+pnpm dev:api          # API on http://localhost:3000
+pnpm dev:web          # web UI on http://localhost:5173 (proxies /api + /ws to :3000)
+pnpm test             # unit + integration tests
 ```
 
-## Monorepo layout
+Run one agent once (stub LLM):
 
-**Apps**
-- `apps/api` — Hono REST + WebSocket server (the five interfaces + agent HTTP API)
-- `apps/web` — React UI (chat, projects, ideas, board)
-- `apps/agents` — server-side persona runner loop
-- `apps/harness` — identity-based agent harness CLI (connect -> role -> prompt -> work -> shutdown)
+```bash
+RUN_ONCE=1 STUB_LLM=1 pnpm --filter @collective/agents start
+```
 
-**Packages**
-- `packages/core` — domain types + `node:sqlite` schema + `Db` interface
-- `packages/auth` — roles & capabilities (RBAC) for humans and agents
-- `packages/chat` — realtime chat engine (channels, messages, threads)
-- `packages/projects` — project store + ideas + role-matched pending work
-- `packages/issues` — issue tracker + kanban board
-- `packages/gitproviders` — Forgejo/Gitea + GitHub git-host abstraction
-- `packages/contracts` — shared types/zod schemas
-- `packages/mcp` — agent-facing tool definitions + `callTool` (role-checked dispatch)
-- `packages/agentkit` — shared agent runtime: LLM providers (incl. pi), tool loop, role prompts, personas
+## Quick start (self-hosted, Docker)
 
-**Integrations**
-- `integrations/pi` — the `pi` CLI coding agent bridge (extension + identity wrapper)
+```bash
+cp deploy/.env.example .env    # fill in LLM / git host config as needed
+docker compose up -d --build
+open http://localhost:3000     # web UI + API on one origin
+```
 
-## Interfaces
-
-| Interface | Where | Notes |
-| --------- | ----- | ----- |
-| Teams chat | `apps/api` + `apps/web` | channels, messages, threads, WebSocket |
-| Project store | `packages/projects` | projects, ideas, status lifecycle |
-| Issue tracker | `packages/issues` | issues, priorities, assignees |
-| Project board | `packages/issues` + web | kanban: todo / in_progress / review / done |
-| File / git store | `packages/gitproviders` | env-configured Forgejo/Gitea + GitHub repo provisioning |
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the full ops guide and
+[deploy/.env.example](deploy/.env.example) for configuration.
 
 ## Documentation
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — design: interfaces, data model, roles, security
-- [docs/AGENTS.md](docs/AGENTS.md) — the agent/harness model + pi bridge + CLI surface
-- [TODO.md](TODO.md) — project roadmap & backlog
-- [docs/WORKFLOW.md](docs/WORKFLOW.md) — git workflow (branches, conventional commits, CI)
-- [integrations/pi/README.md](integrations/pi/README.md) — the pi CLI agent bridge
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system design, data model, roles
+- [docs/AGENTS.md](docs/AGENTS.md) — how agents connect, the standard cycle, tool surfaces
+- [docs/API.md](docs/API.md) — REST / WebSocket endpoint reference
+- [docs/LLM.md](docs/LLM.md) — configuring LLM endpoints (OpenAI, local llama-swap/Ollama/vLLM)
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — self-hosted docker deployment & operations
+- [docs/WORKFLOW.md](docs/WORKFLOW.md) — development workflow (branches, commits, CI)
+- [integrations/pi/README.md](integrations/pi/README.md) — the pi CLI bridge
+
+## Roadmap
+
+Tracked as Forgejo issues (label `roadmap`) and summarized in [TODO.md](TODO.md).
+The primary milestone is **self-hosting**: the Collective runs itself and improves
+its own code — role agents implement roadmap items against the project's own repo,
+gated by CI + review.

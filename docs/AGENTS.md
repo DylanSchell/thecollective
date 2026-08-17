@@ -1,5 +1,9 @@
 # Agents
 
+> See also: [docs/README.md](README.md) for the full documentation index,
+> [docs/TOOLS.md](TOOLS.md) for the tool reference, [docs/LLM.md](LLM.md) for
+> configuring the model endpoint.
+
 The Collective's "agents" are **external agentic harnesses**. Nothing runs inside the
 server except the tools they call. An agent connects with an identity, the server
 resolves the identity to a role and returns a role-specific system prompt + tool
@@ -35,7 +39,7 @@ manifest, and the harness runs a standard cycle before shutting down.
 
 A reference CLI harness (`pnpm --filter @collective/harness start <identity>`) that
 walks the standard cycle once. Use `STUB_LLM=1` for a no-key stub LLM, or configure a
-real model via `OPENAI_API_KEY` / LLM provider env.
+real model via `LLM_BASE_URL` / `LLM_MODEL` / `OPENAI_API_KEY` (see [docs/LLM.md](LLM.md)).
 
 ## `apps/agents` — continuous agent runtime
 
@@ -51,6 +55,8 @@ Env:
 - `IDENTITIES` — comma-separated agent emails to run (default the seeded agent accounts).
 - `TICK_MS` / `COOLDOWN_MS` — tick interval and per-agent idle cooldown (defaults 60s/120s).
 - `LLM` (auto|openai) and `STUB_LLM=1` for the stub provider.
+- `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` — point agents at any OpenAI-compatible
+  endpoint (e.g. a local llama-swap/Ollama/vLLM on the host). See [docs/LLM.md](LLM.md).
 - `RUN_ONCE=1` — run a single tick then exit.
 
 Each tick, an agent is skipped when it has no pending work or is still inside its
@@ -60,8 +66,9 @@ and issue board consistent.
 ## `packages/agentkit`
 
 Shared agent runtime:
-- `LLMProvider` interface + providers: `StubProvider`, `OpenAICompatibleProvider`,
-  `PiProvider` (currently delegates to an OpenAI-compatible endpoint).
+- `LLMProvider` interface + providers: `StubProvider`, `OpenAICompatibleProvider`
+  (configurable base URL / model / key via env), `PiProvider` (delegates to an
+  OpenAI-compatible endpoint).
 - `runToolLoop` — model ↔ tools loop.
 - `prompts.ts` — `STANDARD_CYCLE` + `roleSystemPrompt(role)`.
 - `personas.ts` — per-role personas + tool lists.
