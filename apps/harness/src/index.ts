@@ -1,7 +1,6 @@
 import {
-  runToolLoop, PiProvider, OpenAICompatibleProvider, StubProvider, type LLMProvider,
+  runToolLoop, PiProvider, OpenAICompatibleProvider, StubProvider, ApiClient, type LLMProvider,
 } from "@collective/agentkit";
-import { ApiClient } from "./api-client.js";
 
 const BASE = process.env.DSH_API ?? "http://localhost:3000";
 const identity = process.env.IDENTITY ?? process.argv[2] ?? "bob@thecollective.com";

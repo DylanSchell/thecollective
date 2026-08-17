@@ -1,0 +1,142 @@
+import { ApiClient, type Session, type WorkItem, type InboxItem } from "./api-client.js";
+import { runToolLoop } from "./tool-loop.js";
+import type { LLMProvider } from "./llm.js";
+
+/**
+ * Continuous agent runtime. Runs the standard cycle (connect -> read inbox &
+ * pending work -> act via tools -> end session) for a set of agent identities on
+ * a fixed tick, skipping any agent that has no pending work or is inside its
+ * cooldown. This is how the Collective works the backlog autonomously rather
+ * than only on-demand.
+ */
+
+export interface SchedulerOptions {
+  apiBase: string;
+  llm: LLMProvider;
+  /** Identities (emails) of the agents to run, in priority order. */
+  identities: string[];
+  /** Milliseconds between ticks. Default 60_000. */
+  tickMs?: number;
+  /** Min ms an agent must idle between successful runs. Default 120_000. */
+  cooldownMs?: number;
+  /** Max tool-call turns per run. Default 8. */
+  maxTurns?: number;
+  /** Called each tick for observability; errors are non-fatal. */
+  onTick?: (report: TickReport) => void;
+}
+
+export interface AgentRun {
+  identity: string;
+  /** True when the agent actually acted (had pending work and ran the loop). */
+  acted: boolean;
+  /** Reason for skipping when not acted. */
+  skipped?: "no-work" | "cooldown" | "error";
+  error?: string;
+  output?: string;
+}
+
+export interface TickReport {
+  tick: number;
+  timestamp: number;
+  runs: AgentRun[];
+}
+
+export class ContinuousAgentScheduler {
+  private readonly tickMs: number;
+  private readonly cooldownMs: number;
+  private readonly maxTurns: number;
+  private lastActedAt = new Map<string, number>();
+  private tickCount = 0;
+  private stopped = false;
+
+  constructor(private readonly opts: SchedulerOptions) {
+    this.tickMs = opts.tickMs ?? 60_000;
+    this.cooldownMs = opts.cooldownMs ?? 120_000;
+    this.maxTurns = opts.maxTurns ?? 8;
+  }
+
+  stop(): void { this.stopped = true; }
+
+  /** Run one agent's standard cycle; returns false when it had nothing to do. */
+  private async runAgent(client: ApiClient, identity: string): Promise<AgentRun> {
+    const session = await client.connect(identity);
+    try {
+      const [inbox, work] = await Promise.all([client.inbox(session.token), client.work(session.token)]);
+      if (work.length === 0) {
+        return { identity, acted: false, skipped: "no-work" };
+      }
+      const output = await this.act(session, inbox, work, client);
+      return { identity, acted: true, output };
+    } finally {
+      await client.end(session.token).catch(() => undefined);
+    }
+  }
+
+  /** Build the instruction and run the tool loop (or the deterministic stub path). */
+  private async act(session: Session, inbox: InboxItem[], work: WorkItem[], client: ApiClient): Promise<string> {
+    const instruction =
+      "You are the " + session.role + " of The Collective. " +
+      "Run your standard cycle now. Inbox: " + JSON.stringify(inbox) +
+      ". Pending work: " + JSON.stringify(work) +
+      ". Take the most useful permitted action(s) on this work, then summarize what you did.";
+
+    if (this.opts.llm.stub) {
+      // Deterministic demo path: report the pending work to the first channel.
+      let firstId = 1;
+      try {
+        const chans = await client.executeTool(session.token, "list_channels", {});
+        const arr = JSON.parse(chans.result);
+        if (Array.isArray(arr) && arr.length > 0) firstId = arr[0].id;
+      } catch { /* ignore */ }
+      const body = session.name + " (" + session.role + ") found " + work.length + " pending item(s): " +
+        work.map((w) => w.kind + "#" + w.id + " " + w.title).join("; ") + ". No action taken (stub).";
+      await client.executeTool(session.token, "post_message", { channelId: firstId, body });
+      return body;
+    }
+
+    const execute = async (name: string, args: Record<string, unknown>) => {
+      const r = await client.executeTool(session.token, name, args);
+      return r.result;
+    };
+    return runToolLoop({
+      llm: this.opts.llm,
+      system: session.systemPrompt,
+      instruction,
+      tools: session.tools,
+      execute,
+      maxTurns: this.maxTurns,
+    });
+  }
+
+  /** Run a single tick over all identities; returns the per-agent report. */
+  async tick(): Promise<TickReport> {
+    this.tickCount += 1;
+    const client = new ApiClient(this.opts.apiBase);
+    const runs: AgentRun[] = [];
+    for (const identity of this.opts.identities) {
+      const last = this.lastActedAt.get(identity) ?? 0;
+      if (Date.now() - last < this.cooldownMs) {
+        runs.push({ identity, acted: false, skipped: "cooldown" });
+        continue;
+      }
+      try {
+        const run = await this.runAgent(client, identity);
+        if (run.acted) this.lastActedAt.set(identity, Date.now());
+        runs.push(run);
+      } catch (e) {
+        runs.push({ identity, acted: false, skipped: "error", error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    const report: TickReport = { tick: this.tickCount, timestamp: Date.now(), runs };
+    try { this.opts.onTick?.(report); } catch { /* observability must not break the loop */ }
+    return report;
+  }
+
+  /** Run forever until stop() or a fatal signal handler calls stop(). */
+  async runForever(): Promise<void> {
+    while (!this.stopped) {
+      await this.tick().catch((e) => console.error("[scheduler] tick failed:", e));
+      await new Promise((r) => setTimeout(r, this.tickMs));
+    }
+  }
+}

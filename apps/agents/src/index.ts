@@ -1,27 +1,91 @@
-import { openDb } from "@collective/core";
-import { migrate } from "./migrate.js";
-import { getPersona, runToolLoop, OpenAICompatibleProvider, StubProvider } from "@collective/agentkit";
-import type { ToolCtx } from "@collective/mcp";
+import { ContinuousAgentScheduler, OpenAICompatibleProvider, StubProvider } from "@collective/agentkit";
+import { runOneShot } from "./one-shot.js";
 
-const personaName = process.env.PERSONA ?? "manager";
-const persona = getPersona(personaName);
+/**
+ * The Collective continuous agent runtime.
+ *
+ * Default: run all role agents on a schedule so the Collective works the
+ * backlog autonomously. Set RUN_ONCE=1 for a single tick (useful in CI), or
+ * IDENTITIES to override which agents run.
+ *
+ * Env:
+ *   DSH_API         API base URL            (default http://localhost:3000)
+ *   IDENTITIES      comma-separated emails  (default all seeded agents)
+ *   TICK_MS         scheduler tick interval (default 60000)
+ *   COOLDOWN_MS     per-agent cooldown      (default 120000)
+ *   RUN_ONCE        "1" -> run a single tick then exit
+ *   LLM             "pi" | "openai" | "auto" (default auto)
+ *   STUB_LLM        "1" -> deterministic stub provider
+ */
+const DSH_API = process.env.DSH_API ?? "http://localhost:3000";
+const TICK_MS = Number(process.env.TICK_MS ?? 60_000);
+const COOLDOWN_MS = Number(process.env.COOLDOWN_MS ?? 120_000);
+const RUN_ONCE = process.env.RUN_ONCE === "1";
 
-const db = migrate(openDb());
-const actor = db.get<{ id: number }>("SELECT * FROM users WHERE name = ?", persona.name);
-if (!actor) {
-  console.error("Agent " + persona.name + " not found. Run pnpm db:seed first.");
-  process.exit(1);
+function chooseProvider() {
+  const which = (process.env.LLM ?? "auto").toLowerCase();
+  if (which === "openai") return new OpenAICompatibleProvider();
+  const hasKey = !!(process.env.OPENAI_API_KEY || process.env.DSH_LLM_KEY);
+  return process.env.STUB_LLM === "1" || !hasKey ? new StubProvider() : new OpenAICompatibleProvider();
 }
 
-const ctx: ToolCtx = { db, actorId: actor.id, actorRole: persona.role };
-const useStub = process.env.STUB_LLM === "1" || !(process.env.OPENAI_API_KEY || process.env.DSH_LLM_KEY);
-const llm = useStub ? new StubProvider() : new OpenAICompatibleProvider();
+// Default identities: the seeded agent accounts.
+const DEFAULT_IDENTITIES = [
+  "managerbot@thecollective.com",
+  "archi@thecollective.com",
+  "devon@thecollective.com",
+];
 
-const instruction = process.env.INSTRUCTION
-  ?? "Review the open ideas. For the first open idea, create a project from it and announce it in the management channel. Summarize what you did.";
+function parseIdentities(): string[] {
+  if (process.env.IDENTITIES) {
+    return process.env.IDENTITIES.split(",").map((s) => s.trim()).filter(Boolean);
+  }
+  return DEFAULT_IDENTITIES;
+}
 
-console.log("[agents] persona=" + persona.name + " role=" + persona.role + " llm=" + (llm.stub ? "stub" : "openai-compatible"));
-const execute = (name: string, args: Record<string, unknown>) => import("@collective/mcp").then((m) => m.callTool(name, args, ctx));
-const output = await runToolLoop({ llm, system: persona.systemPrompt, instruction, tools: persona.tools, execute });
-console.log("[agents] output: " + output);
-process.exit(0);
+const identities = parseIdentities();
+const llm = chooseProvider();
+
+console.log("[agents] continuous runtime | api=" + DSH_API + " tick=" + TICK_MS + "ms cooldown=" + COOLDOWN_MS + "ms runOnce=" + RUN_ONCE);
+console.log("[agents] identities: " + identities.join(", "));
+console.log("[agents] llm: " + (llm.stub ? "stub" : "openai-compatible"));
+
+if (process.argv.includes("--once") || process.env.AGENT_MODE === "once") {
+  const out = await runOneShot();
+  console.log("[one-shot] output: " + out);
+  process.exit(0);
+}
+
+const scheduler = new ContinuousAgentScheduler({
+  apiBase: DSH_API,
+  llm,
+  identities,
+  tickMs: TICK_MS,
+  cooldownMs: COOLDOWN_MS,
+  onTick: (report) => {
+    for (const run of report.runs) {
+      if (run.acted) {
+        console.log("[tick " + report.tick + "] " + run.identity + " acted: " + (run.output ?? "").slice(0, 120));
+      } else if (run.skipped === "error") {
+        console.error("[tick " + report.tick + "] " + run.identity + " error: " + run.error);
+      } else {
+        console.log("[tick " + report.tick + "] " + run.identity + " skipped: " + run.skipped);
+      }
+    }
+  },
+});
+
+const shutdown = () => {
+  console.log("[agents] shutting down...");
+  scheduler.stop();
+  process.exit(0);
+};
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
+
+if (RUN_ONCE) {
+  const report = await scheduler.tick();
+  console.log("[agents] run-once complete, tick=" + report.tick);
+} else {
+  await scheduler.runForever();
+}
