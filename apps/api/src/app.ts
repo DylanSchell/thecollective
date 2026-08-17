@@ -24,9 +24,12 @@ import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectI
  */
 import type { Server as HttpServer } from "node:http";
 import type { Http2Server, Http2SecureServer } from "node:http2";
+import { readFile } from "node:fs/promises";
+import { join, normalize, extname } from "node:path";
 export interface CollectiveApp { app: Hono; injectWebSocket: (server: HttpServer | Http2Server | Http2SecureServer) => void; }
-export function createApp(db: Db, opts: { git?: GitWorkspace | null } = {}): CollectiveApp {
+export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: string | null } = {}): CollectiveApp {
   const gitWorkspace = opts.git !== undefined ? opts.git : gitOpsFromEnv();
+  const webDist = opts.webDist !== undefined ? opts.webDist : (process.env.WEB_DIST || null);
 
   const app = new Hono();
   app.use("*", cors());
@@ -221,6 +224,49 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null } = {}): Col
       onError(_e, ws) { ws.close(); },
     };
   }));
+
+  // ---------- Static web UI (same-origin) ----------
+  // When WEB_DIST points at the built web app, serve it with an SPA fallback
+  // so the API and UI share one origin (no CORS / separate hosting needed).
+  if (webDist) {
+    const root = normalize(webDist);
+    const MIME: Record<string, string> = {
+      ".html": "text/html; charset=utf-8",
+      ".js": "text/javascript",
+      ".mjs": "text/javascript",
+      ".css": "text/css",
+      ".json": "application/json",
+      ".svg": "image/svg+xml",
+      ".png": "image/png",
+      ".jpg": "image/jpeg",
+      ".ico": "image/x-icon",
+      ".woff": "font/woff",
+      ".woff2": "font/woff2",
+    };
+    const MIME_DEFAULT = "application/octet-stream";
+
+    app.get("*", async (c) => {
+      const url = new URL(c.req.url).pathname;
+      if (url.startsWith("/api/") || url.startsWith("/ws")) {
+        return c.json({ error: "not found" }, 404);
+      }
+      const reqPath = url === "/" ? "index.html" : url.replace(/^\/+/, "");
+      const filePath = join(root, reqPath);
+      const safe = filePath.startsWith(root) ? filePath : join(root, "index.html");
+      try {
+        const body = await readFile(safe);
+        return c.body(body, 200, { "Content-Type": MIME[extname(safe)] ?? MIME_DEFAULT });
+      } catch {
+        // SPA fallback: unknown client route -> index.html
+        try {
+          const body = await readFile(join(root, "index.html"));
+          return c.body(body, 200, { "Content-Type": "text/html; charset=utf-8" });
+        } catch {
+          return c.json({ error: "web UI not built", hint: "run pnpm --filter @collective/web build or set WEB_DIST" }, 503);
+        }
+      }
+    });
+  }
 
   return { app, injectWebSocket };
 }

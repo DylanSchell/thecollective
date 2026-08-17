@@ -1,0 +1,50 @@
+# The Collective - self-hosted stack.
+#
+#   api     : Hono API serving the REST/WS agent interface + the built web UI (same origin)
+#   agents  : continuous agent scheduler that connects to the API and works the backlog
+#
+# Both share one image (see Dockerfile). Secrets/config come from the environment:
+# copy deploy/.env.example to .env at the repo root (or the location of your choice)
+# and set GIT_HOST_* if you want git-backed features.
+
+services:
+  api:
+    build: .
+    image: thecollective:latest
+    container_name: thecollective-api
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+      DSH_DB: /data/thecollective.db
+      WEB_DIST: /app/apps/web/dist
+      # Git host config (optional): uncomment and set in .env
+      # GIT_HOST_KIND: $${GIT_HOST_KIND}
+      # GIT_HOST_BASE_URL: $${GIT_HOST_BASE_URL}
+      # GIT_HOST_DEFAULT_OWNER: $${GIT_HOST_DEFAULT_OWNER}
+      # GIT_HOST_TOKEN: $${GIT_HOST_TOKEN}
+    volumes:
+      - collective-data:/data
+    ports:
+      - "3000:3000"
+
+  agents:
+    build: .
+    image: thecollective:latest
+    container_name: thecollective-agents
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      DSH_API: http://api:3000
+      # Agent runtime config
+      IDENTITIES: $${IDENTITIES:-managerbot@thecollective.com,archi@thecollective.com,devon@thecollective.com}
+      TICK_MS: $${TICK_MS:-60000}
+      COOLDOWN_MS: $${COOLDOWN_MS:-120000}
+      # LLM config: set OPENAI_API_KEY (or DSH_LLM_KEY) to use a real model, else stub
+      OPENAI_API_KEY: $${OPENAI_API_KEY:-}
+      DSH_LLM_KEY: $${DSH_LLM_KEY:-}
+      DSH_LLM_MODEL: $${DSH_LLM_MODEL:-}
+    command: ["pnpm", "--filter", "@collective/agents", "start"]
+
+volumes:
+  collective-data:
