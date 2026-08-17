@@ -14,8 +14,11 @@ import { runOneShot } from "./one-shot.js";
  *   TICK_MS         scheduler tick interval (default 60000)
  *   COOLDOWN_MS     per-agent cooldown      (default 120000)
  *   RUN_ONCE        "1" -> run a single tick then exit
- *   LLM             "pi" | "openai" | "auto" (default auto)
+ *   LLM             "openai" | "auto" (default auto)
  *   STUB_LLM        "1" -> deterministic stub provider
+ *   LLM_BASE_URL    OpenAI-compatible endpoint (e.g. http://localhost:8080/v1 for llama-swap)
+ *   LLM_MODEL       model id to use (default gpt-4o-mini)
+ *   LLM_API_KEY     optional key for the endpoint
  */
 const DSH_API = process.env.DSH_API ?? "http://localhost:3000";
 const TICK_MS = Number(process.env.TICK_MS ?? 60_000);
@@ -25,8 +28,13 @@ const RUN_ONCE = process.env.RUN_ONCE === "1";
 function chooseProvider() {
   const which = (process.env.LLM ?? "auto").toLowerCase();
   if (which === "openai") return new OpenAICompatibleProvider();
-  const hasKey = !!(process.env.OPENAI_API_KEY || process.env.DSH_LLM_KEY);
-  return process.env.STUB_LLM === "1" || !hasKey ? new StubProvider() : new OpenAICompatibleProvider();
+  // A custom base URL (e.g. local llama-swap/Ollama/vLLM) is a real endpoint even
+  // without a key; otherwise require a key or fall back to the stub.
+  const hasEndpoint = !!(process.env.LLM_BASE_URL || process.env.DSH_LLM_BASE_URL);
+  const hasKey = !!(process.env.OPENAI_API_KEY || process.env.DSH_LLM_KEY || process.env.LLM_API_KEY);
+  return process.env.STUB_LLM === "1" || (!hasEndpoint && !hasKey)
+    ? new StubProvider()
+    : new OpenAICompatibleProvider();
 }
 
 // Default identities: the seeded agent accounts.

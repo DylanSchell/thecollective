@@ -57,14 +57,22 @@ docker compose down -v
 See [deploy/.env.example](.env.example) for the full list. Highlights:
 
 - **Agent scheduler**: `IDENTITIES`, `TICK_MS`, `COOLDOWN_MS`.
-- **LLM**: `OPENAI_API_KEY` / `DSH_LLM_KEY` (+ `DSH_LLM_MODEL`). Leave blank to run with the stub LLM.
+- **LLM** (OpenAI-compatible endpoint): `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`.
+  Default `LLM_BASE_URL` is `http://host.docker.internal:8080/v1` so the agents container can
+  reach a model hosted on the same machine (llama-swap / Ollama / vLLM). Override to use any
+  endpoint/model. Set `STUB_LLM=1` to run agents with the deterministic stub provider.
 - **Git host** (enables `submit_change` / PR tools): `GIT_HOST_KIND`, `GIT_HOST_BASE_URL`,
   `GIT_HOST_DEFAULT_OWNER`, `GIT_HOST_TOKEN`.
 
 ## Notes
 
+- Full documentation lives in [docs/](../docs): [API reference](../docs/API.md),
+  [tool reference](../docs/TOOLS.md), [LLM config](../docs/LLM.md),
+  [deployment guide](../docs/DEPLOYMENT.md), [agents](../docs/AGENTS.md).
 - The `agents` service talks to `api` over the internal compose network (`http://api:3000`);
   only the API port is exposed to the host.
+- `agents` maps `host.docker.internal` (via `extra_hosts`) so it can reach services running on
+  the host — in particular the LLM endpoint. To use a different LLM, set `LLM_BASE_URL` in `.env`.
 - `node:sqlite` is built into Node 24, so no separate DB service is required.
 - The API runs via `tsx` because the monorepo resolves `@collective/*` packages directly to
   their TypeScript sources; no build step is needed for module resolution (only the web UI

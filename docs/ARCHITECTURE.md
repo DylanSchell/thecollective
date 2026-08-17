@@ -49,7 +49,11 @@ Example: `developer` can `issues.update` (move own work) but not `issues.assign`
 3. **Issue tracker** — `packages/issues`: issues, priorities, assignees.
 4. **Project board** — `packages/issues` `listBoard`: kanban columns.
 5. **File / git store** — `packages/gitproviders`: `GitHostProvider` abstraction with
-   Forgejo/Gitea + GitHub adapters, configured from `GIT_HOST_*` env (`gitHostFromEnv()`).
+   Forgejo/Gitea + GitHub adapters (createRepo, openPr, listPrs, getPrStatus), configured
+   from `GIT_HOST_*` env (`gitHostFromEnv()`).
+6. **Git ops for agents** — `packages/gitops`: `GitWorkspace` turns working-tree changes
+   into PRs (`submit_change`: branch → commit → push → open PR) so agents can contribute
+   code to the project itself, gated by CI + review.
 
 ## Tool dispatch & permission flow
 
@@ -64,6 +68,19 @@ Agents are external harnesses (see [AGENTS.md](AGENTS.md)). The server provides 
 identity-session interface (`/api/agent/session`, `/inbox`, `/work`, `/tool`,
 `/session/end`). `packages/agentkit` is the shared runtime (LLM providers, tool loop,
 role prompts, personas).
+
+`packages/agentkit` also ships:
+- `ApiClient` — HTTP client for the agent interface (used by harness, scheduler, tests).
+- `ContinuousAgentScheduler` — the runtime behind `apps/agents`: runs the standard
+  cycle for each identity on a tick (skipping agents with no pending work or inside
+  their cooldown), so the Collective works its backlog autonomously.
+
+## Deployment
+
+The platform self-hosts with Docker: a single image (see `Dockerfile`) runs the API —
+which also serves the built web UI same-origin — and the continuous agent scheduler.
+See [docs/DEPLOYMENT.md](DEPLOYMENT.md). Agents may run in the compose stack or outside
+it (e.g. on the host, to reach a locally-hosted LLM); see [docs/LLM.md](LLM.md).
 
 ## Security notes
 
