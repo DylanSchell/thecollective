@@ -83,6 +83,12 @@ const pi = spawn("pi", piArgs, {
   env: {
     ...process.env,
     COLLECTIVE_SESSION: sessionFile,
+    // Tell extensions (context-mode in particular) that the project root IS the
+    // workspace. Without this they resolve the project from the wrapper's cwd and
+    // deny pi's file/bash tools as "outside the project root" — the tools then
+    // silently return nothing and pi exits early.
+    PI_PROJECT_DIR: workspaceDir,
+    CONTEXT_MODE_PROJECT_DIR: workspaceDir,
   },
 });
 
