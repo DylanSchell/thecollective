@@ -1,5 +1,5 @@
 import { request } from "./http.js";
-import type { GitHostConfig, GitRepo, GitHostProvider } from "./types.js";
+import type { CommitStatus, GitHostConfig, GitRepo, GitHostProvider, OpenPrOptions, PullRequest } from "./types.js";
 
 /** Forgejo and Gitea share the same REST API. */
 export class ForgejoProvider implements GitHostProvider {
@@ -48,5 +48,50 @@ export class ForgejoProvider implements GitHostProvider {
       name: data.name, owner: data.owner.login, fullName: data.full_name,
       cloneUrl: data.clone_url, defaultBranch: data.default_branch ?? "main", createdAt: data.created_at,
     };
+  }
+
+  async openPr(owner: string, repo: string, opts: OpenPrOptions): Promise<PullRequest> {
+    const data = await request(`${this.base}/api/v1/repos/${owner}/${repo}/pulls`, this.cfg.token, {
+      method: "POST",
+      body: JSON.stringify({
+        head: opts.head, base: opts.base, title: opts.title, body: opts.body ?? "",
+        draft: opts.draft ?? false,
+      }),
+    });
+    return {
+      number: data.number, title: data.title, body: data.body,
+      url: data.html_url, state: data.state,
+      head: data.head?.ref ?? opts.head, base: data.base?.ref ?? opts.base,
+      headSha: data.head?.sha, draft: data.draft,
+    };
+  }
+
+  async listPrs(owner: string, repo: string, opts?: { state?: "open" | "closed" | "all" }): Promise<PullRequest[]> {
+    const state = opts?.state ?? "open";
+    const data = await request(`${this.base}/api/v1/repos/${owner}/${repo}/pulls?state=${state}&limit=50`, this.cfg.token);
+    return (Array.isArray(data) ? data : []).map((p: any) => ({
+      number: p.number, title: p.title, body: p.body,
+      url: p.html_url, state: p.state,
+      head: p.head?.ref ?? "", base: p.base?.ref ?? "",
+      headSha: p.head?.sha, draft: p.draft,
+    }));
+  }
+
+  async getPrStatus(owner: string, repo: string, prNumber: number): Promise<CommitStatus> {
+    // Resolve the PR's head SHA, then query the combined commit status.
+    const pr = await request(`${this.base}/api/v1/repos/${owner}/${repo}/pulls/${prNumber}`, this.cfg.token);
+    const sha = pr.head?.sha;
+    if (!sha) return { state: "unknown", statuses: [] };
+    const data = await request(`${this.base}/api/v1/repos/${owner}/${repo}/commits/${sha}/status`, this.cfg.token);
+    const statuses = (data.statuses ?? []).map((s: any) => ({
+      context: s.context ?? "", state: s.state ?? "unknown",
+      targetUrl: s.target_url, description: s.description,
+    }));
+    const state: CommitStatus["state"] = data.state === "success" ? "success"
+      : data.state === "failure" ? "failure"
+      : data.state === "error" ? "error"
+      : data.state === "pending" ? "pending"
+      : "unknown";
+    return { state, statuses };
   }
 }

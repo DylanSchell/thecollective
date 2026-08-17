@@ -9,12 +9,44 @@ export interface GitRepo {
   createdAt: string;
 }
 
+export interface PullRequest {
+  number: number;
+  title: string;
+  body?: string;
+  url: string;
+  state: string;
+  head: string;
+  base: string;
+  headSha?: string;
+  draft?: boolean;
+}
+
+/** Combined CI status of a commit (aggregates individual check/status runs). */
+export interface CommitStatus {
+  state: "success" | "failure" | "pending" | "error" | "unknown";
+  statuses: Array<{ context: string; state: string; targetUrl?: string; description?: string }>;
+}
+
+export interface OpenPrOptions {
+  head: string;      // source branch
+  base: string;      // target branch (e.g. "main")
+  title: string;
+  body?: string;
+  draft?: boolean;
+}
+
 export interface GitHostProvider {
   readonly kind: GitHostKind;
   /** Create an empty repository and return its metadata. */
   createRepo(opts: { owner?: string; name: string; description?: string; private?: boolean }): Promise<GitRepo>;
   listRepos(opts?: { owner?: string }): Promise<GitRepo[]>;
   getRepo(owner: string, name: string): Promise<GitRepo | undefined>;
+  /** Open a pull request from head onto base. */
+  openPr(owner: string, repo: string, opts: OpenPrOptions): Promise<PullRequest>;
+  /** List pull requests for a repo, optionally filtered by state. */
+  listPrs(owner: string, repo: string, opts?: { state?: "open" | "closed" | "all" }): Promise<PullRequest[]>;
+  /** Combined CI status for the head commit of a pull request. */
+  getPrStatus(owner: string, repo: string, prNumber: number): Promise<CommitStatus>;
 }
 
 export interface GitHostConfig {

@@ -1,5 +1,5 @@
 import { request } from "./http.js";
-import type { GitHostConfig, GitRepo, GitHostProvider } from "./types.js";
+import type { CommitStatus, GitHostConfig, GitRepo, GitHostProvider, OpenPrOptions, PullRequest } from "./types.js";
 
 const BASE = "https://api.github.com";
 
@@ -39,5 +39,46 @@ export class GitHubProvider implements GitHostProvider {
       name: r.name, owner: r.owner?.login ?? this.owner(), fullName: r.full_name,
       cloneUrl: r.clone_url, defaultBranch: r.default_branch ?? "main", createdAt: r.created_at,
     };
+  }
+
+  async openPr(owner: string, repo: string, opts: OpenPrOptions): Promise<PullRequest> {
+    const data = await request(`${BASE}/repos/${owner}/${repo}/pulls`, this.cfg.token, {
+      method: "POST",
+      body: JSON.stringify({ head: opts.head, base: opts.base, title: opts.title, body: opts.body ?? "", draft: opts.draft ?? false }),
+    });
+    return {
+      number: data.number, title: data.title, body: data.body,
+      url: data.html_url, state: data.state,
+      head: data.head?.ref ?? opts.head, base: data.base?.ref ?? opts.base,
+      headSha: data.head?.sha, draft: data.draft,
+    };
+  }
+
+  async listPrs(owner: string, repo: string, opts?: { state?: "open" | "closed" | "all" }): Promise<PullRequest[]> {
+    const state = opts?.state ?? "open";
+    const data = await request(`${BASE}/repos/${owner}/${repo}/pulls?state=${state}&per_page=50`, this.cfg.token);
+    return (Array.isArray(data) ? data : []).map((p: any) => ({
+      number: p.number, title: p.title, body: p.body,
+      url: p.html_url, state: p.state,
+      head: p.head?.ref ?? "", base: p.base?.ref ?? "",
+      headSha: p.head?.sha, draft: p.draft,
+    }));
+  }
+
+  async getPrStatus(owner: string, repo: string, prNumber: number): Promise<CommitStatus> {
+    const pr = await request(`${BASE}/repos/${owner}/${repo}/pulls/${prNumber}`, this.cfg.token);
+    const sha = pr.head?.sha;
+    if (!sha) return { state: "unknown", statuses: [] };
+    const data = await request(`${BASE}/repos/${owner}/${repo}/commits/${sha}/status`, this.cfg.token);
+    const statuses = (data.statuses ?? []).map((s: any) => ({
+      context: s.context ?? "", state: s.state ?? "unknown",
+      targetUrl: s.target_url, description: s.description,
+    }));
+    const state: CommitStatus["state"] = data.state === "success" ? "success"
+      : data.state === "failure" ? "failure"
+      : data.state === "error" ? "error"
+      : data.state === "pending" ? "pending"
+      : "unknown";
+    return { state, statuses };
   }
 }

@@ -13,10 +13,14 @@ import { ROLES, ROLE_CAPABILITIES } from "@collective/auth";
 import { TOOLS, callTool } from "@collective/mcp";
 import * as issues from "@collective/issues";
 import { gitHostFromEnv } from "@collective/gitproviders";
+import { gitOpsFromEnv } from "@collective/gitops";
 import { roleSystemPrompt } from "@collective/agentkit";
 import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, logActivity } from "@collective/core";
 import type { Role } from "@collective/core";
 import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput } from "@collective/contracts";
+
+// Git workspace used by submit_change/list_prs/get_pr_status tools.
+const gitWorkspace = gitOpsFromEnv();
 
 const app = new Hono();
 app.use("*", cors());
@@ -167,7 +171,7 @@ app.post("/api/agent/tool", zValidator("json", z.object({ name: z.string().min(1
   const s = bearer(c);
   if (!s) return c.json({ error: "unauthorized" }, 401);
   const { name, args } = c.req.valid("json");
-  const result = await callTool(name, args ?? {}, { db, actorId: s.userId, actorRole: s.role });
+  const result = await callTool(name, args ?? {}, { db, actorId: s.userId, actorRole: s.role, git: gitWorkspace });
   logActivity(db, { actorId: s.userId, actorEmail: s.email, actorRole: s.role, action: name, summary: summarizeTool(name, args) });
   return c.json({ name, result });
 });
