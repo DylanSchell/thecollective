@@ -61,6 +61,6 @@ Legend: `[x]` done · `[ ]` planned. Status reflects the current working tree.
 - [ ] Unit tests for `packages/*`
 - [ ] Integration test for the harness standard cycle (connect → work → act → shutdown)
 - [x] CI: Forgejo Actions on `main` (self-hosted dockerized runner `mac-studio`; checkout → pnpm/action-setup → setup-node → pnpm install → typecheck → web build) — green
-  - [ ] Re-enable CI caching (pnpm): disabled because the runner's internal cache proxy (on the container bridge) is unreachable from job containers; needs the docker-in-dind setup or host networking
+  - [x] CI caching (pnpm) works: runner migrated to the documented docker-in-dind compose setup (`~\act_runner/docker-compose.yml`, `docker:dind` + runner via `DOCKER_HOST=tcp://docker-in-docker:2375`), so job containers can reach the runner's cache proxy
 - [ ] CI: add unit/integration tests to the pipeline
 - [ ] Protect `main`: require CI + PR review before merge
