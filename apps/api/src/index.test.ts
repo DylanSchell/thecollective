@@ -1,0 +1,95 @@
+import { describe, it, expect } from "vitest";
+import { openDb, SCHEMA_SQL } from "@collective/core";
+import { createChannel } from "@collective/chat";
+import { createIssue } from "@collective/issues";
+import { createApp } from "./app.js";
+
+/**
+ * Integration test for the harness standard cycle against the real API app:
+ * connect -> read inbox & pending work -> act via a tool -> shutdown.
+ * Uses an in-memory DB and calls routes directly through app.request().
+ */
+
+function seedDb() {
+  const db = openDb(":memory:");
+  for (const sql of SCHEMA_SQL) db.run(sql);
+  const now = Date.now();
+  const { lastInsertRowid: userId } = db.run(
+    "INSERT INTO users (name, email, role, kind, created_at) VALUES (?, ?, ?, ?, ?)",
+    "Devon", "devon@thecollective.com", "developer", "agent", now,
+  );
+  const devon = Number(userId);
+  const channelId = createChannel(db, "general").id;
+  createIssue(db, { title: "Implement chat via the CLI", priority: "medium", assigneeId: devon });
+  return { db, devon, channelId };
+}
+
+const req = (app: any, path: string, opts: { method?: string; token?: string; body?: unknown } = {}) => {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (opts.token) headers["Authorization"] = "Bearer " + opts.token;
+  return app.request(path, {
+    method: opts.method ?? (opts.body ? "POST" : "GET"),
+    headers,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+};
+
+describe("harness standard cycle (integration)", () => {
+  it("connect -> read work -> act via tool -> shutdown", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+
+    // 1. CONNECT: unknown identity -> 404
+    const bad = await req(app, "/api/agent/session", { body: { identity: "nobody@x.com" } });
+    expect(bad.status).toBe(404);
+
+    // known identity -> session with role + tools
+    const sessionRes = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    expect(sessionRes.status).toBe(200);
+    const session = await sessionRes.json();
+    expect(session.token).toBeTruthy();
+    expect(session.role).toBe("developer");
+    expect(session.systemPrompt).toContain("developer");
+    expect(session.tools.map((t: any) => t.name)).toContain("list_issues");
+
+    // 2. READ: inbox + role-matched pending work
+    const inboxRes = await req(app, "/api/agent/inbox", { token: session.token });
+    expect(inboxRes.status).toBe(200);
+    expect(Array.isArray(await inboxRes.json())).toBe(true);
+
+    const workRes = await req(app, "/api/agent/work", { token: session.token });
+    expect(workRes.status).toBe(200);
+    const work = await workRes.json();
+    expect(work.length).toBeGreaterThan(0);
+    expect(work[0].kind).toBe("issue");
+
+    // unauthenticated tool call rejected
+    const unauth = await req(app, "/api/agent/tool", { body: { name: "list_issues" } });
+    expect(unauth.status).toBe(401);
+
+    // 3. ACT: call a role-permitted tool
+    const toolRes = await req(app, "/api/agent/tool", { token: session.token, body: { name: "list_issues" } });
+    expect(toolRes.status).toBe(200);
+    const toolOut = await toolRes.json();
+    expect(toolOut.name).toBe("list_issues");
+    expect(toolOut.result).toContain("Implement chat via the CLI");
+
+    // role-restricted: developer cannot seed ideas (management cap)
+    const denied = await req(app, "/api/agent/tool", { token: session.token, body: { name: "create_idea", args: { title: "x" } } });
+    expect(denied.status).toBe(200);
+    expect((await denied.json()).result).toContain("ERROR");
+
+    // 4. SHUTDOWN: end the session
+    const endRes = await req(app, "/api/agent/session/end", { method: "POST", token: session.token });
+    expect(endRes.status).toBe(200);
+    expect((await endRes.json()).ok).toBe(true);
+  });
+
+  it("session is isolated per app instance", async () => {
+    const a = createApp(seedDb().db);
+    const b = createApp(seedDb().db);
+    const sa = await (await req(a.app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    const inboxB = await req(b.app, "/api/agent/inbox", { token: sa.token });
+    expect(inboxB.status).toBe(401); // token from app A is not valid in app B
+  });
+});
