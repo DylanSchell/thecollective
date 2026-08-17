@@ -13,6 +13,7 @@ export interface PiSession {
   token: string;
   identity: string;
   role: string;
+  userId?: number;
   systemPrompt?: string;
   tools: PiSessionTool[];
 }
@@ -57,10 +58,10 @@ export async function connectSession(baseUrl: string, identity: string): Promise
     throw new Error("connect failed " + res.status + ": " + body);
   }
   const data = (await res.json()) as {
-    token: string; role: string; systemPrompt: string;
+    token: string; role: string; userId: number; systemPrompt: string;
     tools: PiSessionTool[];
   };
-  return { baseUrl, token: data.token, identity, role: data.role, systemPrompt: data.systemPrompt, tools: data.tools };
+  return { baseUrl, token: data.token, identity, role: data.role, userId: data.userId, systemPrompt: data.systemPrompt, tools: data.tools };
 }
 
 export function removeSession(file: string): void {
