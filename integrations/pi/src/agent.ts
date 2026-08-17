@@ -7,6 +7,10 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const EXTENSION = join(HERE, "extension.ts");
 const BASE = process.env.DSH_API ?? "http://localhost:3000";
 const identity = process.env.IDENTITY ?? process.argv[2] ?? "bob@thecollective.com";
+// Working directory for pi's local coding tools. Point this at a project workspace
+// (e.g. a clone of an external project repo) so the agent edits THAT repo, not the
+// collective's own source tree. Defaults to the current directory.
+const workspaceDir = process.env.WORKSPACE_DIR ?? process.cwd();
 
 async function authed<T>(token: string, path: string): Promise<T> {
   const res = await fetch(BASE + path, { headers: { Authorization: "Bearer " + token } });
@@ -42,12 +46,18 @@ const BRIDGE_GUIDANCE = coordinationOnly
 
 const systemPrompt = (session.systemPrompt ?? "") + BRIDGE_GUIDANCE;
 
+const workspaceHint = workspaceDir !== process.cwd()
+  ? " Your local coding tools operate on the project workspace at " + workspaceDir +
+    " — use them to do hands-on repo work there (edit files, commit, push), and open a pull " +
+    "request with the open_pr Collective tool when you have a change ready for review."
+  : "";
 const instruction =
   "You are the " + session.role + " of The Collective. " +
   "Run your standard work cycle now. " +
   "Inbox: " + JSON.stringify(inbox) + ". " +
   "Pending work: " + JSON.stringify(work) + ". " +
-  "Take one useful, permitted action using your Collective tools (e.g. post a message reporting your review, create a project from an idea, or move an issue), then summarize what you did.";
+  "Take one useful, permitted action using your Collective tools (e.g. post a message reporting your review, create a project from an idea, or move an issue), then summarize what you did." +
+  workspaceHint;
 
 // NOTE: do not override PI_CODING_AGENT_DIR here. pi's local-model / provider config
 // lives in its config dir (default ~/.pi/agent); redirecting it would discard the
@@ -68,6 +78,7 @@ if (piArgs.some((x) => x.startsWith("--provider") || x.startsWith("--model"))) {
   console.log("pi provider:", process.env.PI_PROVIDER ?? "(pi default)", "| model:", process.env.PI_MODEL ?? "(pi default)", "| builtin tools:", coordinationOnly ? "off (coordination role)" : "on");
 }
 const pi = spawn("pi", piArgs, {
+  cwd: workspaceDir,
   stdio: "inherit",
   env: {
     ...process.env,

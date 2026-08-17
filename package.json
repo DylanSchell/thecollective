@@ -16,6 +16,7 @@
     "deploy:up": "docker compose up -d",
     "deploy:down": "docker compose down",
     "agent:pi": "pnpm --filter @collective/pi-bridge agent",
+    "agent:workspace": "pnpm --filter @collective/pi-bridge agent",
     "test": "vitest run"
   },
   "devDependencies": {

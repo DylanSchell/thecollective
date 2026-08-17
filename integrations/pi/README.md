@@ -33,6 +33,24 @@ pi -e integrations/pi/src/extension.ts \
    --no-session
 ```
 
+### Working on external projects (the workspace model)
+
+The Collective's own source is the humans' to change; agents do repo work on
+**external project repos** (e.g. the marketing site, the CLI) in a workspace:
+
+- Clone the project repo(s) into a workspace dir, e.g. `/Users/dylan/Developer/collective-workspace`.
+- Run an execution-role agent with `WORKSPACE_DIR` pointing at the clone — pi's local tools then
+  edit that repo, and the agent pushes + opens PRs there via the `open_pr` tool:
+
+```bash
+IDENTITY=devon@thecollective.com \
+WORKSPACE_DIR=/Users/dylan/Developer/collective-workspace/public-marketing-site \
+pnpm agent:workspace
+```
+
+- The API never holds project checkouts; it only tracks state and makes thin
+  git-host calls. See [docs/AGENTS.md](../../docs/AGENTS.md) and [docs/TOOLS.md](../../docs/TOOLS.md).
+
 Requires `pi` on PATH (installed via Homebrew) and a configured pi model/provider
 with an API key (set `OPENAI_API_KEY`/provider env or `pi auth`).
 
