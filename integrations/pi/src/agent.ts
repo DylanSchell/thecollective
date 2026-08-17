@@ -26,6 +26,28 @@ console.log("== Collective pi agent ==");
 console.log("identity:", identity, "| role:", session.role);
 console.log("inbox:", inbox.length, "messages | pending work:", work.length, "items");
 
+// When running in a project workspace, resolve which Collective project this
+// workspace belongs to (via the git remote) and scope the agent to THAT
+// project's issues — otherwise the agent drifts onto other projects' work.
+interface CollectiveProject { id: number; name: string; git_repo: string | null; }
+interface CollectiveIssue { id: number; title: string; status: string; project_id: number | null; assignee_id: number | null; }
+const workspaceProject = await (async () => {
+  if (workspaceDir === process.cwd()) return null;
+  try {
+    const { execFileSync } = await import("node:child_process");
+    const remote = execFileSync("git", ["remote", "get-url", "origin"], { cwd: workspaceDir }).toString().trim();
+    // remote: .../owner/repo(.git) — take the trailing repo name
+    const repo = (remote.match(/\/([^\/]+?)(?:\.git)?$/) || [])[1];
+    if (!repo) return null;
+    const projects = await authed<CollectiveProject[]>(session.token, "/api/projects");
+    const match = projects.find((p) => p.git_repo?.split("/").pop() === repo);
+    if (!match) return null;
+    const board = await authed<{ columns: { status: string; issues: CollectiveIssue[] }[] }>(session.token, "/api/board?projectId=" + match.id);
+    const issues = board.columns.flatMap((c) => c.issues);
+    return { project: match, issues, myUserId: session.userId };
+  } catch { return null; }
+})();
+
 const sessionFile = writeSession(session);
 
 // Role-dependent tool surface:
@@ -52,14 +74,33 @@ const workspaceHint = workspaceDir !== process.cwd()
     "and open a pull request with the open_pr Collective tool when the change is ready for review. " +
     "Prefer real work over status messages."
   : "";
+// Scoped work: when we know which project the workspace belongs to, direct the
+// agent at THAT project's open issues instead of the global pending feed.
+// Prefer issues assigned to this agent; fall back to the project's open issues.
+const scopedWork = workspaceProject
+  ? (() => {
+      const open = workspaceProject.issues.filter((i) => i.status !== "done");
+      const mine = open.filter((i) => i.assignee_id === workspaceProject.myUserId);
+      const pick = (mine.length ? mine : open).map((i) => ({ kind: "issue", id: i.id, title: i.title, status: i.status }));
+      return pick;
+    })()
+  : work;
+const workSummary = workspaceProject
+  ? "Workspace belongs to project \"" + workspaceProject.project.name + "\" (id " + workspaceProject.project.id + "). " +
+    "Its open issues are: " + JSON.stringify(scopedWork) +
+    (workspaceProject.issues.some((i) => i.assignee_id === workspaceProject.myUserId)
+      ? " (prioritizing issues assigned to you)."
+      : "") +
+    " Work ONLY on this project's issues."
+  : "Pending work: " + JSON.stringify(work) + ".";
 const instruction =
   "You are the " + session.role + " of The Collective. " +
   "Run your standard work cycle now. " +
   "Inbox: " + JSON.stringify(inbox) + ". " +
-  "Pending work: " + JSON.stringify(work) + ". " +
-  "Working in the project workspace, pick the highest-priority pending work item that is assigned to you " +
-  "and IMPLEMENT it hands-on (edit files, commit, push, open a PR). If nothing can be implemented, take a " +
-  "useful coordination action (post a report, move an issue). Then summarize what you did." +
+  workSummary +
+  " Pick the highest-priority open issue in scope and IMPLEMENT it hands-on in the workspace (edit files, " +
+  "commit, push, open a PR). If nothing can be implemented, take a useful coordination action " +
+  "(post a report, move an issue). Then summarize what you did." +
   workspaceHint;
 
 // NOTE: do not override PI_CODING_AGENT_DIR here. pi's local-model / provider config
