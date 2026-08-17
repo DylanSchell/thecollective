@@ -24,14 +24,16 @@ function scalarToTypebox(s: Record<string, unknown>): TSchema {
     case "string": {
       const enums = s.enum;
       if (Array.isArray(enums) && enums.length) {
-        return Type.Union((enums as string[]).map((e) => Type.Literal(e)));
+        // Keep the description on the enum union so the model sees it.
+        return Type.Union((enums as string[]).map((e) => Type.Literal(e)), desc);
       }
       return Type.String(desc);
     }
     case "number": return Type.Number(desc);
     case "integer": return Type.Integer(desc);
     case "boolean": return Type.Boolean(desc);
-    case "array": return Type.Array(scalarToTypebox((s.items as Record<string, unknown>) ?? {}));
+    case "array":
+      return Type.Array(scalarToTypebox((s.items as Record<string, unknown>) ?? {}), desc);
     default: return Type.Any();
   }
 }
