@@ -18,6 +18,9 @@ export interface ToolCtx {
   actorRole: Role;
   /** Git workspace for submit_change/list_prs/get_pr_status; absent when unconfigured. */
   git?: GitWorkspace | null;
+  /** Identity of the acting agent, used as the git committer. */
+  actorName?: string;
+  actorEmail?: string;
 }
 export interface CollectiveTool {
   name: string;
@@ -203,6 +206,10 @@ export const TOOLS: CollectiveTool[] = [
         branch: args.branch ? String(args.branch) : undefined,
         base: args.base ? String(args.base) : undefined,
         issues: Array.isArray(args.issues) ? args.issues.map((n) => Number(n)) : undefined,
+        author: {
+          name: ctx.actorName ?? "Collective Agent",
+          email: ctx.actorEmail ?? "agent@thecollective.local",
+        },
       });
       return text({
         branch: out.branch,
@@ -210,6 +217,38 @@ export const TOOLS: CollectiveTool[] = [
         prTitle: out.pr.title,
         prUrl: out.pr.url,
       });
+    },
+  },
+  {
+    name: "open_pr",
+    description: "Open a pull request for an already-pushed branch (agent works in its own clone; no server checkout needed).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        head: { type: "string" },
+        base: { type: "string" },
+        title: { type: "string" },
+        body: { type: "string" },
+        repo: { type: "string" },
+      },
+      required: ["head", "title"],
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "git.submit");
+      if (!ctx.git) return "ERROR: git host not configured";
+      // Accept "owner/name" or "name"; when only a name is given the provider's
+      // defaultOwner (GIT_HOST_DEFAULT_OWNER) is used.
+      const repoArg = args.repo ? String(args.repo) : undefined;
+      const [owner, name] = repoArg && repoArg.includes("/") ? repoArg.split("/", 2) : [undefined, repoArg];
+      const pr = await ctx.git.openPr({
+        head: String(args.head),
+        base: args.base ? String(args.base) : undefined,
+        title: String(args.title),
+        body: args.body ? String(args.body) : undefined,
+        owner,
+        repo: name,
+      });
+      return text({ prNumber: pr.number, prTitle: pr.title, prUrl: pr.url, state: pr.state });
     },
   },
   {

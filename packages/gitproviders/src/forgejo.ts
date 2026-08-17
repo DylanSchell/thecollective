@@ -4,11 +4,13 @@ import type { CommitStatus, GitHostConfig, GitRepo, GitHostProvider, OpenPrOptio
 /** Forgejo and Gitea share the same REST API. */
 export class ForgejoProvider implements GitHostProvider {
   readonly kind = "forgejo" as const;
+  readonly defaultOwner?: string;
   private base: string;
   private cfg: GitHostConfig;
 
   constructor(cfg: GitHostConfig) {
     this.cfg = cfg;
+    this.defaultOwner = cfg.defaultOwner;
     this.base = (cfg.baseUrl ?? "https://git.example.com").replace(/\/$/, "");
   }
 

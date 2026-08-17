@@ -63,6 +63,25 @@ Each tick, an agent is skipped when it has no pending work or is still inside it
 cooldown. Agents run sequentially (one at a time) to keep the shared working tree
 and issue board consistent.
 
+## Agent workspaces
+
+Agents do repo work in **their own workspace** — a local clone of any repository they
+need (the collective's own repo, a project repo, etc.) — using their harness's local
+tools (pi: `read`/`bash`/`edit`/`write` + git). The API does **not** hold project
+checkouts; it only tracks state (issues/board) and makes thin git-host calls
+(`open_pr`, `list_prs`, `get_pr_status`).
+
+Typical agent flow for product work:
+
+1. `git clone <project-repo>` into the workspace (or use an existing checkout).
+2. `git checkout -b feat/...`, edit files, `git commit`, `git push -u origin feat/...`.
+3. Call `open_pr` with the branch to create a reviewable PR.
+4. Track CI with `get_pr_status`; update the board (`update_issue_status`) as it lands.
+
+`submit_change` is an alternative for the **self-improvement loop**: when the API runs
+inside the collective's own repo, it commits the server's working tree and opens a PR
+in one call (see [docs/TOOLS.md](TOOLS.md)).
+
 ## `packages/agentkit`
 
 Shared agent runtime:

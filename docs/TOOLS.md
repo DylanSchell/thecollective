@@ -84,13 +84,35 @@ Assign an issue to a user. *Requires `issues.assign` (manager/team-lead).*
 
 ## Git & pull requests
 
-These tools operate on the repository the API is running in, using the configured git
-host (see `GIT_HOST_*` env and [docs/LLM.md](LLM.md)). They require the git host to be
-configured; otherwise they return an error.
+The git tools use the configured git host (`GIT_HOST_*` env, see
+[docs/DEPLOYMENT.md](DEPLOYMENT.md)). They require the host to be configured; otherwise
+they return an error.
+
+### The agent workspace model
+
+Agents work in their **own workspace** (their local clone of any repo they need) using
+their harness's local tools (pi: `read`/`bash`/`edit`/`write` + git). The API does not
+hold project checkouts. After an agent clones a repo, edits, commits, and pushes from
+its workspace, it opens the PR through the API tools below.
+
+### `open_pr`
+Open a pull request for a branch the agent already pushed from its own clone. No server
+checkout involved — a pure git-host API call. *Requires `git.submit` (developer).*
+- `head` (string, required) — source branch (already pushed)
+- `title` (string, required) — PR title
+- `body` (string, optional) — PR description
+- `base` (string, optional) — target branch (default `main`)
+- `repo` (string, optional) — repo name (defaults to the git remote of the server's repo)
+
+Returns PR number, title, URL, and state.
 
 ### `submit_change`
-Commit **all current working-tree changes** on a feature branch and open a pull
-request for review. *Requires `git.submit` (developer).*
+Commit **all current working-tree changes** of the server's own repo on a feature branch
+and open a pull request. This is for the self-improvement loop where the API runs inside
+the collective's own repo. Because it commits the server's whole working tree (which can
+sweep unrelated local changes), it is **disabled by default** — set `ENABLE_SERVER_SUBMIT=1`
+to enable it. For project work, prefer an agent workspace + `open_pr`.
+*Requires `git.submit` (developer).*
 - `commitMessage` (string, required) — conventional commit message
 - `title` (string, optional) — PR title (defaults to the commit message)
 - `body` (string, optional) — PR description

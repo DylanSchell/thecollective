@@ -5,10 +5,12 @@ const BASE = "https://api.github.com";
 
 export class GitHubProvider implements GitHostProvider {
   readonly kind = "github" as const;
+  readonly defaultOwner?: string;
   private cfg: GitHostConfig;
 
   constructor(cfg: GitHostConfig) {
     this.cfg = cfg;
+    this.defaultOwner = cfg.defaultOwner;
   }
 
   private owner() {

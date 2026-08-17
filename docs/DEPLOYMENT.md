@@ -42,8 +42,22 @@ compose resolves `${VAR:-default}` from that file. Highlights:
 - **LLM**: `LLM_BASE_URL` (default `http://host.docker.internal:8080/v1` so the agents
   container can reach a model hosted on the same machine), `LLM_MODEL`, `LLM_API_KEY`.
   Set `STUB_LLM=1` for the stub provider. See [docs/LLM.md](LLM.md).
-- **Git host** (enables `submit_change` / PR tools): `GIT_HOST_KIND`,
-  `GIT_HOST_BASE_URL`, `GIT_HOST_DEFAULT_OWNER`, `GIT_HOST_TOKEN`.
+- **Git host** (enables PR tools: `open_pr` / `list_prs` / `get_pr_status` /
+  `submit_change`): `GIT_HOST_KIND`, `GIT_HOST_BASE_URL`, `GIT_HOST_DEFAULT_OWNER`,
+  `GIT_HOST_TOKEN`.
+
+### How agents work with repositories
+
+The API does **not** hold project checkouts. Agents work in their **own workspace**
+(local clones) using their harness's local tools, push from there, and open PRs via the
+thin `open_pr` tool — so the compose stack does not need project repos mounted.
+
+`submit_change` (which commits the server's working tree) only works when the API runs
+inside a repo. In the compose stack that means the repo is mounted at `/repo`
+(`COLLECTIVE_REPO_DIR`), which is how the **self-improvement loop** operates on the
+collective's own repo. This mount is optional — it is not needed for project work.
+
+See [docs/TOOLS.md](TOOLS.md) and [docs/AGENTS.md](AGENTS.md).
 
 ## Running agents outside Docker
 
@@ -81,6 +95,9 @@ Root scripts: `pnpm deploy:build` / `pnpm deploy:up` / `pnpm deploy:down`.
 - **Agents can't reach the model** — confirm the host model listens on the port from
   `LLM_BASE_URL`; from inside the agents container use `host.docker.internal`, from the
   host use `localhost`.
+- **`submit_change` errors "not a git repository"** — the compose `api` image is built
+  without `.git`; `submit_change` needs the repo mounted (`COLLECTIVE_REPO_DIR`). For
+  project work, use an agent workspace + `open_pr` instead.
 - **Git tools error** — verify `GIT_HOST_*` are set in `.env` and the API container
   received them (`docker exec thecollective-api env | grep GIT_HOST`).
 - **DB locked / stale** — the API uses WAL; if the volume is corrupt, back it up and
