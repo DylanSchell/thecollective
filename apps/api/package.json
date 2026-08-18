@@ -22,6 +22,7 @@
     "@collective/gitops": "workspace:*",
     "@collective/contracts": "workspace:*",
     "@collective/agentkit": "workspace:*",
+    "@collective/config": "workspace:*",
     "@collective/auth": "workspace:*",
     "@collective/mcp": "workspace:*",
     "hono": "^4.6.0",

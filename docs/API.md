@@ -71,6 +71,18 @@ endpoints below require `Authorization: Bearer <token>` except `POST /api/agent/
 
 See [docs/TOOLS.md](TOOLS.md) for the full tool reference.
 
+## Agent runtime configuration (Spec 03)
+
+Per-role provider/model/base URL + a global default (`'*'`) stored in `agent_config`. The
+web UI has no login, so sessionless requests are allowed; when a Bearer session *is*
+present, the caller's role must hold the `config.manage` capability (manager).
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| GET | `/api/config/agents` | All config rows + env values + built-in fallback + resolved effective chain per role (manager) |
+| PATCH | `/api/config/agents` | Upsert rows: `{"rows": [{role, provider?, model?, base_url?, enabled?}], "resetRoles"?: string[]}` (manager). Unknown roles → 422; empty provider/model → 400; `enabled` coerced to 0/1 |
+| GET | `/api/agent/config` | Effective resolved config for the session's role (Bearer, any agent): `{role, provider, model, base_url, enabled, source}` |
+
 ## Dashboard / observability
 
 | Method | Path | Description |

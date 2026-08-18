@@ -6,7 +6,8 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import * as chat from "@collective/chat";
 import * as projects from "@collective/projects";
-import { ROLES, ROLE_CAPABILITIES } from "@collective/auth";
+import { ROLES, ROLE_CAPABILITIES, can } from "@collective/auth";
+import * as configStore from "@collective/config";
 import { TOOLS, callTool, type ToolCtx } from "@collective/mcp";
 import * as issues from "@collective/issues";
 import { gitHostFromEnv } from "@collective/gitproviders";
@@ -96,6 +97,86 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
 
   app.get("/health", (c) => c.json({ ok: true, service: "thecollective" }));
   app.get("/api/roles", (c) => c.json(ROLES));
+
+  // ---------- Agent runtime configuration (Spec 03) ----------
+  // The web UI has no login, so a sessionless request is allowed; if a Bearer
+  // session IS presented, the caller's role must hold the config.manage cap.
+  function requireConfigManager(c: Context): Response | null {
+    const s = bearer(c);
+    if (s && !can(s.role, "config.manage")) {
+      return c.json({ error: "forbidden: role " + s.role + " requires config.manage" }, 403);
+    }
+    return null;
+  }
+  const ConfigRow = z.object({
+    role: z.string().min(1),
+    provider: z.string().min(1).nullable().optional(),
+    model: z.string().min(1).nullable().optional(),
+    base_url: z.string().min(1).nullable().optional(),
+    enabled: z.union([z.boolean(), z.number()]).optional(),
+  });
+  const ConfigPatchInput = z.object({
+    rows: z.array(ConfigRow),
+    resetRoles: z.array(z.string().min(1)).optional(),
+  });
+
+  app.get("/api/config/agents", (c) => {
+    const denied = requireConfigManager(c);
+    if (denied) return denied;
+    return c.json({
+      rows: configStore.listAgentConfigs(db),
+      env: configStore.envConfig(),
+      builtin: {
+        provider: configStore.BUILTIN_PROVIDER,
+        model: configStore.BUILTIN_MODEL,
+        base_url: configStore.BUILTIN_BASE_URL,
+      },
+      effective: configStore.resolveAll(db, ROLES as string[]),
+    });
+  });
+
+  app.patch("/api/config/agents", zValidator("json", ConfigPatchInput), (c) => {
+    const denied = requireConfigManager(c);
+    if (denied) return denied;
+    const { rows, resetRoles = [] } = c.req.valid("json");
+    const known = new Set([...ROLES, configStore.GLOBAL_ROLE]);
+    for (const row of rows) {
+      if (!known.has(row.role)) {
+        return c.json({ error: "unknown role: " + row.role, known: [...known] }, 422);
+      }
+    }
+    for (const role of resetRoles) {
+      if (!known.has(role) || role === configStore.GLOBAL_ROLE) {
+        return c.json({ error: "invalid reset role: " + role, known: [...known] }, 422);
+      }
+    }
+    const saved = rows.map((row) =>
+      configStore.upsertAgentConfig(db, {
+        role: row.role,
+        provider: row.provider ?? null,
+        model: row.model ?? null,
+        base_url: row.base_url ?? null,
+        enabled: row.enabled === undefined ? undefined : (row.enabled ? 1 : 0),
+      }),
+    );
+    if (resetRoles.length > 0) configStore.clearRoleConfigs(db, resetRoles);
+    const touched = rows.length > 0 || resetRoles.length > 0;
+    if (touched) {
+      const names = [...rows.map((r) => r.role), ...resetRoles.map((r) => r + " (reset)")].join(", ");
+      logActivity(db, {
+        actorId: 1, actorEmail: "admin@thecollective.com", actorRole: "manager",
+        action: "config.update", summary: "updated agent config for " + names,
+      });
+    }
+    return c.json({ rows: saved, resetRoles, effective: configStore.resolveAll(db, ROLES as string[]) });
+  });
+
+  // Effective resolved config for the session's role (Bearer, any agent).
+  app.get("/api/agent/config", (c) => {
+    const s = bearer(c);
+    if (!s) return c.json({ error: "unauthorized" }, 401);
+    return c.json(configStore.resolveAgentConfig(db, s.role));
+  });
 
   // ---------- Ideas ----------
   app.get("/api/ideas", (c) => c.json(projects.listIdeas(db)));

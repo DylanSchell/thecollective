@@ -16,10 +16,11 @@ export type Capability =
   | "docs.write"
   | "marketing.build"
   | "git.submit"      // submit code changes as a pull request
-  | "git.read";       // list PRs / read CI status
+  | "git.read"       // list PRs / read CI status
+  | "config.manage"; // manage agent runtime configuration (role/provider/model)
 
 export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
-  manager:        ["ideas.seed", "projects.create", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.assign", "issues.update"],
+  manager:        ["ideas.seed", "projects.create", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.assign", "issues.update", "config.manage"],
   "team-lead":    ["projects.list", "tasks.assign", "issues.create", "issues.assign", "chat.read", "chat.post"],
   architect:      ["ideas.flesh", "projects.list", "chat.read", "chat.post", "docs.write", "issues.create", "issues.update", "git.read"],
   developer:      ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "git.read", "git.submit"],

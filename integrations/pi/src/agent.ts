@@ -33,6 +33,18 @@ const session = await connectSession(BASE, identity).catch((err) => {
 const inbox = await authed<unknown[]>(session.token, "/api/agent/inbox");
 const work = await authed<unknown[]>(session.token, "/api/agent/work");
 
+// Resolve this role's effective runtime config through the shared fallback chain
+// (role -> global -> env -> builtin) so a DB override set in the Settings UI wins
+// over the host env. Host (non-in-stack) and in-stack runs share this path.
+const config = await authed<{
+  provider: string; model: string; base_url: string; enabled: boolean;
+  source: { provider: string; model: string; enabled: string };
+}>(session.token, "/api/agent/config").catch(() => undefined);
+if (config && !config.enabled) {
+  console.error("role '" + session.role + "' is disabled in agent config — exiting without invoking pi.");
+  process.exit(2);
+}
+
 console.log("== Collective pi agent ==");
 console.log("identity:", identity, "| role:", session.role);
 console.log("inbox:", inbox.length, "messages | pending work:", work.length, "items");
@@ -112,11 +124,20 @@ if (coordinationOnly) {
 } else if (process.env.PI_BUILTIN_TOOLS === "0") {
   piArgs.push("--no-builtin-tools");
 }
-if (process.env.PI_PROVIDER) { piArgs.push("--provider", process.env.PI_PROVIDER); }
-if (process.env.PI_MODEL) { piArgs.push("--model", process.env.PI_MODEL); }
+// Prefer a role/global DB override (resolved via /api/agent/config); otherwise use
+// the host env. A built-in fallback is intentionally NOT passed, so pi uses its own
+// default provider/model when nothing is configured.
+const effProvider = config && (config.source.provider === "role" || config.source.provider === "global")
+  ? config.provider
+  : process.env.PI_PROVIDER;
+const effModel = config && (config.source.model === "role" || config.source.model === "global")
+  ? config.model
+  : process.env.PI_MODEL;
+if (effProvider) { piArgs.push("--provider", effProvider); }
+if (effModel) { piArgs.push("--model", effModel); }
 if (process.env.PI_API_KEY) { piArgs.push("--api-key", process.env.PI_API_KEY); }
 if (piArgs.some((x) => x.startsWith("--provider") || x.startsWith("--model"))) {
-  console.log("pi provider:", process.env.PI_PROVIDER ?? "(pi default)", "| model:", process.env.PI_MODEL ?? "(pi default)", "| builtin tools:", coordinationOnly ? "off (coordination role)" : "on");
+  console.log("pi provider:", effProvider ?? "(pi default)", "| model:", effModel ?? "(pi default)", "| builtin tools:", coordinationOnly ? "off (coordination role)" : "on");
 }
 const pi = spawn("pi", piArgs, {
   cwd: workspaceDir,

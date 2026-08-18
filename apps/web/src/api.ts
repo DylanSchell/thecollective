@@ -23,6 +23,27 @@ async function j<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export interface AgentConfigRow {
+  role: string; provider: string | null; model: string | null; base_url: string | null;
+  enabled: number; updated_at: number;
+}
+
+export interface EffectiveConfig {
+  role: string; provider: string; model: string; base_url: string; enabled: boolean;
+  source: { provider: string; model: string; base_url: string; enabled: string };
+}
+
+export interface AgentConfigDto {
+  rows: AgentConfigRow[];
+  env: { provider?: string; model?: string; base_url?: string };
+  builtin: { provider: string; model: string; base_url: string };
+  effective: EffectiveConfig[];
+}
+
+export interface AgentConfigPatchRow {
+  role: string; provider?: string | null; model?: string | null; base_url?: string | null; enabled?: boolean | number;
+}
+
 export const api = {
   channels: (): Promise<ChannelDto[]> => fetch(`${BASE}/channels`).then((r) => j<ChannelDto[]>(r)),
   messages: (id: number): Promise<(MessageDto & { author: string })[]> => fetch(`${BASE}/channels/${id}/messages`).then((r) => j(r)),
@@ -54,4 +75,13 @@ export const api = {
   createIdea: (body: { title: string; description?: string }): Promise<IdeaDto> =>
     fetch(`${BASE}/ideas`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => j<IdeaDto>(r)),
   dashboard: (): Promise<DashboardDto> => fetch(`${BASE}/dashboard`).then((r) => j<DashboardDto>(r)),
+
+  // Agent runtime configuration (Spec 03)
+  configAgents: (): Promise<AgentConfigDto> => fetch(`${BASE}/config/agents`).then((r) => j<AgentConfigDto>(r)),
+  updateAgentConfig: (rows: AgentConfigPatchRow[], resetRoles: string[] = []): Promise<{ rows: AgentConfigRow[]; effective: EffectiveConfig[] }> =>
+    fetch(`${BASE}/config/agents`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rows, resetRoles }),
+    }).then((r) => j(r)),
 };
