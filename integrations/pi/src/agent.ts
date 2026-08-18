@@ -167,22 +167,30 @@ const pi = spawn("pi", piArgs, {
 
 pi.on("error", (err) => {
   console.error("failed to start pi:", err.message);
-  cleanup();
-  process.exit(1);
+  void cleanup().then(() => process.exit(1));
 });
 pi.on("close", (code) => {
-  cleanup();
   if (code !== 0) console.warn("pi exited with code", code);
-  process.exit(code ?? 0);
+  void cleanup().then(() => process.exit(code ?? 0));
 });
 
-function cleanup() {
+async function cleanup() {
   removeSession(sessionFile);
-  // end the Collective session
-  fetch(BASE + "/api/agent/session/end", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.token },
-    body: "{}",
-  }).catch(() => {});
+  // End the Collective session and WAIT for it (bounded) so a failed worker
+  // cannot leave a zombie 'active' row that blocks the per-identity gate
+  // (one agent = one session). Previously this was fire-and-forget and
+  // process.exit killed the request mid-flight.
+  try {
+    await Promise.race([
+      fetch(BASE + "/api/agent/session/end", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.token },
+        body: "{}",
+      }),
+      new Promise((resolve) => setTimeout(resolve, 3000)),
+    ]);
+  } catch {
+    // session/end is best-effort; the API's idle-prune + boot sweep are the backstop
+  }
   console.log("session ended. bye, " + identity + ".");
 }
