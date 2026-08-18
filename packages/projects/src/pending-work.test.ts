@@ -48,6 +48,20 @@ describe("getPendingWork role-matched queue", () => {
     const w = getPendingWork(db, "devops");
     expect(w.map((i) => i.title).sort()).toEqual(["issue-inprog"]);
   });
+  it("manager sees review-status issues as dispatch work", () => {
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-review','','review','high',1,1)");
+    const w = getPendingWork(db, "manager");
+    const review = w.filter((i) => i.kind === "review");
+    expect(review).toHaveLength(1);
+    expect(review[0].title).toContain("issue-review");
+    expect(review[0].hint.toLowerCase()).toContain("dispatch");
+  });
+  it("architect sees review-status issues ahead of spec work", () => {
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-review','','review','high',1,1)");
+    const w = getPendingWork(db, "architect");
+    expect(w[0].kind).toBe("review");
+    expect(w[0].title).toContain("issue-review");
+  });
   it("support sees recent #support channel messages as triage work", () => {
     db.run("INSERT INTO channels (name, kind, created_at) VALUES ('support','team',1)");
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('ada','ada@c.com','manager','human',1)");

@@ -49,10 +49,21 @@ export function assignProjectOwner(db: Db, id: number, ownerId: number): Project
   return db.get<Project>("SELECT * FROM projects WHERE id = ?", id);
 }
 export interface WorkItem {
-  kind: "idea" | "project" | "issue" | "message";
+  kind: "idea" | "project" | "issue" | "message" | "review";
   id: number;
   title: string;
   hint: string;
+}
+
+/** Issues sitting in the 'review' board column — the PR-review queue. */
+function reviewItems(db: Db): WorkItem[] {
+  return listIssues(db, { status: "review" }).map((i): WorkItem => ({
+    kind: "review", id: i.id,
+    title: "Review: " + i.title,
+    hint: "Issue #" + i.id + " is in review — a PR is awaiting review (find it via list_prs). " +
+      "Dispatch the review to the architect (manager) or review it (architect): approve, " +
+      "request changes, or merge, then move the issue out of review.",
+  }));
 }
 
 /** Role-matched work queue: what each persona should check when it connects. */
@@ -60,10 +71,13 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
   const projects = listProjects(db);
   const ideas = listIdeas(db);
   switch (role) {
-    case "manager":
-      return ideas.filter((i) => i.status === "open").map((i): WorkItem => ({
+    case "manager": {
+      const seeds = ideas.filter((i) => i.status === "open").map((i): WorkItem => ({
         kind: "idea", id: i.id, title: i.title, hint: "Open idea: accept it and seed a project.",
       }));
+      // The manager's coordination job: detect work stuck in review and dispatch it.
+      return [...seeds, ...reviewItems(db)];
+    }
     case "architect": {
       const specs = ideas.filter((i) => i.status === "accepted").map((i): WorkItem => ({
         kind: "idea", id: i.id, title: i.title, hint: "Accepted idea: flesh it out into a spec.",
@@ -71,7 +85,8 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
       const ideaStage = projects.filter((p) => p.status === "idea").map((p): WorkItem => ({
         kind: "project", id: p.id, title: p.name, hint: "Idea-stage project: write the specification.",
       }));
-      return [...specs, ...ideaStage];
+      // Reviews come before new spec work: archi wrote the specs, so archi reviews.
+      return [...reviewItems(db), ...specs, ...ideaStage];
     }
     case "team-lead":
       return listIssues(db, { status: "todo" }).map((i): WorkItem => ({
