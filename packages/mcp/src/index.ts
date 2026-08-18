@@ -346,7 +346,11 @@ export const TOOLS: CollectiveTool[] = [
     description: "Read the combined CI status AND formal review state of a pull request (approval gate).",
     inputSchema: {
       type: "object",
-      properties: { prNumber: { type: "number", description: "Pull request number" } },
+      properties: {
+        prNumber: { type: "number", description: "Pull request number" },
+        owner: { type: "string", description: "Repo owner (optional; resolved from the git remote/default)" },
+        repo: { type: "string", description: "Repo name (optional; resolved from the git remote/default)" },
+      },
       required: ["prNumber"],
       additionalProperties: false,
     },
