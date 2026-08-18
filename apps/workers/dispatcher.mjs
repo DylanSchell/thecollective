@@ -1,0 +1,56 @@
+// Execution-role dispatcher: launches an agent-worker container for the first
+// identity with dispatchable work, one at a time (the API gate serializes runs).
+// Polls GET /api/dispatch/pending; needs host docker (socket mount) + the deploy
+// checkout (compose project + .env). See spec 06 / docs/specs/01.
+import { execFile, spawn } from "node:child_process";
+
+const API = process.env.DSH_API ?? "http://api:3000";
+const TICK = Number(process.env.DISPATCH_TICK_MS ?? 5 * 60 * 1000);
+const COMPOSE = process.env.COLLECTIVE_DEPLOY_DIR ?? "/deploy/thecollective";
+const REPO_MAP = Object.fromEntries(
+  (process.env.DISPATCH_REPO_MAP ?? "")
+    .split(",")
+    .filter(Boolean)
+    .map((kv) => kv.split("=")),
+);
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function pending() {
+  const res = await fetch(API + "/api/dispatch/pending");
+  if (!res.ok) throw new Error("dispatch/pending " + res.status);
+  return res.json();
+}
+
+function workerRunning() {
+  return new Promise((resolve) => {
+    execFile("docker", ["ps", "-q", "--filter", "name=agent-worker-run"], (err, stdout) => {
+      resolve(err ? false : stdout.trim().split("\n").filter(Boolean).length > 0);
+    });
+  });
+}
+
+function launch(identity, repo) {
+  const args = ["compose", "-f", COMPOSE + "/docker-compose.yml", "--profile", "workers", "run", "--rm"];
+  if (repo) args.push("-e", "WORKSPACE_REPO=" + repo);
+  args.push("agent-worker", "/app/apps/workers/agent-entrypoint.sh", identity);
+  console.log("[dispatcher] launching " + identity + (repo ? " (repo " + repo + ")" : ""));
+  const child = spawn("docker", args, { cwd: COMPOSE, stdio: "ignore", detached: true });
+  child.unref();
+}
+
+console.log("[dispatcher] running | api=" + API + " tick=" + TICK + "ms");
+while (true) {
+  try {
+    const rows = await pending();
+    const job = rows.find((r) => r.work > 0);
+    if (job && !(await workerRunning())) {
+      launch(job.identity, REPO_MAP[job.identity] ?? "");
+    } else if (job) {
+      console.log("[dispatcher] work for " + job.identity + " but a worker is already running — waiting");
+    }
+  } catch (e) {
+    console.error("[dispatcher] " + (e instanceof Error ? e.message : String(e)));
+  }
+  await sleep(TICK);
+}

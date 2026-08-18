@@ -198,6 +198,18 @@ describe("harness standard cycle (integration)", () => {
     expect(again.status).toBe(200);
   });
 
+  it("dispatch/pending reports execution-role work for the dispatcher", async () => {
+    const { db, devon } = seedDb();
+    const { app } = createApp(db);
+    createIssue(db, { title: "assigned task", assigneeId: devon });
+    const res = await (await req(app, "/api/dispatch/pending")).json();
+    const devonRow = res.find((r: any) => r.identity === "devon@thecollective.com");
+    expect(devonRow.work).toBe(2); // seeded issue + assigned task
+    // manager is scheduler-driven and excluded
+    const managerRow = res.find((r: any) => r.identity === "managerbot@thecollective.com");
+    expect(managerRow).toBeUndefined();
+  });
+
   it("session is isolated per app instance", async () => {
     const a = createApp(seedDb().db);
     const b = createApp(seedDb().db);
