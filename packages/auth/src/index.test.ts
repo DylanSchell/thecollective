@@ -23,6 +23,7 @@ describe("auth RBAC", () => {
     expect(can("support", "issues.update")).toBe(true);
     expect(can("support", "chat.post")).toBe(true);
     expect(can("support", "git.submit")).toBe(false);
+    expect(can("manager", "git.submit")).toBe(true); // merges reviewed, CI-green PRs
     expect(can("team-lead", "marketing.build")).toBe(false);
     expect(can("documentation", "docs.write")).toBe(true);
   });

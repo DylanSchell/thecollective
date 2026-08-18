@@ -207,6 +207,12 @@ export class GitWorkspace {
     if (!owner || !repo) throw new Error("could not determine repo owner/name");
     return this.provider.getPrStatus(owner, repo, input.prNumber);
   }
+
+  async mergePr(input: { owner?: string; repo?: string; prNumber: number }): Promise<import("@collective/gitproviders").PullRequest> {
+    const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
+    if (!owner || !repo) throw new Error("could not determine repo owner/name");
+    return this.provider.mergePr(owner, repo, input.prNumber);
+  }
 }
 
 /** Resolve the git repository root by walking up from a starting directory. */

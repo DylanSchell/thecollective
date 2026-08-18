@@ -79,6 +79,24 @@ export class ForgejoProvider implements GitHostProvider {
     }));
   }
 
+  async mergePr(owner: string, repo: string, prNumber: number): Promise<PullRequest> {
+    await request(`${this.base}/api/v1/repos/${owner}/${repo}/pulls/${prNumber}/merge`, this.cfg.token, {
+      method: "POST",
+      body: JSON.stringify({ Do: "merge" }),
+    });
+    return this.getPr(owner, repo, prNumber);
+  }
+
+  private async getPr(owner: string, repo: string, prNumber: number): Promise<PullRequest> {
+    const data = await request(`${this.base}/api/v1/repos/${owner}/${repo}/pulls/${prNumber}`, this.cfg.token);
+    return {
+      number: data.number, title: data.title, body: data.body,
+      url: data.html_url, state: data.state,
+      head: data.head?.ref ?? "", base: data.base?.ref ?? "",
+      headSha: data.head?.sha, draft: data.draft,
+    };
+  }
+
   async getPrStatus(owner: string, repo: string, prNumber: number): Promise<CommitStatus> {
     // Resolve the PR's head SHA, then query the combined commit status.
     const pr = await request(`${this.base}/api/v1/repos/${owner}/${repo}/pulls/${prNumber}`, this.cfg.token);
