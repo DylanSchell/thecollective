@@ -177,7 +177,7 @@ export function Board() {
                   <div key={i.id} draggable
                     onDragStart={() => setDragId(i.id)}
                     onDragEnd={() => setDragId(null)}
-                    style={{ ...cardStyle(i, dragId === i.id), borderColor: beingWorked ? "#22c55e" : cardStyle(i, dragId === i.id).border }}>
+                    style={{ ...cardStyle(i, dragId === i.id), borderColor: beingWorked ? "#22c55e" : undefined }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                       <span style={{ width: 8, height: 8, borderRadius: 8, background: PRIORITY_COLORS[i.priority] ?? "#94a3b8", flexShrink: 0 }} />
                       <span style={{ fontSize: 13, fontWeight: 500 }}>{i.title}</span>
