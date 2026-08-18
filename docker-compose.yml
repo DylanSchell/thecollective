@@ -62,5 +62,72 @@ services:
       STUB_LLM: ${STUB_LLM:-}
     command: ["pnpm", "--filter", "@collective/agents", "start"]
 
+  # --- In-stack agents (Spec 01/02) -------------------------------------
+  # Ephemeral pi-based worker: instantiate per run with docker compose run --rm.
+  # agent-worker : developer/architect/docs/marketing/support (NO docker access).
+  # devops-worker: devops only — mounts the HOST docker socket as a second socket
+  #                (/var/run/docker-host.sock) + the collective deploy checkout.
+  agent-worker:
+    build: .
+    image: thecollective:latest
+    profiles: ["workers"]
+    restart: "no"
+    depends_on: [api]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      DSH_API: http://api:3000
+      WORKSPACE_DIR: /workspace
+      PI_PROJECT_DIR: /workspace
+      CONTEXT_MODE_PROJECT_DIR: /workspace
+      PI_APPROVE: "1"
+      # llama-swap provider endpoint: env-var only (host model, never localhost)
+      LLAMA_SWAP_URL: ${LLAMA_SWAP_URL:-http://host.docker.internal:8080}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-v4-flash-0731}
+      PI_PROVIDER: llama-swap
+      PI_MODEL: ${LLM_MODEL:-deepseek-v4-flash-0731}
+      # per-identity Forgejo credentials (mounted file, read-only)
+      FORGEJO_TOKENS_FILE: /run/secrets/forgejo-tokens.json
+      GIT_HOST_KIND: ${GIT_HOST_KIND:-}
+      GIT_HOST_BASE_URL: ${GIT_HOST_BASE_URL:-}
+      GIT_HOST_DEFAULT_OWNER: ${GIT_HOST_DEFAULT_OWNER:-}
+    volumes:
+      - ${WORKSPACE_HOST_DIR:-./data/workspace}:/workspace
+      - ${FORGEJO_TOKENS_HOST_FILE:-~/.collective/forgejo-agent-tokens.json}:/run/secrets/forgejo-tokens.json:ro
+    # no ports; no docker socket
+
+  devops-worker:
+    build: .
+    image: thecollective:latest
+    profiles: ["devops"]
+    restart: "no"
+    depends_on: [api]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      DSH_API: http://api:3000
+      WORKSPACE_DIR: /workspace
+      PI_PROJECT_DIR: /workspace
+      CONTEXT_MODE_PROJECT_DIR: /workspace
+      PI_APPROVE: "1"
+      LLAMA_SWAP_URL: ${LLAMA_SWAP_URL:-http://host.docker.internal:8080}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-v4-flash-0731}
+      PI_PROVIDER: llama-swap
+      PI_MODEL: ${LLM_MODEL:-deepseek-v4-flash-0731}
+      FORGEJO_TOKENS_FILE: /run/secrets/forgejo-tokens.json
+      GIT_HOST_KIND: ${GIT_HOST_KIND:-}
+      GIT_HOST_BASE_URL: ${GIT_HOST_BASE_URL:-}
+      GIT_HOST_DEFAULT_OWNER: ${GIT_HOST_DEFAULT_OWNER:-}
+      # HOST docker via the second socket — THE devops-only capability
+      DOCKER_HOST: unix:///var/run/docker-host.sock
+      # deploy checkout of the collective's own repo (self-redeploy runbook)
+      COLLECTIVE_DEPLOY_DIR: /deploy/thecollective
+    volumes:
+      - ${WORKSPACE_HOST_DIR:-./data/workspace}:/workspace
+      - ${FORGEJO_TOKENS_HOST_FILE:-~/.collective/forgejo-agent-tokens.json}:/run/secrets/forgejo-tokens.json:ro
+      - /var/run/docker.sock:/var/run/docker-host.sock
+      - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy/thecollective:ro
+    # no ports
+
 volumes:
   collective-data:
