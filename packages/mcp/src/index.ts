@@ -357,7 +357,11 @@ export const TOOLS: CollectiveTool[] = [
     async run(args, ctx) {
       assertCan(ctx.actorRole, "git.read");
       if (!ctx.git) return "ERROR: git host not configured";
-      const st = await ctx.git.getPrStatus({ prNumber: Number(args.prNumber) });
+      const st = await ctx.git.getPrStatus({
+        prNumber: Number(args.prNumber),
+        owner: args.owner ? String(args.owner) : undefined,
+        repo: args.repo ? String(args.repo) : undefined,
+      });
       return text({ state: st.state, statuses: st.statuses, reviewState: st.reviewState, approvedBy: st.approvedBy });
     },
   },
