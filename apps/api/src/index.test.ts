@@ -85,6 +85,49 @@ describe("harness standard cycle (integration)", () => {
     expect((await endRes.json()).ok).toBe(true);
   });
 
+  it("issues support filters, labels, and due dates over HTTP", async () => {
+    const { db, devon } = seedDb();
+    const { app } = createApp(db);
+    const created = await (await req(app, "/api/issues", {
+      body: { title: "Filter me", priority: "high", labels: ["ui", "p1"], dueDate: 1_800_000_000_000, assigneeId: devon },
+    })).json();
+    expect(created.labels).toEqual(["ui", "p1"]);
+    expect(created.due_date).toBe(1_800_000_000_000);
+
+    const byLabel = await (await req(app, "/api/issues?label=ui")).json();
+    expect(byLabel.map((i: any) => i.title)).toContain("Filter me");
+    const byPriority = await (await req(app, "/api/issues?priority=high")).json();
+    expect(byPriority.map((i: any) => i.title)).toContain("Filter me");
+    const byAssignee = await (await req(app, `/api/issues?assigneeId=${devon}`)).json();
+    expect(byAssignee.map((i: any) => i.title)).toContain("Filter me");
+    const none = await (await req(app, "/api/issues?priority=urgent")).json();
+    expect(none.map((i: any) => i.title)).not.toContain("Filter me");
+
+    // PATCH status + labels + due date in one call
+    const patched = await (await req(app, "/api/issues/" + created.id, {
+      method: "PATCH", body: { status: "review", labels: ["ui"], dueDate: null },
+    })).json();
+    expect(patched.status).toBe("review");
+    expect(patched.labels).toEqual(["ui"]);
+    expect(patched.due_date).toBeNull();
+
+    // board reflects the filtered view
+    const board = await (await req(app, "/api/board?label=ui")).json();
+    const titles = board.columns.flatMap((c: any) => c.issues.map((i: any) => i.title));
+    expect(titles).toContain("Filter me");
+  });
+
+  it("chat messages extract and expose mentions", async () => {
+    const { db, channelId } = seedDb();
+    const { app } = createApp(db);
+    const msg = await (await req(app, "/api/messages", {
+      body: { channelId, body: "@Devon please take a look" },
+    })).json();
+    expect(msg.mentions).toContain("Devon");
+    const msgs = await (await req(app, `/api/channels/${channelId}/messages`)).json();
+    expect(msgs[msgs.length - 1].mentions).toContain("Devon");
+  });
+
   it("session is isolated per app instance", async () => {
     const a = createApp(seedDb().db);
     const b = createApp(seedDb().db);

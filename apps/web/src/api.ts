@@ -5,6 +5,9 @@ export interface BoardDto {
   columns: { status: string; title: string; issues: IssueDto[] }[];
 }
 
+export interface BoardQuery { priority?: string; assigneeId?: number; label?: string; }
+export type IssuePatch = Partial<Pick<IssueDto, "status" | "priority" | "assignee_id">> & { labels?: string[]; dueDate?: number | null; assigneeId?: number };
+
 export interface DashboardDto {
   counts: { users: number; agents: number; projects: number; ideas: number; issues: number; openIssues: number; messages: number; messagesToday: number; activeAgents: number };
   activeSessions: { id: number; identity: string; role: string; status: string; started_at: number; ended_at: number | null }[];
@@ -27,8 +30,25 @@ export const api = {
     fetch(`${BASE}/messages`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => j<MessageDto>(r)),
   projects: (): Promise<ProjectDto[]> => fetch(`${BASE}/projects`).then((r) => j<ProjectDto[]>(r)),
   ideas: (): Promise<IdeaDto[]> => fetch(`${BASE}/ideas`).then((r) => j<IdeaDto[]>(r)),
-  issues: (): Promise<IssueDto[]> => fetch(`${BASE}/issues`).then((r) => j<IssueDto[]>(r)),
-  board: (): Promise<BoardDto> => fetch(`${BASE}/board`).then((r) => j<BoardDto>(r)),
+  issues: (q?: BoardQuery): Promise<IssueDto[]> => {
+    const qs = new URLSearchParams();
+    if (q?.priority) qs.set("priority", q.priority);
+    if (q?.assigneeId != null) qs.set("assigneeId", String(q.assigneeId));
+    if (q?.label) qs.set("label", q.label);
+    const s = qs.toString();
+    return fetch(`${BASE}/issues${s ? "?" + s : ""}`).then((r) => j<IssueDto[]>(r));
+  },
+  board: (q?: BoardQuery): Promise<BoardDto> => {
+    const qs = new URLSearchParams();
+    if (q?.priority) qs.set("priority", q.priority);
+    if (q?.assigneeId != null) qs.set("assigneeId", String(q.assigneeId));
+    if (q?.label) qs.set("label", q.label);
+    const s = qs.toString();
+    return fetch(`${BASE}/board${s ? "?" + s : ""}`).then((r) => j<BoardDto>(r));
+  },
+  updateIssue: (id: number, patch: IssuePatch): Promise<IssueDto> =>
+    fetch(`${BASE}/issues/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) }).then((r) => j<IssueDto>(r)),
+  agents: (): Promise<{ id: number; name: string; email: string | null; role: string }[]> => fetch(`${BASE}/agents`).then((r) => j(r)),
   createIdea: (body: { title: string; description?: string }): Promise<IdeaDto> =>
     fetch(`${BASE}/ideas`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => j<IdeaDto>(r)),
   dashboard: (): Promise<DashboardDto> => fetch(`${BASE}/dashboard`).then((r) => j<DashboardDto>(r)),

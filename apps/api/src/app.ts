@@ -106,19 +106,23 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.get("/api/issues", (c) => c.json(issues.listIssues(db, {
     projectId: c.req.query("projectId") ? Number(c.req.query("projectId")) : undefined,
     status: c.req.query("status") ?? undefined,
+    priority: c.req.query("priority") ?? undefined,
+    assigneeId: c.req.query("assigneeId") ? Number(c.req.query("assigneeId")) : undefined,
+    label: c.req.query("label") ?? undefined,
   })));
-  app.get("/api/board", (c) => c.json(issues.listBoard(db, c.req.query("projectId") ? Number(c.req.query("projectId")) : undefined)));
+  app.get("/api/board", (c) => c.json(issues.listBoard(db, c.req.query("projectId") ? Number(c.req.query("projectId")) : undefined, {
+    priority: c.req.query("priority") ?? undefined,
+    assigneeId: c.req.query("assigneeId") ? Number(c.req.query("assigneeId")) : undefined,
+    label: c.req.query("label") ?? undefined,
+  })));
   app.get("/api/issues/:id", (c) => {
     const i = issues.getIssue(db, Number(c.req.param("id")));
     return i ? c.json(i) : c.json({ error: "not found" }, 404);
   });
   app.post("/api/issues", zValidator("json", CreateIssueInput), (c) => c.json(issues.createIssue(db, c.req.valid("json")), 201));
   app.patch("/api/issues/:id", zValidator("json", UpdateIssueInput), (c) => {
-    const { status, assigneeId } = c.req.valid("json");
-    const id = Number(c.req.param("id"));
-    let out;
-    if (status) out = issues.updateIssueStatus(db, id, status);
-    else if (assigneeId != null) out = issues.assignIssue(db, id, assigneeId);
+    const patch = c.req.valid("json");
+    const out = issues.updateIssue(db, Number(c.req.param("id")), patch);
     return out ? c.json(out) : c.json({ error: "not found" }, 404);
   });
 

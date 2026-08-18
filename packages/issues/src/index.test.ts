@@ -1,0 +1,73 @@
+import { describe, it, expect } from "vitest";
+import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
+import { createIssue, getIssue, listIssues, updateIssue, listBoard } from "./index.js";
+
+function seed(): Db {
+  const db = openDb(":memory:");
+  for (const sql of SCHEMA_SQL) db.run(sql);
+  return db;
+}
+
+describe("issues", () => {
+  it("create/read round-trips labels and due date", () => {
+    const db = seed();
+    const i = createIssue(db, {
+      title: "Ship dashboard",
+      priority: "high",
+      labels: ["ui", "p1"],
+      dueDate: 1_800_000_000_000,
+      assigneeId: 3,
+    });
+    expect(i.labels).toEqual(["ui", "p1"]);
+    expect(i.due_date).toBe(1_800_000_000_000);
+    expect(i.status).toBe("todo");
+    const got = getIssue(db, i.id);
+    expect(got?.labels).toEqual(["ui", "p1"]);
+    expect(got?.due_date).toBe(1_800_000_000_000);
+  });
+
+  it("create defaults to empty labels and null due date", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "Plain" });
+    expect(i.labels).toEqual([]);
+    expect(i.due_date).toBeNull();
+  });
+
+  it("listIssues filters by priority, assignee, status, and label", () => {
+    const db = seed();
+    createIssue(db, { title: "A", priority: "high", labels: ["ui"], assigneeId: 3 });
+    createIssue(db, { title: "B", priority: "low", labels: ["ops"], assigneeId: 4 });
+    createIssue(db, { title: "C", priority: "high", labels: ["ui"], assigneeId: 4 });
+
+    const titles = (opts: Parameters<typeof listIssues>[1]) => listIssues(db, opts).map((i) => i.title).sort();
+    expect(titles({ priority: "high" })).toEqual(["A", "C"]);
+    expect(titles({ assigneeId: 4 })).toEqual(["B", "C"]);
+    expect(titles({ label: "ui" })).toEqual(["A", "C"]);
+    expect(titles({ label: "ops" })).toEqual(["B"]);
+    expect(titles({ priority: "high", label: "ui", assigneeId: 4 })).toEqual(["C"]);
+  });
+
+  it("updateIssue patches only provided fields and can clear due date", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "X", priority: "medium", labels: ["a"], dueDate: 123 });
+    const moved = updateIssue(db, i.id, { status: "in_progress", priority: "urgent" });
+    expect(moved?.status).toBe("in_progress");
+    expect(moved?.priority).toBe("urgent");
+    expect(moved?.labels).toEqual(["a"]); // untouched
+    expect(moved?.due_date).toBe(123);     // untouched
+    const relabeled = updateIssue(db, i.id, { labels: ["b", "c"] });
+    expect(relabeled?.labels).toEqual(["b", "c"]);
+    const cleared = updateIssue(db, i.id, { dueDate: null });
+    expect(cleared?.due_date).toBeNull();
+  });
+
+  it("board filters propagate to columns", () => {
+    const db = seed();
+    createIssue(db, { title: "H1", priority: "high" });
+    createIssue(db, { title: "H2", priority: "high" });
+    createIssue(db, { title: "L1", priority: "low" });
+    const board = listBoard(db, undefined, { priority: "high" });
+    const titles = board.columns.flatMap((c) => c.issues.map((i) => i.title)).sort();
+    expect(titles).toEqual(["H1", "H2"]);
+  });
+});

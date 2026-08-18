@@ -15,6 +15,44 @@ export function emitChat(e: ChatEvent): void {
   for (const l of listeners) l(e);
 }
 
+interface MessageRow {
+  id: number; channel_id: number; author_id: number; body: string;
+  thread_root_id: number | null; mentions: string; created_at: number;
+}
+
+function rowToMessage(row: MessageRow): Message {
+  let mentions: string[] = [];
+  try {
+    const v = JSON.parse(row.mentions);
+    if (Array.isArray(v)) mentions = v.filter((x): x is string => typeof x === "string");
+  } catch { /* keep empty */ }
+  return {
+    id: row.id, channel_id: row.channel_id, author_id: row.author_id, body: row.body,
+    thread_root_id: row.thread_root_id, mentions, created_at: row.created_at,
+  };
+}
+
+/**
+ * Extract @mentions from a message body against known user names.
+ * Matches a leading @ followed by a name token; the name must belong to a
+ * known user (agents + humans) to be counted as a mention.
+ */
+export function extractMentions(db: Db, body: string): string[] {
+  const names = new Set(
+    db.query<{ name: string }>("SELECT name FROM users").map((u) => u.name.toLowerCase()),
+  );
+  const found: string[] = [];
+  const re = /@([A-Za-z][A-Za-z0-9_.-]*)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(body)) !== null) {
+    const name = m[1];
+    if (names.has(name.toLowerCase()) && !found.some((f) => f.toLowerCase() === name.toLowerCase())) {
+      found.push(name);
+    }
+  }
+  return found;
+}
+
 export function listChannels(db: Db): Channel[] {
   return db.query<Channel>("SELECT * FROM channels ORDER BY created_at ASC");
 }
@@ -30,29 +68,30 @@ export function createChannel(db: Db, name: string, kind: "team" | "direct" = "t
 }
 
 export function listMessages(db: Db, channelId: number): Message[] {
-  return db.query<Message>(
+  return db.query<MessageRow>(
     "SELECT * FROM messages WHERE channel_id = ? AND thread_root_id IS NULL ORDER BY created_at ASC",
     channelId,
-  );
+  ).map(rowToMessage);
 }
 
 export function listThread(db: Db, rootId: number): Message[] {
-  return db.query<Message>(
+  return db.query<MessageRow>(
     "SELECT * FROM messages WHERE thread_root_id = ? ORDER BY created_at ASC",
     rootId,
-  );
+  ).map(rowToMessage);
 }
 
 export function postMessage(
   db: Db,
   opts: { channelId: number; authorId: number; body: string; threadRootId?: number },
 ): Message {
+  const mentions = extractMentions(db, opts.body);
   const { lastInsertRowid } = db.run(
-    "INSERT INTO messages (channel_id, author_id, body, thread_root_id, created_at) VALUES (?, ?, ?, ?, ?)",
-    opts.channelId, opts.authorId, opts.body, opts.threadRootId ?? null, Date.now(),
+    "INSERT INTO messages (channel_id, author_id, body, thread_root_id, mentions, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    opts.channelId, opts.authorId, opts.body, opts.threadRootId ?? null, JSON.stringify(mentions), Date.now(),
   );
-  const msg = db.get<Message>("SELECT * FROM messages WHERE id = ?", lastInsertRowid)!;
+  const msg = db.get<MessageRow>("SELECT * FROM messages WHERE id = ?", lastInsertRowid)!;
   const author = db.get<{ name: string }>("SELECT name FROM users WHERE id = ?", opts.authorId);
-  emitChat({ type: "message.created", message: msg, author: author?.name ?? "unknown" });
-  return msg;
+  emitChat({ type: "message.created", message: rowToMessage(msg), author: author?.name ?? "unknown" });
+  return rowToMessage(msg);
 }
