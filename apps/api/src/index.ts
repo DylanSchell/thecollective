@@ -3,10 +3,13 @@ import { serve } from "@hono/node-server";
 import { db } from "./db.js";
 import { createApp } from "./app.js";
 import { ensureChannel } from "@collective/chat";
+import { ensureAgentUsers } from "./seed.js";
 import { expireStaleSessions } from "@collective/core";
 
 // Provision the support channel (idempotent) so humans and agents can report findings.
 ensureChannel(db, "support");
+// Ensure standard agent identities exist (idempotent; covers agents added post-seed).
+ensureAgentUsers(db);
 
 const { app, injectWebSocket } = createApp(db);
 
