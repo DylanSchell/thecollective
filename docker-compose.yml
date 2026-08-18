@@ -132,5 +132,27 @@ services:
       - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy/thecollective:ro
     # no ports
 
+  # --- Execution-role dispatcher (spec 06 §5) ---------------------------
+  # Long-running; polls /api/dispatch/pending and launches an ephemeral
+  # agent-worker for the first identity with dispatchable work (one at a time —
+  # the API gate serializes). Needs host docker + the deploy checkout.
+  dispatcher:
+    build: .
+    image: thecollective:latest
+    container_name: thecollective-dispatcher
+    profiles: ["dispatcher"]
+    restart: unless-stopped
+    depends_on: [api]
+    environment:
+      DSH_API: http://api:3000
+      COLLECTIVE_DEPLOY_DIR: /deploy/thecollective
+      DISPATCH_TICK_MS: ${DISPATCH_TICK_MS:-300000}
+      DISPATCH_REPO_MAP: ${DISPATCH_REPO_MAP:-devon@thecollective.com=dylan/thecollective,archi@thecollective.com=thecollective/public-marketing-site,devopsbot@thecollective.com=thecollective/public-marketing-site,supportbot@thecollective.com=}
+      DOCKER_HOST: unix:///var/run/docker-host.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker-host.sock
+      - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy/thecollective:ro
+    command: ["node", "/app/apps/workers/dispatcher.mjs"]
+
 volumes:
   collective-data:

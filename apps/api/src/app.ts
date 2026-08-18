@@ -14,6 +14,10 @@ import { gitHostFromEnv } from "@collective/gitproviders";
 import { gitOpsFromEnv, type GitWorkspace } from "@collective/gitops";
 import { roleSystemPrompt } from "@collective/agentkit";
 import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity } from "@collective/core";
+import { AGENT_USERS } from "./agent-users.js";
+
+/** Roles driven by the scheduler tick, not the dispatcher. */
+const COORDINATION_ROLES = new Set(["manager", "team-lead", "release"]);
 import type { Db, Role } from "@collective/core";
 import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput } from "@collective/contracts";
 
@@ -349,6 +353,38 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       if (sess) logActivity(db, { actorId: sess.userId, actorEmail: sess.email, actorRole: sess.role, action: "session.end", summary: "disconnected" });
     }
     return c.json({ ok: true });
+  });
+
+  // ---------- Dispatch (execution-role auto-launch) ----------
+  // The dispatcher service polls this to decide which worker container to launch.
+  // Coordination roles (manager/team-lead) are scheduler-driven and excluded; the
+  // count is "dispatchable work" per identity (assigned open issues, or the
+  // status-driven queues for devops/support).
+  function dispatchableWork(identityEmail: string, role: string): number {
+    const user = db.get<{ id: number }>("SELECT id FROM users WHERE email = ?", identityEmail);
+    if (!user) return 0;
+    switch (role) {
+      case "developer":
+      case "architect":
+      case "marketing":
+      case "documentation":
+      case "junior":
+        return db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE assignee_id = ? AND status IN ('todo','in_progress')", user.id)?.n ?? 0;
+      case "devops":
+        return db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE status IN ('in_progress','review')")?.n ?? 0;
+      case "support":
+        return db.get<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM messages m JOIN channels c ON c.id = m.channel_id WHERE c.name = 'support' AND m.thread_root_id IS NULL",
+        )?.n ?? 0;
+      default:
+        return 0;
+    }
+  }
+  app.get("/api/dispatch/pending", (c) => {
+    const out = AGENT_USERS
+      .filter((u) => !COORDINATION_ROLES.has(u.role))
+      .map((u) => ({ identity: u.email, role: u.role, work: dispatchableWork(u.email, u.role) }));
+    return c.json(out);
   });
 
   // ---------- Dashboard / observability ----------
