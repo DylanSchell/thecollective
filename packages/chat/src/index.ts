@@ -67,6 +67,22 @@ export function createChannel(db: Db, name: string, kind: "team" | "direct" = "t
   return ch;
 }
 
+/** Idempotent channel provisioning (e.g. #support at boot). Returns the channel. */
+export function ensureChannel(db: Db, name: string, kind: "team" | "direct" = "team"): Channel {
+  const existing = db.get<Channel>("SELECT * FROM channels WHERE name = ?", name);
+  if (existing) return existing;
+  const { lastInsertRowid } = db.run(
+    "INSERT INTO channels (name, kind, created_at) VALUES (?, ?, ?)",
+    name, kind, Date.now(),
+  );
+  return db.get<Channel>("SELECT * FROM channels WHERE id = ?", lastInsertRowid)!;
+}
+
+/** Resolve a channel id by name (undefined when it does not exist). */
+export function channelIdByName(db: Db, name: string): number | undefined {
+  return db.get<{ id: number }>("SELECT id FROM channels WHERE name = ?", name)?.id;
+}
+
 export function listMessages(db: Db, channelId: number): Message[] {
   return db.query<MessageRow>(
     "SELECT * FROM messages WHERE channel_id = ? AND thread_root_id IS NULL ORDER BY created_at ASC",

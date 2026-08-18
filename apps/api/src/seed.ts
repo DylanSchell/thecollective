@@ -26,6 +26,7 @@ const bob = ins("Bob", "bob@thecollective.com", "developer", "human");
 
 createChannel(db, "general");
 createChannel(db, "management");
+createChannel(db, "support");
 
 createIdea(db, {
   title: "A CLI for the Collective",

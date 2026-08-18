@@ -54,8 +54,11 @@ Same worker image as Spec 01, plus:
       PI_PROJECT_DIR: /workspace
       CONTEXT_MODE_PROJECT_DIR: /workspace
       PI_APPROVE: "1"
-      PI_PROVIDER: ${PI_PROVIDER:-openai}
-      PI_MODEL: ${PI_MODEL:-deepseek-v4-flash-0731}
+      # model resolution identical to Spec 01 (role config -> global -> env -> built-in)
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:8080/v1}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-v4-flash-0731}
+      PI_PROVIDER: ${PI_PROVIDER:-llama-swap}
+      PI_MODEL: ${PI_MODEL:-}
       PI_API_KEY: ${PI_API_KEY:-}
       GIT_HOST_KIND: ${GIT_HOST_KIND:-}
       GIT_HOST_BASE_URL: ${GIT_HOST_BASE_URL:-}

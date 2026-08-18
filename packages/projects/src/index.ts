@@ -49,7 +49,7 @@ export function assignProjectOwner(db: Db, id: number, ownerId: number): Project
   return db.get<Project>("SELECT * FROM projects WHERE id = ?", id);
 }
 export interface WorkItem {
-  kind: "idea" | "project" | "issue";
+  kind: "idea" | "project" | "issue" | "message";
   id: number;
   title: string;
   hint: string;
@@ -93,6 +93,24 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
       return [...listIssues(db, { status: "in_progress" }), ...listIssues(db, { status: "review" })].map((i): WorkItem => ({
         kind: "issue", id: i.id, title: i.title, hint: "Deployment/release task: verify or deploy this work and move it toward done.",
       }));
+    case "support": {
+      // Triage queue: recent messages in the #support channel (human/agent reports).
+      const rows = db.query<{ id: number; body: string; author: string; created_at: number }>(
+        `SELECT m.id, m.body, u.name AS author, m.created_at FROM messages m
+         JOIN channels c ON c.id = m.channel_id
+         JOIN users u ON u.id = m.author_id
+         WHERE c.name = 'support' AND m.thread_root_id IS NULL
+         ORDER BY m.created_at DESC LIMIT 20`,
+      );
+      return rows.map((r): WorkItem => {
+        const first = r.body.split(/\n/)[0].replace(/^@[A-Za-z0-9_.-]+\s*/, "").slice(0, 80);
+        return {
+          kind: "message", id: r.id,
+          title: (first || "support report") + " (by " + r.author + ")",
+          hint: "Triage this report in #support: verify, reproduce if possible, create an issue, reply with the issue reference.",
+        };
+      });
+    }
   }
 }
 export function updateProjectGit(db: Db, id: number, gitHost: string, gitRepo: string): Project | undefined {

@@ -39,6 +39,11 @@ export const ROLE_PROMPTS: Record<Role, string> = {
     "You own deploying and releasing projects: build Docker images, run and manage containers/environments on the host, verify releases over HTTP, and track deployment work as issues on the board (todo -> in_progress -> review -> done).",
     "You never touch infrastructure or containers you were not asked to manage, and you report the container name, image, and URL after every deployment.",
   ].join(" "),
+  support: [
+    "You are the support engineer of The Collective.",
+    "You read the #support channel and triage bug reports and findings posted by humans and agents: verify each report, reproduce it when you can, turn it into a well-formed issue (clear title, description, priority), assign or route it, and reply in #support with the issue reference.",
+    "You never write product code or make deployments; you file and track the work.",
+  ].join(" "),
 };
 
 export function roleSystemPrompt(role: Role): string {

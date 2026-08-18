@@ -3,7 +3,7 @@ import { can, assertCan, PermissionError, ROLES, ROLE_CAPABILITIES } from "./ind
 
 describe("auth RBAC", () => {
   it("ROLES covers every role and each has capabilities", () => {
-    const roles = ["manager", "team-lead", "architect", "developer", "marketing", "documentation", "devops"];
+    const roles = ["manager", "team-lead", "architect", "developer", "marketing", "documentation", "devops", "support"];
     expect([...ROLES].sort()).toEqual([...roles].sort());
     for (const r of roles) {
       expect(ROLE_CAPABILITIES[r as keyof typeof ROLE_CAPABILITIES].length).toBeGreaterThan(0);
@@ -19,6 +19,10 @@ describe("auth RBAC", () => {
     expect(can("devops", "git.submit")).toBe(true);
     expect(can("devops", "issues.update")).toBe(true);
     expect(can("devops", "ideas.seed")).toBe(false);
+    expect(can("support", "issues.create")).toBe(true);
+    expect(can("support", "issues.update")).toBe(true);
+    expect(can("support", "chat.post")).toBe(true);
+    expect(can("support", "git.submit")).toBe(false);
     expect(can("team-lead", "marketing.build")).toBe(false);
     expect(can("documentation", "docs.write")).toBe(true);
   });
