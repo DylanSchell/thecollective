@@ -24,14 +24,32 @@ export interface Issue {
   status: string; priority: string; assignee_id: number | null;
   labels: string[]; due_date: number | null;
   position: number;
+  release_id: number | null;
   created_at: number; updated_at: number;
 }
 export type IssueStatus = "todo" | "in_progress" | "review" | "deploy" | "done";
 export type IssuePriority = "low" | "medium" | "high" | "urgent";
 export type Role =
   | "manager" | "team-lead" | "architect" | "developer"
-  | "marketing" | "documentation" | "devops" | "support" | "junior";
+  | "marketing" | "documentation" | "devops" | "support" | "junior"
+  | "release";
 export type ProjectStatus = "idea" | "spec" | "in_progress" | "shipped";
+export type ReleaseStatus = "draft" | "ready" | "deploying" | "deployed" | "rolled_back";
+export interface Release {
+  id: number; project_id: number | null; name: string; description: string;
+  status: ReleaseStatus;
+  created_at: number; deployed_at: number | null;
+}
+export interface ReleaseReadiness {
+  releaseId: number;
+  status: ReleaseStatus;
+  issues: Issue[];
+  done: number;
+  total: number;
+  allDone: boolean;
+  ciGreen: boolean;
+  ready: boolean;
+}
 export interface SessionRow {
   id: number; identity: string; role: string; status: "active" | "ended";
   started_at: number; ended_at: number | null;

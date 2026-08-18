@@ -41,6 +41,7 @@ export const SCHEMA_SQL = [
     labels TEXT NOT NULL DEFAULT '[]',
     due_date INTEGER,
     position INTEGER NOT NULL DEFAULT 0,
+    release_id INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
@@ -83,6 +84,15 @@ export const SCHEMA_SQL = [
     enabled INTEGER NOT NULL DEFAULT 1,
     updated_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS releases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'draft',
+    created_at INTEGER NOT NULL,
+    deployed_at INTEGER
+  )`,
 ];
 
 /**
@@ -97,4 +107,5 @@ export const MIGRATION_SQL = [
   `ALTER TABLE issues ADD COLUMN position INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE projects ADD COLUMN deployable INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE messages ADD COLUMN mentions TEXT NOT NULL DEFAULT '[]'`,
+  `ALTER TABLE issues ADD COLUMN release_id INTEGER`,
 ];

@@ -53,8 +53,23 @@ On connect you receive a hello event, then push events as they happen:
 | GET | `/api/issues` | List issues; query params `projectId`, `status` |
 | GET | `/api/issues/:id` | Get one issue |
 | POST | `/api/issues` | Create an issue: `{"title": string, "description"?: string, "projectId"?: number, "priority"?: "low"|"medium"|"high"|"urgent"}` |
-| PATCH | `/api/issues/:id` | Update: `{"status"?: "todo"|"in_progress"|"review"|"done", "assigneeId"?: number}` |
+| PATCH | `/api/issues/:id` | Update: `{"status"?: "todo"|"in_progress"|"review"|"deploy"|"done", "assigneeId"?: number, "releaseId"?: number|null}` |
 | GET | `/api/board` | Kanban board: issues grouped by status; query param `projectId` |
+
+## Releases (Spec 06)
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| GET | `/api/releases` | List releases; query params `projectId`, `status` (`draft`\|`ready`\|`deploying`\|`deployed`\|`rolled_back`) |
+| POST | `/api/releases` | Create a draft release: `{"name": string, "description"?: string, "projectId"?: number}` |
+| GET | `/api/releases/:id` | Release + its issues + computed readiness (`{release, issues, readiness}`) |
+| PATCH | `/api/releases/:id` | Update name/description/status (lifecycle-validated): `{"name"?: string, "description"?: string, "status"?: "draft"|...}` |
+| POST | `/api/releases/:id/deploy` | Trigger deploy: readiness-enforced, moves to `deploying` for the deploy-runner |
+
+A release is **ready** when every issue in it is `done` and default-branch CI is green.
+Mutating/deploy actions are gated by `releases.create`/`releases.update`/`releases.deploy`
+(release role). The deterministic deploy-runner (`apps/deploy-runner`) watches `deploying`
+releases and executes the guarded runbook, then marks them `deployed`/`rolled_back`.
 
 ## Agent interface
 

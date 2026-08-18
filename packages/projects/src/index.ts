@@ -1,5 +1,6 @@
 import type { Db, Idea, Project, ProjectStatus, Role } from "@collective/core";
 import { listIssues } from "@collective/issues";
+import { listReleases, releaseIssues, releaseReadiness } from "@collective/releases";
 
 export function listIdeas(db: Db): Idea[] {
   return db.query<Idea>("SELECT * FROM ideas ORDER BY created_at DESC");
@@ -187,6 +188,28 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
       return [...listIssues(db, { status: "deploy" }), ...listIssues(db, { status: "in_progress" }), ...listIssues(db, { status: "review" })].map((i): WorkItem => ({
         kind: "issue", id: i.id, title: i.title, hint: "Deployment/release task: deploy this work (deploy lane first), verify it over HTTP, then move the issue to done.",
       }));
+    case "release": {
+      // Release manager pending work (Spec 06): group issues into draft releases,
+      // promote releases whose issues are all done to 'ready', and trigger the
+      // deploy of ready releases. Deploying releases past a timeout get flagged.
+      const drafts = listReleases(db, { status: "draft" }).map((r): WorkItem => ({
+        kind: "issue", id: r.id, title: "Release (draft): " + r.name,
+        hint: "Draft release — group open issues into it (assign_issue_to_release) and set a name/description (update_release).",
+      }));
+      const ready = listReleases(db).map((r) => ({ release: r, readiness: releaseReadiness(db, r.id) }))
+        .filter((x) => x.readiness.allDone && x.release.status === "draft")
+        .map((x): WorkItem => ({
+          kind: "issue", id: x.release.id, title: "Release ready to ship: " + x.release.name,
+          hint: "All " + x.readiness.done + " issue(s) are done — mark the release 'ready' (update_release) so it can be deployed.",
+        }));
+      const deployable = listReleases(db).map((r) => ({ release: r, readiness: releaseReadiness(db, r.id) }))
+        .filter((x) => x.release.status === "ready")
+        .map((x): WorkItem => ({
+          kind: "issue", id: x.release.id, title: "Release ready to deploy: " + x.release.name,
+          hint: "Release is 'ready' — trigger the deploy (trigger_deploy) so the deterministic deploy-runner ships it.",
+        }));
+      return [...drafts, ...ready, ...deployable];
+    }
     case "support": {
       // Triage queue: recent messages in the #support channel (human/agent reports).
       const rows = db.query<{ id: number; body: string; author: string; created_at: number }>(

@@ -10,6 +10,7 @@ import { ROLES, ROLE_CAPABILITIES, can } from "@collective/auth";
 import * as configStore from "@collective/config";
 import { TOOLS, callTool, type ToolCtx } from "@collective/mcp";
 import * as issues from "@collective/issues";
+import * as releases from "@collective/releases";
 import { gitHostFromEnv } from "@collective/gitproviders";
 import { gitOpsFromEnv, type GitWorkspace } from "@collective/gitops";
 import { roleSystemPrompt } from "@collective/agentkit";
@@ -19,7 +20,7 @@ import { AGENT_USERS } from "./agent-users.js";
 /** Roles driven by the scheduler tick, not the dispatcher. */
 const COORDINATION_ROLES = new Set(["manager", "team-lead", "release", "architect"]);
 import type { Db, Role } from "@collective/core";
-import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput, UpdateProjectInput } from "@collective/contracts";
+import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput, UpdateProjectInput, CreateReleaseInput, UpdateReleaseInput } from "@collective/contracts";
 
 /**
  * Build the Collective API as a Hono app over a given Db. Factored out of the
@@ -112,6 +113,12 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       case "list_projects": return "listed projects";
       case "list_channels": return "listed channels";
       case "list_ideas": return "listed ideas";
+      case "list_releases": return "listed releases";
+      case "create_release": return "created release \"" + a.name + "\"";
+      case "update_release": return "updated release #" + a.releaseId;
+      case "get_release": return "read release #" + a.releaseId;
+      case "assign_issue_to_release": return "assigned issue #" + a.issueId + " to release " + a.releaseId;
+      case "trigger_deploy": return "triggered deploy of release #" + a.releaseId;
       default: return name;
     }
   }
@@ -269,6 +276,76 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const patch = c.req.valid("json");
     const out = issues.updateIssue(db, Number(c.req.param("id")), patch);
     return out ? c.json(out) : c.json({ error: "not found" }, 404);
+  });
+
+  // ---------- Releases (Spec 06) ----------
+  // The web UI has no login; if a Bearer session IS presented, the caller's role
+  // must hold the releases cap for mutating/deploying actions.
+  function requireRelease(c: Context, cap: "releases.create" | "releases.update" | "releases.deploy"): Response | null {
+    const s = bearer(c);
+    if (s && !can(s.role, cap)) {
+      return c.json({ error: "forbidden: role " + s.role + " requires " + cap }, 403);
+    }
+    return null;
+  }
+
+  app.get("/api/releases", (c) => c.json(releases.listReleases(db, {
+    projectId: c.req.query("projectId") ? Number(c.req.query("projectId")) : undefined,
+    status: (c.req.query("status") ?? undefined) as any,
+  })));
+  app.get("/api/releases/:id", (c) => {
+    const r = releases.getRelease(db, Number(c.req.param("id")));
+    if (!r) return c.json({ error: "not found" }, 404);
+    return c.json({ release: r, issues: releases.releaseIssues(db, r.id), readiness: releases.releaseReadiness(db, r.id) });
+  });
+  app.post("/api/releases", zValidator("json", CreateReleaseInput), (c) => {
+    const denied = requireRelease(c, "releases.create");
+    if (denied) return denied;
+    return c.json(releases.createRelease(db, c.req.valid("json")), 201);
+  });
+  app.patch("/api/releases/:id", zValidator("json", UpdateReleaseInput), (c) => {
+    const denied = requireRelease(c, "releases.update");
+    if (denied) return denied;
+    const out = releases.updateRelease(db, Number(c.req.param("id")), c.req.valid("json"));
+    return out ? c.json(out) : c.json({ error: "not found" }, 404);
+  });
+  app.post("/api/releases/:id/deploy", async (c) => {
+    const denied = requireRelease(c, "releases.deploy");
+    if (denied) return denied;
+    const id = Number(c.req.param("id"));
+    if (!releases.getRelease(db, id)) return c.json({ error: "not found" }, 404);
+    // CI gate: when a git host + the release's projects have repos, check the
+    // default branch is green (latest merged PR / main commit status). Without
+    // a host we assume CI is green and gate purely on issue statuses.
+    let ciGreen = true;
+    const host = gitHostFromEnv();
+    const releaseIssueIds = releases.releaseIssues(db, id).map((i) => i.id);
+    const repos = [...new Set(
+      releaseIssueIds
+        .map((iid) => db.get<{ git_repo: string | null }>("SELECT p.git_repo FROM projects p JOIN issues i2 ON i2.project_id = p.id WHERE i2.id = ?", iid)?.git_repo)
+        .filter((r): r is string => !!r),
+    )];
+    if (host && gitWorkspace && repos.length > 0) {
+      try {
+        for (const repo of repos) {
+          const [owner, name] = repo.split("/", 2);
+          if (!owner || !name) continue;
+          const prs = await gitWorkspace.listPrs({ owner, repo: name, state: "all" });
+          const merged = prs.filter((p) => p.state === "merged").sort((a, b) => b.number - a.number)[0];
+          if (merged) {
+            const st = await gitWorkspace.getPrStatus({ owner, repo: name, prNumber: merged.number });
+            if (st.state !== "success") ciGreen = false;
+          }
+        }
+      } catch {
+        // CI check is best-effort; readiness still gates on issue statuses.
+      }
+    }
+    try {
+      return c.json(releases.triggerDeploy(db, id, { ciGreen }), 200);
+    } catch (e) {
+      return c.json({ error: e instanceof Error ? e.message : String(e) }, 409);
+    }
   });
 
   // ---------- Chat ----------

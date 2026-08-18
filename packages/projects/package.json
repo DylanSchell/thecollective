@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "@collective/core": "workspace:*",
-    "@collective/issues": "workspace:*"
+    "@collective/issues": "workspace:*",
+    "@collective/releases": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.6.0"

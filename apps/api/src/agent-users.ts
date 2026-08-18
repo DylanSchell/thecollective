@@ -8,6 +8,7 @@ export const AGENT_USERS: { name: string; email: string; role: Role }[] = [
   { name: "SupportBot", email: "supportbot@thecollective.com", role: "support" },
   { name: "DevOpsBot", email: "devopsbot@thecollective.com", role: "devops" },
   { name: "JuniorBot", email: "juniorbot@thecollective.com", role: "junior" },
+  { name: "ReleaseBot", email: "releasebot@thecollective.com", role: "release" },
 ];
 
 /**

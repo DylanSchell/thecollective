@@ -1,4 +1,4 @@
-import type { ChannelDto, IdeaDto, IssueDto, MessageDto, ProjectDto } from "@collective/contracts";
+import type { ChannelDto, IdeaDto, IssueDto, MessageDto, ProjectDto, ReleaseDto, ReleaseReadinessDto } from "@collective/contracts";
 
 export interface BoardDto {
   projectId: number | null;
@@ -36,6 +36,12 @@ export interface AgentConfigRow {
 export interface EffectiveConfig {
   role: string; provider: string; model: string; base_url: string; enabled: boolean;
   source: { provider: string; model: string; base_url: string; enabled: string };
+}
+
+export interface ReleaseDetailDto {
+  release: ReleaseDto;
+  issues: IssueDto[];
+  readiness: ReleaseReadinessDto;
 }
 
 export interface AgentConfigDto {
@@ -82,6 +88,18 @@ export const api = {
   createIdea: (body: { title: string; description?: string }): Promise<IdeaDto> =>
     fetch(`${BASE}/ideas`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => j<IdeaDto>(r)),
   dashboard: (): Promise<DashboardDto> => fetch(`${BASE}/dashboard`).then((r) => j<DashboardDto>(r)),
+
+  // Releases (Spec 06)
+  releases: (): Promise<ReleaseDto[]> => fetch(`${BASE}/releases`).then((r) => j<ReleaseDto[]>(r)),
+  release: (id: number): Promise<ReleaseDetailDto> => fetch(`${BASE}/releases/${id}`).then((r) => j<ReleaseDetailDto>(r)),
+  createRelease: (body: { name: string; description?: string; projectId?: number }): Promise<ReleaseDto> =>
+    fetch(`${BASE}/releases`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => j<ReleaseDto>(r)),
+  updateRelease: (id: number, patch: { name?: string; description?: string; status?: string }): Promise<ReleaseDto> =>
+    fetch(`${BASE}/releases/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) }).then((r) => j<ReleaseDto>(r)),
+  assignIssueToRelease: (issueId: number, releaseId: number | null): Promise<IssueDto> =>
+    fetch(`${BASE}/issues/${issueId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ releaseId }) }).then((r) => j<IssueDto>(r)),
+  triggerDeploy: (id: number): Promise<ReleaseDto> =>
+    fetch(`${BASE}/releases/${id}/deploy`, { method: "POST" }).then((r) => j<ReleaseDto>(r)),
 
   // Agent runtime configuration (Spec 03)
   configAgents: (): Promise<AgentConfigDto> => fetch(`${BASE}/config/agents`).then((r) => j<AgentConfigDto>(r)),

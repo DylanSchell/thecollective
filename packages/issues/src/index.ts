@@ -4,6 +4,7 @@ interface IssueRow {
   id: number; project_id: number | null; title: string; description: string;
   status: string; priority: string; assignee_id: number | null;
   labels: string; due_date: number | null; position: number;
+  release_id: number | null;
   created_at: number; updated_at: number;
 }
 
@@ -13,6 +14,7 @@ function rowToIssue(row: IssueRow): Issue {
     status: row.status, priority: row.priority, assignee_id: row.assignee_id,
     labels: safeParseLabels(row.labels), due_date: row.due_date ?? null,
     position: row.position ?? 0,
+    release_id: row.release_id ?? null,
     created_at: row.created_at, updated_at: row.updated_at,
   };
 }
@@ -74,6 +76,7 @@ export interface IssueUpdate {
   assigneeId?: number;
   labels?: string[];
   dueDate?: number | null;
+  releaseId?: number | null;
 }
 
 /** Generic issue update: only the provided fields are changed. */
@@ -86,6 +89,7 @@ export function updateIssue(db: Db, id: number, patch: IssueUpdate): Issue | und
   if (patch.assigneeId !== undefined) { sets.push("assignee_id = ?"); params.push(patch.assigneeId); }
   if (patch.labels !== undefined) { sets.push("labels = ?"); params.push(JSON.stringify(patch.labels)); }
   if (patch.dueDate !== undefined) { sets.push("due_date = ?"); params.push(patch.dueDate); }
+  if (patch.releaseId !== undefined) { sets.push("release_id = ?"); params.push(patch.releaseId); }
   // Lane change: land at the END of the target lane (manual reorder can fine-tune).
   if (patch.status !== undefined) {
     const nextPos = db.get<{ m: number | null }>("SELECT MAX(position) AS m FROM issues WHERE status = ? AND id != ?", patch.status, id)?.m ?? 0;

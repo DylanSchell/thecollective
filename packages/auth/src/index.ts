@@ -18,7 +18,10 @@ export type Capability =
   | "git.submit"      // submit code changes as a pull request
   | "git.read"       // list PRs / read CI status
   | "git.review"     // submit a formal PR review (approve / request changes)
-  | "config.manage"; // manage agent runtime configuration (role/provider/model)
+  | "config.manage" // manage agent runtime configuration (role/provider/model)
+  | "releases.create"  // release role: group issues into a new release
+  | "releases.update"  // release role: edit a release / assign issues / set status
+  | "releases.deploy"; // release role: trigger the guarded deploy-runner
 
 export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
   manager:        ["ideas.seed", "projects.create", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.create", "issues.assign", "issues.update", "config.manage", "git.read", "git.submit"],
@@ -33,6 +36,9 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
   documentation:  ["projects.list", "chat.read", "chat.post", "docs.write", "git.read"],
   devops:         ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "git.read", "git.submit"],
   support:        ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "issues.assign", "git.read"],
+  // Release manager (Spec 06): coordination-only — groups issues into releases,
+  // watches readiness, and triggers the deploy. Never does implementation work.
+  release:        ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "issues.assign", "git.read", "releases.create", "releases.update", "releases.deploy"],
 };
 
 export function can(role: Role, cap: Capability): boolean {
