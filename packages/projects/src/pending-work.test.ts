@@ -44,4 +44,8 @@ describe("getPendingWork role-matched queue", () => {
     const w = getPendingWork(db, "marketing");
     expect(w.map((i) => i.title)).toEqual(["proj-built"]);
   });
+  it("devops sees in_progress and review issues", () => {
+    const w = getPendingWork(db, "devops");
+    expect(w.map((i) => i.title).sort()).toEqual(["issue-inprog"]);
+  });
 });
