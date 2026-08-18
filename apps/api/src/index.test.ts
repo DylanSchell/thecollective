@@ -237,6 +237,15 @@ describe("harness standard cycle (integration)", () => {
     expect(again.status).toBe(200);
   });
 
+  it("boot sweep ends zombie 'active' session rows left by a restart", async () => {
+    const { db } = seedDb();
+    // simulate a pre-restart session: a persisted 'active' row with no live token
+    db.run("INSERT INTO sessions (identity, role, token, status, started_at) VALUES ('devon@thecollective.com','developer','dead-token','active',?)", Date.now() - 1000);
+    createApp(db, { git: null }); // boot
+    const rows = db.query("SELECT * FROM sessions WHERE status='active'");
+    expect(rows.length).toBe(0);
+  });
+
   it("dispatch/pending reports execution-role work + review backlog for the dispatcher", async () => {
     const { db, devon } = seedDb();
     const { app } = createApp(db);
