@@ -51,13 +51,16 @@ services:
     environment:
       DSH_API: http://api:3000
       # Agent runtime config
-      IDENTITIES: ${IDENTITIES:-managerbot@thecollective.com,archi@thecollective.com,devon@thecollective.com}
+      # Scheduler drives coordination + review roles only. Execution roles
+      # (devon) run via the dispatcher, so they never starve the review loop
+      # by competing for the single agent slot on every tick.
+      IDENTITIES: ${IDENTITIES:-managerbot@thecollective.com,archi@thecollective.com}
       TICK_MS: ${TICK_MS:-60000}
       COOLDOWN_MS: ${COOLDOWN_MS:-120000}
       # LLM config (OpenAI-compatible endpoint). Default points at a host llama-swap.
       # Override LLM_BASE_URL / LLM_MODEL / LLM_API_KEY in .env as needed.
       LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:8080/v1}
-      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-v4-flash-0731}
       LLM_API_KEY: ${LLM_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       DSH_LLM_KEY: ${DSH_LLM_KEY:-}
