@@ -186,6 +186,34 @@ export const TOOLS: CollectiveTool[] = [
     },
   },
   {
+    name: "update_issue",
+    description: "Edit an issue: title and/or description, plus any board/priority/assignee fields. Only the provided fields change. Use this to correct issue text (e.g. a port or scope change).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        issueId: { type: "number", description: "Id of the issue to edit" },
+        title: { type: "string", description: "New title (optional)" },
+        description: { type: "string", description: "New full description (optional — replaces the whole description)" },
+        status: { type: "string", enum: ["todo", "in_progress", "review", "done"], description: "Board column (optional)" },
+        priority: { type: "string", enum: ["low", "medium", "high", "urgent"], description: "Priority (optional)" },
+        assigneeId: { type: "number", description: "Assignee user id (optional)" },
+      },
+      required: ["issueId"],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "issues.update");
+      const out = issues.updateIssue(ctx.db, Number(args.issueId), {
+        title: args.title !== undefined ? String(args.title) : undefined,
+        description: args.description !== undefined ? String(args.description) : undefined,
+        status: args.status as any,
+        priority: args.priority as any,
+        assigneeId: args.assigneeId !== undefined ? Number(args.assigneeId) : undefined,
+      });
+      return text(out ?? "not found");
+    },
+  },
+  {
     name: "assign_issue",
     description: "Assign an issue to a developer by user id.",
     inputSchema: {
