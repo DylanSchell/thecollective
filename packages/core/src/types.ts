@@ -16,6 +16,7 @@ export interface Project {
   id: number; name: string; description: string; status: string;
   owner_id: number | null; idea_id: number | null;
   git_host: string | null; git_repo: string | null;
+  deployable: boolean;
   created_at: number; updated_at: number;
 }
 export interface Issue {

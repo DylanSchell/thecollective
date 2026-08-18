@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
-import { getPendingWork, createProject } from "./index.js";
+import { getPendingWork, createProject, updateProject, getProject } from "./index.js";
 
 function makeDb(): Db {
   const db = openDb(":memory:");
@@ -109,6 +109,15 @@ describe("getPendingWork role-matched queue", () => {
     expect(w[0].kind).toBe("review");
     expect(w[0].title).toContain("issue-review");
   });
+  it("createProject/updateProject manage the deployable flag", () => {
+    const p = createProject(db, { name: "ship", deployable: true });
+    expect(getProject(db, p.id)?.deployable).toBe(true);
+    const flipped = updateProject(db, p.id, { deployable: false });
+    expect(flipped?.deployable).toBe(false);
+    // untouched fields survive
+    expect(flipped?.name).toBe("ship");
+  });
+
   it("support sees recent #support channel messages as triage work", () => {
     db.run("INSERT INTO channels (name, kind, created_at) VALUES ('support','team',1)");
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('ada','ada@c.com','manager','human',1)");

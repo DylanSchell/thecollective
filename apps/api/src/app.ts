@@ -19,7 +19,7 @@ import { AGENT_USERS } from "./agent-users.js";
 /** Roles driven by the scheduler tick, not the dispatcher. */
 const COORDINATION_ROLES = new Set(["manager", "team-lead", "release", "architect"]);
 import type { Db, Role } from "@collective/core";
-import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput } from "@collective/contracts";
+import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput, UpdateProjectInput } from "@collective/contracts";
 
 /**
  * Build the Collective API as a Hono app over a given Db. Factored out of the
@@ -219,6 +219,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.post("/api/projects", zValidator("json", CreateProjectInput), (c) => {
     const input = c.req.valid("json");
     return c.json(projects.createProject(db, input), 201);
+  });
+  app.patch("/api/projects/:id", zValidator("json", UpdateProjectInput), (c) => {
+    const out = projects.updateProject(db, Number(c.req.param("id")), c.req.valid("json"));
+    return out ? c.json(out) : c.json({ error: "not found" }, 404);
   });
 
   // ---------- File / git store ----------

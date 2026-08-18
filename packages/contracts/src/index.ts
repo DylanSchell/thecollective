@@ -27,6 +27,7 @@ export const ProjectSchema = z.object({
   status: z.string(), owner_id: z.number().nullable(), idea_id: z.number().nullable(),
   git_host: z.string().nullable(), git_repo: z.string().nullable(),
   repo_url: z.string().nullable().optional(),
+  deployable: z.boolean(),
   created_at: z.number(), updated_at: z.number(),
 });
 export const IssueSchema = z.object({
@@ -57,6 +58,13 @@ export const CreateProjectInput = z.object({
   name: z.string().min(1), description: z.string().optional(),
   ownerId: z.number().optional(), ideaId: z.number().optional(),
   gitHost: z.string().optional(), gitRepo: z.string().optional(),
+  deployable: z.boolean().optional(),
+});
+export const UpdateProjectInput = z.object({
+  name: z.string().min(1).optional(), description: z.string().optional(),
+  ownerId: z.number().nullable().optional(), ideaId: z.number().nullable().optional(),
+  gitHost: z.string().nullable().optional(), gitRepo: z.string().nullable().optional(),
+  deployable: z.boolean().optional(),
 });
 
 export type ChannelDto = z.infer<typeof ChannelSchema>;

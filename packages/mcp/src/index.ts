@@ -90,6 +90,30 @@ export const TOOLS: CollectiveTool[] = [
     },
   },
   {
+    name: "update_project",
+    description: "Edit a project: mark it deployable (has a Dockerfile / ships as a container or site) so merged work goes to the deploy lane, or clear it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { type: "number", description: "Id of the project to edit" },
+        deployable: { type: "boolean", description: "Whether this project deploys (Dockerfile/site). Only deployable projects get merged work parked in the deploy lane." },
+        name: { type: "string", description: "New project name (optional)" },
+        description: { type: "string", description: "New description (optional)" },
+      },
+      required: ["projectId"],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "projects.create");
+      const out = projects.updateProject(ctx.db, Number(args.projectId), {
+        name: args.name !== undefined ? String(args.name) : undefined,
+        description: args.description !== undefined ? String(args.description) : undefined,
+        deployable: args.deployable !== undefined ? Boolean(args.deployable) : undefined,
+      });
+      return text(out ?? "not found");
+    },
+  },
+  {
     name: "list_channels",
     description: "List chat channels.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
