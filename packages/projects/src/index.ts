@@ -74,7 +74,7 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
   switch (role) {
     case "manager": {
       const seeds = ideas.filter((i) => i.status === "open").map((i): WorkItem => ({
-        kind: "idea", id: i.id, title: i.title, hint: "Open idea: accept it and seed a project.",
+        kind: "idea", id: i.id, title: i.title, hint: "Open idea: accept it, seed a project (create_project), and provision its git repo (create_repo on the new project).",
       }));
       // The manager's coordination job: detect work stuck in review and dispatch it.
       return [...seeds, ...reviewItems(db)];
