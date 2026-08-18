@@ -15,9 +15,11 @@ RBAC but has no execution path that can actually touch deployments.
 
 ## Goals
 
-- The **devops** agent runs inside the stack (like every other agent) yet can manage
-  **host** docker for external projects: build/run/update containers, verify releases
-  over HTTP, stop failed ones.
+- **This is the core problem of the "inside agent"** (Spec 01): every role is just pi in
+  an ephemeral container — **except** the roles that need the host docker socket for
+  special operations such as deployments. The devops agent runs inside the stack (like
+  every other agent) yet can manage **host** docker for external projects: build/run/
+  update containers, verify releases over HTTP, stop failed ones.
 - A **guarded, documented self-redeploy flow** for the Collective itself: pull new
   code → build → pre-flight check → recreate only `thecollective-api` → verify →
   rollback on failure.

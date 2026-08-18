@@ -41,6 +41,11 @@ the work that does not require deployment privileges.
 - Host deployments / redeploying the Collective (Spec 02).
 - Replacing the coordination-only scheduler; both runtimes coexist.
 - Real human auth (roadmap #7) — identity stays email-based.
+- **No custom agent harness.** The in-stack agent **is pi** (the existing bridge) in an
+  ephemeral container — we do not build a second runtime. Wiring `PiProvider` in
+  `packages/agentkit` to pi's real interface (Forgejo issue #5) is therefore
+  **explicitly out of scope** for this work: the scheduler keeps its coordination-only
+  loop, and pi-based hands-on work runs through the bridge.
 
 ## Context
 
@@ -56,11 +61,12 @@ the work that does not require deployment privileges.
 
 ## Design
 
-### New compose service: `agent-worker`
+### New compose service: `agent-worker` (ephemeral, per-run)
 
-One worker image, one service; the identity is passed per run so the same service
-serves all non-devops roles. (A later supervisor mode can cycle identities on a tick;
-v1 is on-demand, mirroring today's `pnpm agent:pi`.)
+A **service definition** — not a long-running daemon. Each run instantiates it as a
+fresh, ephemeral container (`docker compose run --rm`, see "Ephemeral per-run
+containers"); the identity is passed per run so the same definition serves all
+non-devops roles.
 
 ```yaml
   agent-worker:
@@ -167,10 +173,10 @@ fi
 cd /app && pnpm agent:pi "$IDENTITY"
 ```
 
-Invocation (mirrors today's host command):
+Invocation (ephemeral container, mirrors today's host command):
 
 ```bash
-docker compose exec agent-worker /app/apps/workers/agent-entrypoint.sh devon@thecollective.com
+docker compose run --rm agent-worker /app/apps/workers/agent-entrypoint.sh devon@thecollective.com
 ```
 
 ### Model access — resolution chain
@@ -230,12 +236,25 @@ their next run. Until Spec 03 lands, env + built-in fallbacks keep the worker us
 - **Portable deployments**: a named volume + an init step that clones the repos listed
   in `WORKSPACE_REPOS` (comma-separated `owner/name`) using `GIT_HOST_TOKEN`.
 
-### Scheduling (v2, optional)
+### Ephemeral per-run containers (the execution model)
 
-A supervisor loop inside the worker (`RUN_AGENTS=devon@…,archi@…`) that runs each
-identity's cycle on a tick, reusing `apps/agents` tick/cooldown semantics — but with
-the pi bridge instead of the coordination-only loop. v1 stays on-demand so humans keep
-control over when a 10–20 min cycle starts.
+The agent is **pi in an ephemeral container**: one container per run, started on
+demand, torn down when the cycle ends. There is **no long-running agent process and no
+supervisor loop in v1** — a human (or later a thin dispatcher) starts a run:
+
+```bash
+docker compose run --rm agent-worker <identity>     # e.g. devon@thecollective.com
+```
+
+`docker compose run --rm` creates a fresh container from the service definition
+(workspace + pi-config volume mounted, envs applied), runs one standard pi cycle, and
+removes itself. Runs are naturally serialized and isolated: a crash leaves nothing
+behind, and a stuck agent dies with its container.
+
+**Deliberately not built (v2+, out of scope now):**
+- a supervisor loop cycling identities on a tick — if ever needed, it dispatches
+  ephemeral containers (a thin launcher), **not** a pi-driven `apps/agents` scheduler
+  (that would require wiring `PiProvider` — Forgejo issue #5 — which is out of scope).
 
 ## Security
 
