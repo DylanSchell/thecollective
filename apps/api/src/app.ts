@@ -462,9 +462,9 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         };
       case "devops":
         return {
-          work: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE status IN ('in_progress','review')")?.n ?? 0,
+          work: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE status IN ('deploy','in_progress','review')")?.n ?? 0,
           repo: firstRepo(
-            "SELECT p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.status IN ('in_progress','review') AND p.git_repo IS NOT NULL ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
+            "SELECT p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.status IN ('deploy','in_progress','review') AND p.git_repo IS NOT NULL ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
           ),
         };
       case "support":

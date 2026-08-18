@@ -70,7 +70,7 @@ function reviewItems(db: Db): WorkItem[] {
       "REQUEST_CHANGES) — a chat message is not a review — then move the issue out of review. " +
       "Manager: ensure the architect is dispatched; merge only when get_pr_status (pass issueId " +
       i.id + ") shows state success AND reviewState approved, via merge_pr (pass issueId " + i.id +
-      "), then move the issue to done.",
+      "), then move the issue to the DEPLOY lane (status deploy) — done only after devops ships it.",
   }));
 }
 
@@ -141,8 +141,11 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
         kind: "project", id: p.id, title: p.name, hint: "Market this project / build a landing page.",
       }));
     case "devops":
-      return [...listIssues(db, { status: "in_progress" }), ...listIssues(db, { status: "review" })].map((i): WorkItem => ({
-        kind: "issue", id: i.id, title: i.title, hint: "Deployment/release task: verify or deploy this work and move it toward done.",
+      // The DEPLOY lane is devops' primary queue: merged work that the manager
+      // parked in 'deploy' (not 'done') because it still needs shipping. Deploy
+      // it, verify over HTTP, then move the issue to done.
+      return [...listIssues(db, { status: "deploy" }), ...listIssues(db, { status: "in_progress" }), ...listIssues(db, { status: "review" })].map((i): WorkItem => ({
+        kind: "issue", id: i.id, title: i.title, hint: "Deployment/release task: deploy this work (deploy lane first), verify it over HTTP, then move the issue to done.",
       }));
     case "support": {
       // Triage queue: recent messages in the #support channel (human/agent reports).

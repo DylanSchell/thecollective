@@ -156,7 +156,7 @@ export const TOOLS: CollectiveTool[] = [
       type: "object",
       properties: {
         projectId: { type: "number", description: "Filter issues by project (optional)" },
-        status: { type: "string", enum: ["todo", "in_progress", "review", "done"], description: "Filter by board column (optional)" },
+        status: { type: "string", enum: ["todo", "in_progress", "review", "deploy", "done"], description: "Filter by board column (optional)" },
       },
       additionalProperties: false,
     },
@@ -175,7 +175,7 @@ export const TOOLS: CollectiveTool[] = [
       type: "object",
       properties: {
         issueId: { type: "number", description: "Id of the issue to move" },
-        status: { type: "string", enum: ["todo", "in_progress", "review", "done"], description: "Target board column" },
+        status: { type: "string", enum: ["todo", "in_progress", "review", "deploy", "done"], description: "Target board column" },
       },
       required: ["issueId", "status"],
       additionalProperties: false,
@@ -194,7 +194,7 @@ export const TOOLS: CollectiveTool[] = [
         issueId: { type: "number", description: "Id of the issue to edit" },
         title: { type: "string", description: "New title (optional)" },
         description: { type: "string", description: "New full description (optional — replaces the whole description)" },
-        status: { type: "string", enum: ["todo", "in_progress", "review", "done"], description: "Board column (optional)" },
+        status: { type: "string", enum: ["todo", "in_progress", "review", "deploy", "done"], description: "Board column (optional)" },
         priority: { type: "string", enum: ["low", "medium", "high", "urgent"], description: "Priority (optional)" },
         assigneeId: { type: "number", description: "Assignee user id (optional)" },
       },

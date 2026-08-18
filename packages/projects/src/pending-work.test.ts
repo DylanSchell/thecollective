@@ -88,6 +88,13 @@ describe("getPendingWork role-matched queue", () => {
     const w = getPendingWork(db, "devops");
     expect(w.map((i) => i.title).sort()).toEqual(["issue-inprog"]);
   });
+
+  it("devops queue leads with the DEPLOY lane (merged work awaiting shipping)", () => {
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-deploy','','deploy','high',1,1)");
+    const w = getPendingWork(db, "devops");
+    expect(w[0].title).toBe("issue-deploy");
+    expect(w[0].hint.toLowerCase()).toContain("deploy");
+  });
   it("manager sees review-status issues as dispatch work", () => {
     db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-review','','review','high',1,1)");
     const w = getPendingWork(db, "manager");

@@ -148,6 +148,7 @@ const COLUMNS: { status: IssueStatus; title: string }[] = [
   { status: "todo", title: "To do" },
   { status: "in_progress", title: "In progress" },
   { status: "review", title: "In review" },
+  { status: "deploy", title: "Deploy" },
   { status: "done", title: "Done" },
 ];
 
