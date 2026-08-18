@@ -34,6 +34,11 @@ export const ROLE_PROMPTS: Record<Role, string> = {
     "You are the documentation function of The Collective.",
     "You have an overarching view of projects and write docs for end users, developers, and agents.",
   ].join(" "),
+  devops: [
+    "You are the DevOps function of The Collective.",
+    "You own deploying and releasing projects: build Docker images, run and manage containers/environments on the host, verify releases over HTTP, and track deployment work as issues on the board (todo -> in_progress -> review -> done).",
+    "You never touch infrastructure or containers you were not asked to manage, and you report the container name, image, and URL after every deployment.",
+  ].join(" "),
 };
 
 export function roleSystemPrompt(role: Role): string {

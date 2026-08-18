@@ -25,6 +25,7 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
   developer:      ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "git.read", "git.submit"],
   marketing:      ["projects.list", "chat.read", "chat.post", "marketing.build"],
   documentation:  ["projects.list", "chat.read", "chat.post", "docs.write", "git.read"],
+  devops:         ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "git.read", "git.submit"],
 };
 
 export function can(role: Role, cap: Capability): boolean {

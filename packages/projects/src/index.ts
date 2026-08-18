@@ -89,6 +89,10 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
       return projects.filter((p) => p.status !== "idea").map((p): WorkItem => ({
         kind: "project", id: p.id, title: p.name, hint: "Market this project / build a landing page.",
       }));
+    case "devops":
+      return [...listIssues(db, { status: "in_progress" }), ...listIssues(db, { status: "review" })].map((i): WorkItem => ({
+        kind: "issue", id: i.id, title: i.title, hint: "Deployment/release task: verify or deploy this work and move it toward done.",
+      }));
   }
 }
 export function updateProjectGit(db: Db, id: number, gitHost: string, gitRepo: string): Project | undefined {
