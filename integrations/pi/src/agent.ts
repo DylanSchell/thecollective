@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectSession, removeSession, writeSession } from "./session.js";
+import { endpointEnvOverrides, type ResolvedConfigLike } from "./endpoint.js";
 import {
   matchProject, boardIssues, scopedIssues, workSummary,
   type CollectiveProject, type CollectiveIssue, type BoardResponse,
@@ -36,10 +37,7 @@ const work = await authed<unknown[]>(session.token, "/api/agent/work");
 // Resolve this role's effective runtime config through the shared fallback chain
 // (role -> global -> env -> builtin) so a DB override set in the Settings UI wins
 // over the host env. Host (non-in-stack) and in-stack runs share this path.
-const config = await authed<{
-  provider: string; model: string; base_url: string; enabled: boolean;
-  source: { provider: string; model: string; enabled: string };
-}>(session.token, "/api/agent/config").catch(() => undefined);
+const config = await authed<ResolvedConfigLike>(session.token, "/api/agent/config").catch(() => undefined);
 if (config && !config.enabled) {
   console.error("role '" + session.role + "' is disabled in agent config — exiting without invoking pi.");
   process.exit(2);
@@ -136,6 +134,19 @@ const effModel = config && (config.source.model === "role" || config.source.mode
 if (effProvider) { piArgs.push("--provider", effProvider); }
 if (effModel) { piArgs.push("--model", effModel); }
 if (process.env.PI_API_KEY) { piArgs.push("--api-key", process.env.PI_API_KEY); }
+
+// Endpoint (base_url) forwarding: the bridge previously ignored base_url, so the
+// pi child inherited LLAMA_SWAP_URL from the host env only. When the resolved
+// base_url comes from a role/global DB override (Spec 05 — junior on its own
+// mac-mini endpoint), push it into the child env so the agent actually talks to
+// the configured endpoint instead of the shared host one.
+const endpointOverrides = endpointEnvOverrides(config, effProvider);
+const childEnv: Record<string, string | undefined> = { ...process.env, ...endpointOverrides };
+if (Object.keys(endpointOverrides).length > 0) {
+  console.log("endpoint (from role/global config):", config?.base_url);
+} else if (config) {
+  console.log("endpoint: inherited from host env (", config.base_url, ")");
+}
 if (piArgs.some((x) => x.startsWith("--provider") || x.startsWith("--model"))) {
   console.log("pi provider:", effProvider ?? "(pi default)", "| model:", effModel ?? "(pi default)", "| builtin tools:", coordinationOnly ? "off (coordination role)" : "on");
 }
@@ -143,7 +154,7 @@ const pi = spawn("pi", piArgs, {
   cwd: workspaceDir,
   stdio: "inherit",
   env: {
-    ...process.env,
+    ...childEnv,
     COLLECTIVE_SESSION: sessionFile,
     // Tell extensions (context-mode in particular) that the project root IS the
     // workspace. Without this they resolve the project from the wrapper's cwd and

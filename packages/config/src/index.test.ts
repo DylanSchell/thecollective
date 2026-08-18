@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { openDb, SCHEMA_SQL } from "@collective/core";
 import {
   GLOBAL_ROLE, BUILTIN_PROVIDER, BUILTIN_MODEL, BUILTIN_BASE_URL,
-  upsertAgentConfig, clearRoleConfigs, resolveAgentConfig,
+  upsertAgentConfig, clearRoleConfigs, resolveAgentConfig, seedJuniorConfig,
 } from "./index.js";
 
 function db() {
@@ -81,6 +81,35 @@ describe("agent config resolution chain", () => {
     const eff = resolveAgentConfig(d, "support", EMPTY_ENV);
     expect(eff.enabled).toBe(false);
     expect(eff.source.enabled).toBe("global");
+  });
+
+  it("junior row (Spec 05) resolves to the mac-mini endpoint and wins over built-in", () => {
+    upsertAgentConfig(d, { role: "junior", provider: "llama-swap", model: "qwen36-35b", base_url: "http://mac-mini-desktop.local:8080", enabled: 1 });
+    const eff = resolveAgentConfig(d, "junior", EMPTY_ENV);
+    expect(eff.provider).toBe("llama-swap");
+    expect(eff.model).toBe("qwen36-35b");
+    expect(eff.base_url).toBe("http://mac-mini-desktop.local:8080");
+    expect(eff.source).toEqual({ provider: "role", model: "role", base_url: "role", enabled: "role" });
+    // every other role keeps the main endpoint
+    const dev = resolveAgentConfig(d, "developer", EMPTY_ENV);
+    expect(dev.base_url).toBe(BUILTIN_BASE_URL);
+  });
+
+  it("seedJuniorConfig seeds a junior row from JUNIOR_LLM_* env (or defaults), and never overwrites an existing row", () => {
+    const seeded = seedJuniorConfig(d, { JUNIOR_LLM_BASE_URL: "http://mac-mini:8081" });
+    expect(seeded?.role).toBe("junior");
+    const eff = resolveAgentConfig(d, "junior", EMPTY_ENV);
+    expect(eff.base_url).toBe("http://mac-mini:8081");
+    expect(eff.source.base_url).toBe("role");
+    // operator edits the row; a later seed must not clobber it
+    upsertAgentConfig(d, { role: "junior", model: "operator-model" });
+    const again = seedJuniorConfig(d, {});
+    expect(again?.model).toBe("operator-model");
+    // defaults when no env provided
+    const d2 = db();
+    const def = seedJuniorConfig(d2, {});
+    expect(def?.model).toBe("qwen36-35b");
+    expect(def?.base_url).toBe("http://mac-mini-desktop.local:8080");
   });
 
   it("clearRoleConfigs resets role rows back to inherit but keeps the global row", () => {

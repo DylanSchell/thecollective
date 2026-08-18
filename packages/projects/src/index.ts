@@ -99,6 +99,12 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
       return [...listIssues(db, { status: "todo" }), ...listIssues(db, { status: "in_progress" })].map((i): WorkItem => ({
         kind: "issue", id: i.id, title: i.title, hint: "Implementation task: move this issue toward done.",
       }));
+    case "junior":
+      // Junior only works on simple tasks assigned to it (workspace-scope already
+      // prefers the agent's own issues; this makes the queue explicit + role-tagged).
+      return [...listIssues(db, { status: "todo" }), ...listIssues(db, { status: "in_progress" })].map((i): WorkItem => ({
+        kind: "issue", id: i.id, title: i.title, hint: "Junior task (assigned): implement exactly this issue, keep it small, open a PR for the architect.",
+      }));
     case "documentation":
       return projects.map((p): WorkItem => ({
         kind: "project", id: p.id, title: p.name, hint: "Write documentation for end users, developers, and agents.",

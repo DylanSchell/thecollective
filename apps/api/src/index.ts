@@ -5,11 +5,15 @@ import { createApp } from "./app.js";
 import { ensureChannel } from "@collective/chat";
 import { ensureAgentUsers } from "./agent-users.js";
 import { expireStaleSessions } from "@collective/core";
+import { seedJuniorConfig } from "@collective/config";
 
 // Provision the support channel (idempotent) so humans and agents can report findings.
 ensureChannel(db, "support");
 // Ensure standard agent identities exist (idempotent; covers agents added post-seed).
 ensureAgentUsers(db);
+// Seed the junior role row from JUNIOR_LLM_* env (Spec 05) so the Settings UI can
+// edit it; an operator-configured row is never overwritten.
+seedJuniorConfig(db);
 
 const { app, injectWebSocket } = createApp(db);
 
