@@ -25,6 +25,20 @@ RUN pnpm install --frozen-lockfile
 # Build the web UI (served same-origin by the API).
 RUN pnpm --filter @collective/web build
 
+# --- In-stack agent runtime (Spec 01/02): pi + llama-swap extension ---
+# The pi CLI is the hands-on agent harness for the agent-worker / devops-worker
+# services. Pinned to the host version. The llama-swap provider extension must be
+# pre-installed (it registers the provider); endpoint config is env-var only
+# (LLAMA_SWAP_URL, read with highest precedence by the extension).
+RUN npm i -g @earendil-works/pi-coding-agent@0.84.2 \
+ && pi install npm:@danielmeneses/pi-llama-swap@0.1.2 \
+ && pi --version
+
+# docker CLI for the devops worker (talks to the HOST daemon through the mounted
+# second socket /var/run/docker-host.sock; the daemon itself never runs in here).
+RUN apt-get update && apt-get install -y --no-install-recommends docker.io \
+ && rm -rf /var/lib/apt/lists/*
+
 # Default command: seed an empty DB (idempotent) then run the API.
 # The seed (apps/api/src/seed.ts) skips when users already exist, so restarts
 # against an existing volume are safe. Override with
