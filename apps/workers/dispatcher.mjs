@@ -50,9 +50,16 @@ function launch(identity, repo, role) {
 console.log("[dispatcher] running | api=" + API + " tick=" + TICK + "ms");
 while (true) {
   try {
-    const rows = await pending();
+    const res = await pending();
+    const rows = res.pending ?? res;
+    const reviewBacklog = res.reviewBacklog ?? 0;
     const job = rows.find((r) => r.work > 0);
-    if (job && !(await workerRunning())) {
+    if (reviewBacklog > 0) {
+      // Leave the slot to the manager + architect so the review pipeline
+      // (dispatch -> formal review -> merge) can complete; resume execution
+      // work once the review column drains.
+      console.log("[dispatcher] " + reviewBacklog + " item(s) in review — holding off execution work");
+    } else if (job && !(await workerRunning())) {
       // Prefer the repo of the first dispatchable item (per-project routing);
       // fall back to the static per-identity map.
       launch(job.identity, job.repo ?? REPO_MAP[job.identity] ?? "", job.role);

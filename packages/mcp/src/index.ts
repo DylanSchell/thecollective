@@ -343,18 +343,54 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "get_pr_status",
-    description: "Read the combined CI status of a pull request.",
+    description: "Read the combined CI status AND formal review state of a pull request (approval gate).",
     inputSchema: {
       type: "object",
-      properties: { prNumber: { type: "number", description: "Pull request number" } },
+      properties: {
+        prNumber: { type: "number", description: "Pull request number" },
+        owner: { type: "string", description: "Repo owner (optional; resolved from the git remote/default)" },
+        repo: { type: "string", description: "Repo name (optional; resolved from the git remote/default)" },
+      },
       required: ["prNumber"],
       additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "git.read");
       if (!ctx.git) return "ERROR: git host not configured";
-      const st = await ctx.git.getPrStatus({ prNumber: Number(args.prNumber) });
-      return text({ state: st.state, statuses: st.statuses });
+      const st = await ctx.git.getPrStatus({
+        prNumber: Number(args.prNumber),
+        owner: args.owner ? String(args.owner) : undefined,
+        repo: args.repo ? String(args.repo) : undefined,
+      });
+      return text({ state: st.state, statuses: st.statuses, reviewState: st.reviewState, approvedBy: st.approvedBy });
+    },
+  },
+  {
+    name: "review_pr",
+    description: "Submit a formal review on a pull request (architect). Event APPROVED or REQUEST_CHANGES; this is the approval gate the manager checks before merging.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prNumber: { type: "number", description: "Pull request number" },
+        event: { type: "string", enum: ["APPROVED", "REQUEST_CHANGES", "COMMENT"], description: "Review verdict: APPROVED / REQUEST_CHANGES / COMMENT" },
+        body: { type: "string", description: "Review summary (optional)" },
+        owner: { type: "string", description: "Repo owner (optional; resolved from the git remote/default)" },
+        repo: { type: "string", description: "Repo name (optional; resolved from the git remote/default)" },
+      },
+      required: ["prNumber", "event"],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "git.review");
+      if (!ctx.git) return "ERROR: git host not configured";
+      const rv = await ctx.git.reviewPr({
+        prNumber: Number(args.prNumber),
+        event: args.event as "APPROVED" | "REQUEST_CHANGES" | "COMMENT",
+        body: args.body ? String(args.body) : undefined,
+        owner: args.owner ? String(args.owner) : undefined,
+        repo: args.repo ? String(args.repo) : undefined,
+      });
+      return text({ prNumber: Number(args.prNumber), reviewId: rv.id, state: rv.state, user: rv.user });
     },
   },
 ];

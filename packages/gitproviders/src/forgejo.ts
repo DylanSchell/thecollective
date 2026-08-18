@@ -17,6 +17,11 @@ export class ForgejoProvider implements GitHostProvider {
   private owner() {
     return this.cfg.defaultOwner ?? this.cfg.token.split(":").pop() ?? "user";
   }
+  /** Base API path for a repo: {base}/api/v1/repos/{owner}/{repo}. */
+  private repoPath(owner: string, repo: string): string {
+    return this.base + "/api/v1/repos/" + owner + "/" + repo;
+  }
+
 
   async createRepo(opts: { name: string; description?: string; private?: boolean }): Promise<GitRepo> {
     // Honor the configured default owner: create under an org when set, else the
@@ -105,10 +110,10 @@ export class ForgejoProvider implements GitHostProvider {
 
   async getPrStatus(owner: string, repo: string, prNumber: number): Promise<CommitStatus> {
     // Resolve the PR's head SHA, then query the combined commit status.
-    const pr = await request(`${this.base}/api/v1/repos/${owner}/${repo}/pulls/${prNumber}`, this.cfg.token);
+    const pr = await request(this.repoPath(owner, repo) + "/pulls/" + prNumber, this.cfg.token);
     const sha = pr.head?.sha;
-    if (!sha) return { state: "unknown", statuses: [] };
-    const data = await request(`${this.base}/api/v1/repos/${owner}/${repo}/commits/${sha}/status`, this.cfg.token);
+    if (!sha) return { state: "unknown", statuses: [], reviewState: "none", approvedBy: [] };
+    const data = await request(this.repoPath(owner, repo) + "/commits/" + sha + "/status", this.cfg.token);
     const statuses = (data.statuses ?? []).map((s: any) => ({
       context: s.context ?? "", state: s.state ?? "unknown",
       targetUrl: s.target_url, description: s.description,
@@ -118,6 +123,35 @@ export class ForgejoProvider implements GitHostProvider {
       : data.state === "error" ? "error"
       : data.state === "pending" ? "pending"
       : "unknown";
-    return { state, statuses };
+    // Formal review state: the approval gate the manager checks before merging.
+    // Latest review per reviewer wins (Forgejo returns reviews newest-first).
+    let reviewState: CommitStatus["reviewState"] = "none";
+    const approvedBy: string[] = [];
+    try {
+      const reviews = await request(this.repoPath(owner, repo) + "/pulls/" + prNumber + "/reviews", this.cfg.token);
+      const latest = new Map<string, any>();
+      for (const rv of Array.isArray(reviews) ? reviews : []) {
+        const user = rv.user?.login ?? rv.user?.username;
+        if (!user) continue;
+        latest.set(user, rv); // keep the newest review per reviewer
+      }
+      for (const rv of latest.values()) {
+        if (rv.state === "APPROVED") { reviewState = "approved"; approvedBy.push(rv.user?.login ?? rv.user?.username); }
+        else if (rv.state === "REQUEST_CHANGES" && reviewState !== "approved") reviewState = "changes_requested";
+      }
+    } catch { /* review API may be unavailable; report none */ }
+    return { state, statuses, reviewState, approvedBy };
+  }
+
+  async reviewPr(owner: string, repo: string, prNumber: number, event: "APPROVED" | "REQUEST_CHANGES" | "COMMENT", body?: string): Promise<{ id: number; state: string; user: string }> {
+    const data = await request(this.repoPath(owner, repo) + "/pulls/" + prNumber + "/reviews", this.cfg.token, {
+      method: "POST",
+      body: JSON.stringify({ event, body: body ?? "" }),
+    });
+    return {
+      id: data.id ?? 0,
+      state: data.state ?? event,
+      user: data.user?.login ?? data.user?.username ?? "",
+    };
   }
 }

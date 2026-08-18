@@ -25,6 +25,10 @@ export interface PullRequest {
 export interface CommitStatus {
   state: "success" | "failure" | "pending" | "error" | "unknown";
   statuses: Array<{ context: string; state: string; targetUrl?: string; description?: string }>;
+  /** Formal pull-request review state (approval gate for merge). */
+  reviewState?: "approved" | "changes_requested" | "none";
+  /** Reviewers who formally approved, by username. */
+  approvedBy?: string[];
 }
 
 export interface OpenPrOptions {
@@ -51,6 +55,11 @@ export interface GitHostProvider {
   getPrStatus(owner: string, repo: string, prNumber: number): Promise<CommitStatus>;
   /** Merge an open pull request (returns the merged PR). */
   mergePr(owner: string, repo: string, prNumber: number): Promise<PullRequest>;
+  /**
+   * Submit a formal review on a pull request (approval gate). Event is one of
+   * "APPROVED" | "REQUEST_CHANGES" | "COMMENT". Returns the created review.
+   */
+  reviewPr(owner: string, repo: string, prNumber: number, event: "APPROVED" | "REQUEST_CHANGES" | "COMMENT", body?: string): Promise<{ id: number; state: string; user: string }>;
 }
 
 export interface GitHostConfig {

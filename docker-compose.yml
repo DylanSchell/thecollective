@@ -51,13 +51,16 @@ services:
     environment:
       DSH_API: http://api:3000
       # Agent runtime config
-      IDENTITIES: ${IDENTITIES:-managerbot@thecollective.com,archi@thecollective.com,devon@thecollective.com}
+      # Scheduler drives coordination + review roles only. Execution roles
+      # (devon) run via the dispatcher, so they never starve the review loop
+      # by competing for the single agent slot on every tick.
+      IDENTITIES: ${IDENTITIES:-managerbot@thecollective.com,archi@thecollective.com}
       TICK_MS: ${TICK_MS:-60000}
       COOLDOWN_MS: ${COOLDOWN_MS:-120000}
       # LLM config (OpenAI-compatible endpoint). Default points at a host llama-swap.
       # Override LLM_BASE_URL / LLM_MODEL / LLM_API_KEY in .env as needed.
       LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:8080/v1}
-      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-v4-flash-0731}
       LLM_API_KEY: ${LLM_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       DSH_LLM_KEY: ${DSH_LLM_KEY:-}
@@ -149,6 +152,11 @@ services:
       DISPATCH_TICK_MS: ${DISPATCH_TICK_MS:-300000}
       DISPATCH_REPO_MAP: ${DISPATCH_REPO_MAP:-devon@thecollective.com=dylan/thecollective,archi@thecollective.com=thecollective/public-marketing-site,devopsbot@thecollective.com=thecollective/public-marketing-site,supportbot@thecollective.com=}
       DOCKER_HOST: unix:///var/run/docker-host.sock
+      # Nested docker compose run interpolates these from THIS process env (not the
+      # mounted .env), so they must be absolute HOST paths for the host daemon.
+      FORGEJO_TOKENS_HOST_FILE: ${FORGEJO_TOKENS_HOST_FILE:-/Users/dylan/.collective/forgejo-agent-tokens.json}
+      WORKSPACE_HOST_DIR: ${WORKSPACE_HOST_DIR:-/Users/dylan/Developer/thecollective/data/workspace}
+      COLLECTIVE_DEPLOY_HOST_DIR: ${COLLECTIVE_DEPLOY_HOST_DIR:-/Users/dylan/Developer/thecollective}
     volumes:
       - /var/run/docker.sock:/var/run/docker-host.sock
       - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy/thecollective:ro

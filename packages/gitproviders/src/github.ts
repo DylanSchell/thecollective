@@ -96,4 +96,16 @@ export class GitHubProvider implements GitHostProvider {
       : "unknown";
     return { state, statuses };
   }
+
+  async reviewPr(owner: string, repo: string, prNumber: number, event: "APPROVED" | "REQUEST_CHANGES" | "COMMENT", body?: string): Promise<{ id: number; state: string; user: string }> {
+    const data = await request(`${BASE}/repos/${owner}/${repo}/pulls/${prNumber}/reviews`, this.cfg.token, {
+      method: "POST",
+      body: JSON.stringify({ event, body: body ?? "" }),
+    });
+    return {
+      id: data.id ?? 0,
+      state: data.state ?? event,
+      user: data.user?.login ?? "",
+    };
+  }
 }
