@@ -3,7 +3,7 @@ import { can, assertCan, PermissionError, ROLES, ROLE_CAPABILITIES } from "./ind
 
 describe("auth RBAC", () => {
   it("ROLES covers every role and each has capabilities", () => {
-    const roles = ["manager", "team-lead", "architect", "developer", "marketing", "documentation", "devops", "support"];
+    const roles = ["manager", "team-lead", "architect", "developer", "marketing", "documentation", "devops", "support", "junior"];
     expect([...ROLES].sort()).toEqual([...roles].sort());
     for (const r of roles) {
       expect(ROLE_CAPABILITIES[r as keyof typeof ROLE_CAPABILITIES].length).toBeGreaterThan(0);
@@ -28,6 +28,11 @@ describe("auth RBAC", () => {
     expect(can("manager", "git.read")).toBe(true); // manager lists PRs / reads CI itself
     expect(can("architect", "git.review")).toBe(true); // architect formally approves PRs
     expect(can("manager", "git.review")).toBe(false); // manager merges, does not review (separation)
+    expect(can("architect", "issues.assign")).toBe(true); // architect reassigns a failed junior PR to devon
+    expect(can("junior", "git.submit")).toBe(true); // junior pushes PRs for review
+    expect(can("junior", "issues.create")).toBe(true); // junior can split its own sub-tasks
+    expect(can("junior", "ideas.seed")).toBe(false); // junior does not seed ideas
+    expect(can("junior", "issues.assign")).toBe(false); // junior does not assign work
     expect(can("team-lead", "marketing.build")).toBe(false);
     expect(can("documentation", "docs.write")).toBe(true);
   });

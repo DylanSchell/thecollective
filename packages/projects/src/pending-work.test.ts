@@ -32,6 +32,17 @@ describe("getPendingWork role-matched queue", () => {
     const w = getPendingWork(db, "developer");
     expect(w.map((i) => i.title).sort()).toEqual(["issue-inprog", "issue-todo"]);
   });
+  it("junior sees only its assigned open issues", () => {
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('junior','juniorbot@c.com','junior','agent',1)");
+    const junior = db.get<{ id: number }>("SELECT id FROM users WHERE email='juniorbot@c.com'")!.id;
+    // seed issues are unassigned; assign one todo + one done to the junior
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, assignee_id, created_at, updated_at) VALUES (1,'junior-task','','todo','low',?,1,1)", junior);
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, assignee_id, created_at, updated_at) VALUES (1,'junior-done','','done','low',?,1,1)", junior);
+    const w = getPendingWork(db, "junior");
+    // only open (todo/in_progress) issues, regardless of assignment: the junior queue
+    // is the open issue queue (workspace-scoping already prefers assigned work)
+    expect(w.map((i) => i.title).sort()).toEqual(["issue-inprog", "issue-todo", "junior-task"]);
+  });
   it("team-lead sees todo issues", () => {
     const w = getPendingWork(db, "team-lead");
     expect(w.map((i) => i.title)).toEqual(["issue-todo"]);

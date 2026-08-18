@@ -14,6 +14,15 @@ import type { Db } from "@collective/core";
 
 export const GLOBAL_ROLE = "*";
 
+// Junior role defaults (Spec 05): the secondary, cheaper endpoint hosting only
+// qwen36-35b. Used to seed a junior agent_config row at boot so the Settings UI
+// can edit it, exactly like any other role. JUNIOR_LLM_* env vars override the
+// built-in defaults so the operator can point it at a different endpoint.
+export const JUNIOR_ROLE = "junior";
+export const JUNIOR_DEFAULT_PROVIDER = "llama-swap";
+export const JUNIOR_DEFAULT_MODEL = "qwen36-35b";
+export const JUNIOR_DEFAULT_BASE_URL = "http://mac-mini-desktop.local:8080";
+
 export const BUILTIN_PROVIDER = "llama-swap";
 export const BUILTIN_MODEL = "deepseek-v4-flash-0731";
 export const BUILTIN_BASE_URL = "http://host.docker.internal:8080";
@@ -109,6 +118,27 @@ export function clearRoleConfigs(db: Db, roles: readonly string[]): number {
 }
 
 // ---------- Resolution ----------
+
+/**
+ * Seed (or refresh) the junior role row from JUNIOR_LLM_* env vars, falling back
+ * to the built-in secondary-endpoint defaults. Idempotent: only writes when a
+ * junior row does not yet exist, so an operator's Settings-UI edits win. Returns
+ * the stored row.
+ */
+export function seedJuniorConfig(db: Db, env: NodeJS.ProcessEnv = process.env): AgentConfigRow | undefined {
+  const existing = getAgentConfigRow(db, JUNIOR_ROLE);
+  if (existing) return existing; // operator-configured row wins
+  const provider = env.JUNIOR_LLM_PROVIDER ?? JUNIOR_DEFAULT_PROVIDER;
+  const model = env.JUNIOR_LLM_MODEL ?? JUNIOR_DEFAULT_MODEL;
+  const baseUrl = env.JUNIOR_LLM_BASE_URL ?? JUNIOR_DEFAULT_BASE_URL;
+  return upsertAgentConfig(db, {
+    role: JUNIOR_ROLE,
+    provider,
+    model,
+    base_url: baseUrl,
+    enabled: env.JUNIOR_LLM_ENABLED === "0" ? 0 : 1,
+  });
+}
 
 export function envConfig(env: NodeJS.ProcessEnv = process.env): EnvConfig {
   return {

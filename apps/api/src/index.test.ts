@@ -178,13 +178,38 @@ describe("harness standard cycle (integration)", () => {
     expect(third.status).toBe(200);
   });
 
-  it("allows concurrent agents when maxActiveAgents is raised", async () => {
+  it("serializes agents on the SAME endpoint (per-endpoint gate)", async () => {
     const { db } = seedDb();
-    const { app } = createApp(db, { git: null, maxActiveAgents: 3 });
+    const { app } = createApp(db, { git: null, maxActiveAgents: 0, maxActivePerEndpoint: 1 });
     const a = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
-    const b = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
     expect(a.status).toBe(200);
-    expect(b.status).toBe(200);
+    // same identity, same resolved endpoint -> second is 409 even though the
+    // global cap is unlimited (0)
+    const b = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    expect(b.status).toBe(409);
+    const body = await b.json();
+    expect(body.error).toContain("endpoint busy");
+    expect(body.maxPerEndpoint).toBe(1);
+    // ending the first session frees the endpoint slot
+    await req(app, "/api/agent/session/end", { method: "POST", token: (await a.json()).token });
+    const c = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    expect(c.status).toBe(200);
+  });
+
+  it("allows junior and devon to run in parallel on different endpoints", async () => {
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    const now = Date.now();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "Devon", "devon@thecollective.com", "developer", "agent", now);
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "JuniorBot", "juniorbot@thecollective.com", "junior", "agent", now);
+    // junior points at the mac-mini endpoint; devon inherits the builtin llama-swap
+    db.run("INSERT INTO agent_config (role, provider, model, base_url, enabled, updated_at) VALUES (?,?,?,?,?,?)",
+      "junior", "llama-swap", "qwen36-35b", "http://mac-mini-desktop.local:8080", 1, now);
+    const { app } = createApp(db, { git: null, maxActiveAgents: 2, maxActivePerEndpoint: 1 });
+    const d = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    const j = await req(app, "/api/agent/session", { body: { identity: "juniorbot@thecollective.com" } });
+    expect(d.status).toBe(200);
+    expect(j.status).toBe(200); // different endpoints -> parallel
   });
 
   it("prunes idle sessions so a dead agent does not hold the slot", async () => {

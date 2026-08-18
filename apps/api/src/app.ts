@@ -33,7 +33,7 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, normalize, extname } from "node:path";
 export interface CollectiveApp { app: Hono; injectWebSocket: (server: HttpServer | Http2Server | Http2SecureServer) => void; }
-export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: string | null; sessionTtlMs?: number; maxActiveAgents?: number; maxAgentIdleMs?: number } = {}): CollectiveApp {
+export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: string | null; sessionTtlMs?: number; maxActiveAgents?: number; maxActivePerEndpoint?: number; maxAgentIdleMs?: number } = {}): CollectiveApp {
   const gitWorkspace = opts.git !== undefined ? opts.git : gitOpsFromEnv();
   const webDist = opts.webDist !== undefined ? opts.webDist : (process.env.WEB_DIST || null);
   const sessionTtlMs = opts.sessionTtlMs !== undefined ? opts.sessionTtlMs : Number(process.env.SESSION_TTL_MS || 24 * 3600 * 1000);
@@ -43,6 +43,13 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // review loop no longer starves behind a single long execution). Tune with
   // MAX_ACTIVE_AGENTS (default 2).
   const maxActiveAgents = opts.maxActiveAgents !== undefined ? opts.maxActiveAgents : Number(process.env.MAX_ACTIVE_AGENTS || 2);
+  // Per-endpoint concurrency cap (Spec 05): agents on DIFFERENT resolved endpoints
+  // run in parallel; agents on the SAME endpoint serialize. This lets devon
+  // (llama-swap) and junior (mac-mini qwen36-35b) run side-by-side while two
+  // juniors stay serialized. Coordination roles (manager/team-lead/release) are
+  // short scheduler ticks and are exempt. Tune with MAX_ACTIVE_PER_ENDPOINT
+  // (default 1). The global MAX_ACTIVE_AGENTS cap is still honored when set above 0.
+  const maxActivePerEndpoint = opts.maxActivePerEndpoint !== undefined ? opts.maxActivePerEndpoint : Number(process.env.MAX_ACTIVE_PER_ENDPOINT || 1);
   // A session whose agent stopped calling tools (crash, swallowed end-error) must not
   // hold the single slot: idle sessions are pruned after maxAgentIdleMs.
   const maxAgentIdleMs = opts.maxAgentIdleMs !== undefined ? opts.maxAgentIdleMs : Number(process.env.MAX_AGENT_IDLE_MS || 15 * 60 * 1000);
@@ -53,7 +60,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
 
   // ---------- Agent sessions (identity -> role -> tools) ----------
-  interface Session { userId: number; role: Role; email: string | null; name: string; startedAt: number; lastSeen: number; }
+  interface Session { userId: number; role: Role; email: string | null; name: string; startedAt: number; lastSeen: number; endpoint: string; }
   const SESSIONS = new Map<string, Session>(); // token -> session
 
   function pruneSessions(now = Date.now()): void {
@@ -279,16 +286,33 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // has not seen ended), not persisted rows — persisted 'active' rows linger for a
     // crashed agent until the TTL and would otherwise block new runs for up to 24h.
     // pruneSessions() above already drops TTL-expired tokens from the map.
+    //
+    // Two gates, checked in order:
+    //   1. Optional global cap (MAX_ACTIVE_AGENTS, honored only when > 0).
+    //   2. Per-endpoint cap (MAX_ACTIVE_PER_ENDPOINT, default 1): serialize agents
+    //      on the same resolved endpoint, allow parallel across endpoints. The
+    //      coordination scheduler (manager/team-lead/release) is exempt.
     const active = SESSIONS.size;
-    if (active >= maxActiveAgents) {
+    if (maxActiveAgents > 0 && active >= maxActiveAgents) {
       return c.json({
         error: "max active agents reached",
         active, max: maxActiveAgents,
         hint: "another agent is running — wait for it to finish (or end its session) and retry",
       }, 409);
     }
+    const endpoint = configStore.resolveAgentConfig(db, role).base_url;
+    if (!COORDINATION_ROLES.has(role)) {
+      const sameEndpoint = [...SESSIONS.values()].filter((s) => s.endpoint === endpoint).length;
+      if (sameEndpoint >= maxActivePerEndpoint) {
+        return c.json({
+          error: "endpoint busy: another agent is active on this endpoint",
+          endpoint, activeOnEndpoint: sameEndpoint, maxPerEndpoint: maxActivePerEndpoint,
+          hint: "this endpoint already has an active agent — wait for it to finish (or end its session) and retry",
+        }, 409);
+      }
+    }
     const token = randomUUID();
-    SESSIONS.set(token, { userId: user.id, role, email: user.email, name: user.name, startedAt: now, lastSeen: now });
+    SESSIONS.set(token, { userId: user.id, role, email: user.email, name: user.name, startedAt: now, lastSeen: now, endpoint });
     startSession(db, { identity, role, token });
     logActivity(db, { actorId: user.id, actorEmail: user.email, actorRole: role, action: "session.start", summary: user.name + " connected as " + role });
     return c.json({

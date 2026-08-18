@@ -32,6 +32,11 @@ export const PERSONAS: Record<Role, Persona> = {
     tools: byName(["list_projects", "list_issues", "list_board", "create_issue", "update_issue_status", "list_channels", "list_messages", "post_message"]),
     systemPrompt: roleSystemPrompt("developer"),
   },
+  junior: {
+    name: "JuniorBot", role: "junior",
+    tools: byName(["list_projects", "list_issues", "list_board", "create_issue", "update_issue_status", "list_channels", "list_messages", "post_message", "submit_change", "open_pr", "list_prs", "get_pr_status"]),
+    systemPrompt: roleSystemPrompt("junior"),
+  },
   marketing: {
     name: "MarkBot", role: "marketing",
     tools: byName(["list_projects", "list_issues", "list_board", "list_channels", "list_messages", "post_message"]),
