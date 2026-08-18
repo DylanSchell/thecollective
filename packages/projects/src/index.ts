@@ -80,14 +80,30 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
   const ideas = listIdeas(db);
   switch (role) {
     case "manager": {
-      // Only truly unseeded open ideas are pending; an idea already turned into a
-      // project (create_project set it to 'seeded') must not nag the manager forever.
+      // The manager only runs when there is MANAGER work: seeding unseeded ideas,
+      // assigning UNASSIGNED tasks, handling issues explicitly assigned to it, and
+      // dispatching/merging reviews. If everything is already assigned to other
+      // agents, the queue is empty and the deterministic scheduler backs off.
       const seededIds = new Set(projects.filter((p) => p.idea_id != null).map((p) => p.idea_id as number));
       const seeds = ideas.filter((i) => i.status === "open" && !seededIds.has(i.id)).map((i): WorkItem => ({
         kind: "idea", id: i.id, title: i.title, hint: "Open idea: seed it into a project (create_project) and provision its git repo (create_repo on the new project).",
       }));
-      // The manager's coordination job: detect work stuck in review and dispatch it.
-      return [...seeds, ...reviewItems(db)];
+      // Assignment job: todo issues with NO assignee need a developer assigned.
+      const unassigned = listIssues(db, { status: "todo" })
+        .filter((i) => i.assignee_id == null)
+        .map((i): WorkItem => ({
+          kind: "issue", id: i.id, title: i.title, hint: "Unassigned task: assign it to a developer on the board (assign_issue).",
+        }));
+      // Tasks explicitly assigned to the manager itself (e.g. a human assigned a
+      // chore to managerbot) are the manager's to run.
+      const managerUser = db.get<{ id: number }>("SELECT id FROM users WHERE role='manager' AND kind='agent'");
+      const assigned = managerUser
+        ? listIssues(db).filter((i) => i.assignee_id === managerUser.id && i.status !== "done").map((i): WorkItem => ({
+            kind: "issue", id: i.id, title: i.title, hint: "Issue assigned to you (manager): handle it directly.",
+          }))
+        : [];
+      // Coordination job: detect work stuck in review and dispatch/merge it.
+      return [...seeds, ...unassigned, ...assigned, ...reviewItems(db)];
     }
     case "architect": {
       // Architect specs ideas that have NOT been seeded into a project yet

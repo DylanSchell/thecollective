@@ -291,6 +291,21 @@ describe("harness standard cycle (integration)", () => {
     expect(archiRow).toBeUndefined();
   });
 
+  it("work/peek resolves pending work deterministically without opening a session", async () => {
+    const { db, devon } = seedDb();
+    const { app } = createApp(db, { git: null });
+    const peek = await (await req(app, "/api/agent/work/peek", { body: { identity: "devon@thecollective.com" } })).json();
+    // devon is a developer: sees todo/in_progress issues (the seeded one is todo+unassigned)
+    expect(Array.isArray(peek)).toBe(true);
+    expect(peek.length).toBeGreaterThan(0);
+    // peek must NOT create a session row
+    const sessions = await (await req(app, "/api/sessions?limit=50")).json();
+    expect(sessions).toEqual([]);
+    // unknown identity -> 404
+    const bad = await req(app, "/api/agent/work/peek", { body: { identity: "nobody@x.com" } });
+    expect(bad.status).toBe(404);
+  });
+
   it("session is isolated per app instance", async () => {
     const a = createApp(seedDb().db);
     const b = createApp(seedDb().db);

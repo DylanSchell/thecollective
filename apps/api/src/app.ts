@@ -366,6 +366,17 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     return c.json(projects.getPendingWork(db, s.role));
   });
 
+  // Deterministic work peek: resolves the identity's role and returns the pending
+  // queue WITHOUT creating a session. The scheduler calls this first so the
+  // run/no-run decision is made from board state alone — no slot held, no LLM
+  // touched when there is nothing to do.
+  app.post("/api/agent/work/peek", zValidator("json", z.object({ identity: z.string().min(1) })), (c) => {
+    const { identity } = c.req.valid("json");
+    const user = db.get<{ role: string }>("SELECT role FROM users WHERE email = ? OR name = ?", identity, identity);
+    if (!user) return c.json({ error: "unknown identity: " + identity }, 404);
+    return c.json(projects.getPendingWork(db, user.role as Role));
+  });
+
   // Per-identity Forgejo tokens (agents act as themselves, not as the operator):
   // mounted at FORGEJO_TOKENS_FILE (compose), keyed by email local-part.
   const forgejoTokensFile = process.env.FORGEJO_TOKENS_FILE;

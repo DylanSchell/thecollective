@@ -20,9 +20,27 @@ function seed(db: Db): void {
 describe("getPendingWork role-matched queue", () => {
   let db: Db;
   beforeEach(() => { db = makeDb(); seed(db); });
-  it("manager sees only open ideas", () => {
+  it("manager sees unseeded ideas + unassigned todo issues only", () => {
     const w = getPendingWork(db, "manager");
-    expect(w.map((i) => i.kind + ":" + i.title)).toEqual(["idea:idea-open"]);
+    // idea-open is unseeded; issue-todo is UNASSIGNED (manager's assignment job);
+    // issue-inprog/issue-done are assigned/not-todo, and idea-accepted is not open.
+    expect(w.map((i) => i.kind + ":" + i.title).sort()).toEqual(["idea:idea-open", "issue:issue-todo"]);
+  });
+
+  it("manager backs off when everything is assigned or seeded", () => {
+    // seed idea-open -> consumed; assign issue-todo -> no unassigned tasks left
+    createProject(db, { name: "from-idea", ideaId: db.get<{ id: number }>("SELECT id FROM ideas WHERE status='open'")!.id });
+    db.run("UPDATE issues SET assignee_id = 1 WHERE title='issue-todo'");
+    const w = getPendingWork(db, "manager");
+    expect(w.filter((i) => i.kind === "idea" || i.kind === "issue")).toHaveLength(0);
+  });
+
+  it("manager sees issues explicitly assigned to the manager role", () => {
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('ManagerBot','managerbot@c.com','manager','agent',1)");
+    const mgr = db.get<{ id: number }>("SELECT id FROM users WHERE email='managerbot@c.com'")!.id;
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, assignee_id, created_at, updated_at) VALUES (1,'mgr-task','','todo','medium',?,1,1)", mgr);
+    const w = getPendingWork(db, "manager");
+    expect(w.some((i) => i.kind === "issue" && i.title === "mgr-task")).toBe(true);
   });
   it("architect sees unseeded ideas (open or accepted) and idea-stage projects", () => {
     const w = getPendingWork(db, "architect");

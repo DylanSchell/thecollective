@@ -59,12 +59,18 @@ export class ContinuousAgentScheduler {
 
   /** Run one agent's standard cycle; returns false when it had nothing to do. */
   private async runAgent(client: ApiClient, identity: string): Promise<AgentRun> {
+    // Deterministic gate: decide from board state ALONE whether this agent has
+    // anything to do. peekWork is pure SQL — no session is opened, no slot is
+    // held, and NO LLM call is made when the queue is empty. This is what lets
+    // the scheduler back off cleanly (and not starve dispatcher workers on a
+    // shared endpoint) when there is simply nothing for the role to do.
+    const work = await client.peekWork(identity);
+    if (work.length === 0) {
+      return { identity, acted: false, skipped: "no-work" };
+    }
     const session = await client.connect(identity);
     try {
-      const [inbox, work] = await Promise.all([client.inbox(session.token), client.work(session.token)]);
-      if (work.length === 0) {
-        return { identity, acted: false, skipped: "no-work" };
-      }
+      const inbox = await client.inbox(session.token);
       const output = await this.act(session, inbox, work, client);
       return { identity, acted: true, output };
     } finally {
