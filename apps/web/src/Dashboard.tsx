@@ -40,6 +40,13 @@ export function Dashboard() {
       {children}
     </div>
   );
+  const liveColor = (idle: boolean) => (idle ? "#f59e0b" : "#22c55e");
+  const ago = (s: number) => {
+    if (s < 60) return s + "s ago";
+    if (s < 3600) return Math.round(s / 60) + "m ago";
+    return Math.round(s / 3600) + "h ago";
+  };
+  const summaryOf = (a: string | null) => (a ?? "").replace(/^[a-z_]+:?\s*/i, "").slice(0, 90);
   return (
     <div style={{ padding: 24, overflowY: "auto", height: "100%" }}>
       <h2 style={{ marginTop: 0 }}>Dashboard</h2>
@@ -51,6 +58,32 @@ export function Dashboard() {
         {card("Messages", c.messages)}
         {card("Messages (24h)", c.messagesToday)}
       </div>
+      {d.liveWork.length > 0 && (
+        <div style={{ marginBottom: 20, border: "1px solid #e5e7eb", borderRadius: 10, padding: "12px 16px", background: "#fbfdff" }}>
+          <h3 style={{ marginTop: 0, marginBottom: 10, display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 10, background: "#22c55e", animation: "livepulse 1.5s infinite" }} />
+            Active work now
+          </h3>
+          {d.liveWork.map((w) => (
+            <div key={w.identity} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderBottom: "1px solid #f0f0f0" }}>
+              <span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 10, background: liveColor(w.idle), flexShrink: 0 }} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13 }}>
+                  <strong>{w.identity.split("@")[0]}</strong> <span style={{ color: "#888" }}>({w.role})</span>
+                  {w.idle && <span style={{ marginLeft: 8, fontSize: 11, color: "#b45309", fontWeight: 600 }}>idle {ago(w.secondsSinceActivity)}</span>}
+                  {!w.idle && w.lastAction && (
+                    <span style={{ marginLeft: 8, fontSize: 11, color: "#16a34a", fontWeight: 600 }}>working · {ago(w.secondsSinceActivity)}</span>
+                  )}
+                </div>
+                <div style={{ fontSize: 12, color: "#555", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {w.lastAction ? <><code style={{ color: "#4f46e5" }}>{w.lastAction}</code> {summaryOf(w.lastSummary)}</> : "connected, no tool action yet"}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <style>{`@keyframes livepulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }`}</style>
       <div style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "flex-start" }}>
         {panel("Agents & roles", <>
           <ul style={{ listStyle: "none", padding: 0, marginTop: 0 }}>

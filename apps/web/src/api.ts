@@ -14,6 +14,11 @@ export interface DashboardDto {
   recentActivity: { id: number; actor_id: number; actor_email: string | null; actor_role: string; action: string; summary: string; created_at: number }[];
   recentMessages: { id: number; channel: string; author: string; body: string; created_at: number }[];
   pendingWork: { role: string; count: number }[];
+  liveWork: {
+    identity: string; role: string; startedAt: number;
+    lastAction: string | null; lastSummary: string | null; lastActivityAt: number | null;
+    idle: boolean; secondsSinceActivity: number;
+  }[];
 }
 
 const BASE = "/api";

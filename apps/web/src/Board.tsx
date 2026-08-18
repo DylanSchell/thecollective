@@ -13,7 +13,8 @@ const COLUMNS: { status: string; title: string }[] = [
 // in_progress is 1 because the local LLM can only sustain one generation at a time.
 const WIP_LIMITS: Record<string, number> = { todo: 0, in_progress: 1, review: 2, done: 0 };
 
-interface User { id: number; name: string; role: string; }
+interface User { id: number; name: string; role: string; email: string | null; }
+interface SessionRow { id: number; identity: string; role: string; status: string; started_at: number; ended_at: number | null; }
 
 const fmtDate = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const isOverdue = (i: IssueDto) => i.due_date != null && i.due_date < Date.now() && i.status !== "done";
@@ -32,7 +33,15 @@ export function Board() {
   }, []);
 
   useEffect(() => { load(filters); }, [filters, load]);
-  useEffect(() => { api.board().then(setAll).catch(console.error); api.agents().then(setUsers).catch(console.error); }, []);
+  const [sessions, setSessions] = useState<SessionRow[]>([]);
+  useEffect(() => {
+    api.board().then(setAll).catch(console.error);
+    api.agents().then(setUsers).catch(console.error);
+    const loadSessions = () => api.sessions(20, true).then(setSessions).catch(console.error);
+    loadSessions();
+    const id = setInterval(loadSessions, 5000);
+    return () => clearInterval(id);
+  }, []);
 
   const labelOptions = useMemo(() => {
     const s = new Set<string>();
@@ -41,6 +50,17 @@ export function Board() {
   }, [all]);
 
   const userById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+  // Live-work set: user ids whose agent has an active session (what is being
+  // worked on right now, per the "Active work now" dashboard panel).
+  const liveUserIds = useMemo(() => {
+    const byEmail = new Map(users.filter((u) => u.email).map((u) => [u.email, u.id]));
+    const ids = new Set<number>();
+    for (const s of sessions) {
+      const id = byEmail.get(s.identity);
+      if (id != null) ids.add(id);
+    }
+    return ids;
+  }, [sessions, users]);
 
   const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(null), 4000); };
 
@@ -125,6 +145,7 @@ export function Board() {
         <span style={{ marginLeft: "auto", fontSize: 12, color: "#888" }}>WIP limits: in_progress ≤ 1 · review ≤ 2</span>
       </div>
       {notice && <div style={{ marginBottom: 10, padding: "8px 12px", borderRadius: 6, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: 13 }}>{notice}</div>}
+      <style>{"@keyframes livepulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }"}</style>
 
       {/* Columns */}
       <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
@@ -151,14 +172,21 @@ export function Board() {
               {col.issues.length === 0 && <div style={{ color: "#94a3b8", fontSize: 12, textAlign: "center", padding: "20px 0" }}>Drop issues here</div>}
               {col.issues.map((i) => {
                 const u = i.assignee_id != null ? userById.get(i.assignee_id) : undefined;
+                const beingWorked = i.assignee_id != null && liveUserIds.has(i.assignee_id) && (col.status === "in_progress" || col.status === "review");
                 return (
                   <div key={i.id} draggable
                     onDragStart={() => setDragId(i.id)}
                     onDragEnd={() => setDragId(null)}
-                    style={cardStyle(i, dragId === i.id)}>
+                    style={{ ...cardStyle(i, dragId === i.id), borderColor: beingWorked ? "#22c55e" : cardStyle(i, dragId === i.id).border }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                       <span style={{ width: 8, height: 8, borderRadius: 8, background: PRIORITY_COLORS[i.priority] ?? "#94a3b8", flexShrink: 0 }} />
                       <span style={{ fontSize: 13, fontWeight: 500 }}>{i.title}</span>
+                      {beingWorked && (
+                        <span style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, color: "#16a34a", fontWeight: 700 }}>
+                          <span style={{ width: 7, height: 7, borderRadius: 7, background: "#22c55e", animation: "livepulse 1.5s infinite" }} />
+                          working
+                        </span>
+                      )}
                     </div>
                     {i.labels.length > 0 && (
                       <div style={{ display: "flex", gap: 4, marginTop: 6, flexWrap: "wrap" }}>
