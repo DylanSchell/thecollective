@@ -13,6 +13,9 @@ describe("auth RBAC", () => {
     expect(can("manager", "ideas.seed")).toBe(true);
     expect(can("developer", "ideas.seed")).toBe(false);
     expect(can("developer", "issues.update")).toBe(true);
+    expect(can("architect", "issues.update")).toBe(true);
+    expect(can("manager", "issues.update")).toBe(true);
+    expect(can("marketing", "issues.update")).toBe(false);
     expect(can("team-lead", "marketing.build")).toBe(false);
     expect(can("documentation", "docs.write")).toBe(true);
   });
@@ -22,5 +25,7 @@ describe("auth RBAC", () => {
   });
   it("assertCan allows a granted capability", () => {
     expect(() => assertCan("manager", "ideas.seed")).not.toThrow();
+    expect(() => assertCan("architect", "issues.update")).not.toThrow();
+    expect(() => assertCan("manager", "issues.update")).not.toThrow();
   });
 });

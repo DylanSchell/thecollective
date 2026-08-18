@@ -19,9 +19,9 @@ export type Capability =
   | "git.read";       // list PRs / read CI status
 
 export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
-  manager:        ["ideas.seed", "projects.create", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.assign"],
+  manager:        ["ideas.seed", "projects.create", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.assign", "issues.update"],
   "team-lead":    ["projects.list", "tasks.assign", "issues.create", "issues.assign", "chat.read", "chat.post"],
-  architect:      ["ideas.flesh", "projects.list", "chat.read", "chat.post", "docs.write", "issues.create", "git.read"],
+  architect:      ["ideas.flesh", "projects.list", "chat.read", "chat.post", "docs.write", "issues.create", "issues.update", "git.read"],
   developer:      ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "git.read", "git.submit"],
   marketing:      ["projects.list", "chat.read", "chat.post", "marketing.build"],
   documentation:  ["projects.list", "chat.read", "chat.post", "docs.write", "git.read"],
