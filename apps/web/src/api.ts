@@ -14,6 +14,11 @@ export interface DashboardDto {
   recentActivity: { id: number; actor_id: number; actor_email: string | null; actor_role: string; action: string; summary: string; created_at: number }[];
   recentMessages: { id: number; channel: string; author: string; body: string; created_at: number }[];
   pendingWork: { role: string; count: number }[];
+  liveWork: {
+    identity: string; role: string; startedAt: number;
+    lastAction: string | null; lastSummary: string | null; lastActivityAt: number | null;
+    idle: boolean; secondsSinceActivity: number;
+  }[];
 }
 
 const BASE = "/api";
@@ -70,8 +75,8 @@ export const api = {
   updateIssue: (id: number, patch: IssuePatch): Promise<IssueDto> =>
     fetch(`${BASE}/issues/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) }).then((r) => j<IssueDto>(r)),
   agents: (): Promise<{ id: number; name: string; email: string | null; role: string; kind: string }[]> => fetch(`${BASE}/agents`).then((r) => j(r)),
-  sessions: (limit?: number): Promise<{ id: number; identity: string; role: string; status: string; started_at: number; ended_at: number | null }[]> =>
-    fetch(`${BASE}/sessions?limit=${limit ?? 30}`).then((r) => j(r)),
+  sessions: (limit?: number, active?: boolean): Promise<{ id: number; identity: string; role: string; status: string; started_at: number; ended_at: number | null }[]> =>
+    fetch(`${BASE}/sessions?limit=${limit ?? 30}${active ? "&active=1" : ""}`).then((r) => j(r)),
   createIdea: (body: { title: string; description?: string }): Promise<IdeaDto> =>
     fetch(`${BASE}/ideas`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => j<IdeaDto>(r)),
   dashboard: (): Promise<DashboardDto> => fetch(`${BASE}/dashboard`).then((r) => j<DashboardDto>(r)),

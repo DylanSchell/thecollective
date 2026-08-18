@@ -471,7 +471,34 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       "SELECT m.id, ch.name AS channel, u.name AS author, m.body, m.created_at FROM messages m JOIN channels ch ON ch.id=m.channel_id JOIN users u ON u.id=m.author_id ORDER BY m.created_at DESC LIMIT 12",
     );
     const pendingWork = (ROLES as Role[]).map((role) => ({ role, count: projects.getPendingWork(db, role).length }));
-    return c.json({ counts, activeSessions, recentActivity, recentMessages, pendingWork });
+    // Live work: for each active session, the agent's MOST RECENT tool action and
+    // how long ago it happened — the dashboard's "what is being worked on now" signal.
+    // A session that has not acted for > ACTIVE_WORK_IDLE_MS is flagged as idle.
+    const idleMs = Number(process.env.ACTIVE_WORK_IDLE_MS || 5 * 60 * 1000);
+    const now = Date.now();
+    const lastActionByActor = new Map<string, { action: string; summary: string; created_at: number }>();
+    for (const a of db.query<{ actor_email: string | null; action: string; summary: string; created_at: number }>(
+      "SELECT actor_email, action, summary, created_at FROM activity ORDER BY id DESC LIMIT 500",
+    )) {
+      const key = a.actor_email ?? "";
+      if (key && !lastActionByActor.has(key)) lastActionByActor.set(key, a);
+    }
+    const liveWork = activeSessions.map((s) => {
+      const last = lastActionByActor.get(s.identity) ?? lastActionByActor.get(s.identity.split("@")[0] + "@thecollective.com");
+      const lastAt = last?.created_at ?? s.started_at;
+      const idle = now - lastAt >= idleMs;
+      return {
+        identity: s.identity,
+        role: s.role,
+        startedAt: s.started_at,
+        lastAction: last?.action ?? null,
+        lastSummary: last?.summary ?? null,
+        lastActivityAt: last?.created_at ?? null,
+        idle,
+        secondsSinceActivity: Math.max(0, Math.round((now - lastAt) / 1000)),
+      };
+    });
+    return c.json({ counts, activeSessions, recentActivity, recentMessages, pendingWork, liveWork });
   });
 
   // ---------- Realtime chat ----------
