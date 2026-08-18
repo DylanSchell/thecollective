@@ -6,7 +6,8 @@ export const ChannelSchema = z.object({
 });
 export const MessageSchema = z.object({
   id: z.number(), channel_id: z.number(), author_id: z.number(),
-  body: z.string(), thread_root_id: z.number().nullable(), created_at: z.number(),
+  body: z.string(), thread_root_id: z.number().nullable(),
+  mentions: z.array(z.string()), created_at: z.number(),
 });
 export const CreateChannelInput = z.object({ name: z.string().min(1), kind: z.enum(["team", "direct"]).default("team") });
 export const CreateMessageInput = z.object({
@@ -30,15 +31,20 @@ export const ProjectSchema = z.object({
 export const IssueSchema = z.object({
   id: z.number(), project_id: z.number().nullable(), title: z.string(), description: z.string(),
   status: z.enum(["todo", "in_progress", "review", "done"]), priority: z.enum(["low", "medium", "high", "urgent"]),
-  assignee_id: z.number().nullable(), created_at: z.number(), updated_at: z.number(),
+  assignee_id: z.number().nullable(), labels: z.array(z.string()), due_date: z.number().nullable(),
+  created_at: z.number(), updated_at: z.number(),
 });
 export const CreateIssueInput = z.object({
   projectId: z.number().optional(), title: z.string().min(1), description: z.string().optional(),
   priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
+  assigneeId: z.number().optional(),
+  labels: z.array(z.string()).optional(), dueDate: z.number().optional(),
 });
 export const UpdateIssueInput = z.object({
   status: z.enum(["todo", "in_progress", "review", "done"]).optional(),
+  priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
   assigneeId: z.number().optional(),
+  labels: z.array(z.string()).optional(), dueDate: z.number().nullable().optional(),
 });
 export const CreateProjectInput = z.object({
   name: z.string().min(1), description: z.string().optional(),

@@ -2,6 +2,17 @@ import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import type { ChannelDto, ChatEventDto, IdeaDto, MessageDto, ProjectDto } from "@collective/contracts";
 import { api, type BoardDto } from "./api.js";
 import { Dashboard } from "./Dashboard.js";
+import { Board } from "./Board.js";
+
+const MENTION_RE = /(@[A-Za-z][A-Za-z0-9_.-]*)/g;
+
+function renderBody(body: string) {
+  return body.split(MENTION_RE).map((part, idx) =>
+    part.startsWith("@")
+      ? <span key={idx} style={{ color: "#4f46e5", fontWeight: 600, background: "#eef2ff", borderRadius: 4, padding: "0 2px" }}>{part}</span>
+      : <span key={idx}>{part}</span>,
+  );
+}
 
 export function App() {
   const [channels, setChannels] = useState<ChannelDto[]>([]);
@@ -13,7 +24,9 @@ export function App() {
   const [ideaTitle, setIdeaTitle] = useState("");
   const [ideaDesc, setIdeaDesc] = useState("");
   const [board, setBoard] = useState<BoardDto | null>(null);
-  const [view, setView] = useState<"chat" | "dashboard">("dashboard");
+  const [view, setView] = useState<"chat" | "board" | "dashboard">("dashboard");
+  const [unread, setUnread] = useState<Record<number, number>>({});
+  const [mentionUnread, setMentionUnread] = useState(false);
 
   const tabStyle = (active: boolean): CSSProperties => ({
     padding: "6px 14px", borderRadius: 6, border: "1px solid " + (active ? "#4f46e5" : "#ccc"),
@@ -28,17 +41,27 @@ export function App() {
   useEffect(() => {
     if (active == null) return;
     api.messages(active).then(setMessages).catch(console.error);
+    // opening a channel marks it read
+    setUnread((u) => (u[active] ? { ...u, [active]: 0 } : u));
+    localStorage.setItem("collective.seen." + active, String(Date.now()));
   }, [active]);
 
   useEffect(() => {
     const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws/chat");
     ws.onmessage = (e) => {
       const ev = JSON.parse(e.data) as ChatEventDto;
-      if (ev.type === "message.created") setMessages((m) => (m.some((x) => x.id === ev.message.id) ? m : [...m, ev.message]));
+      if (ev.type === "message.created") {
+        setMessages((m) => (m.some((x) => x.id === ev.message.id) ? m : [...m, ev.message]));
+        // notifications: messages arriving outside the open channel are unread
+        if (ev.message.channel_id !== active) {
+          setUnread((u) => ({ ...u, [ev.message.channel_id]: (u[ev.message.channel_id] ?? 0) + 1 }));
+          if (ev.message.mentions.length > 0) setMentionUnread(true);
+        }
+      }
       if (ev.type === "channel.created") setChannels((c) => (c.some((x) => x.id === ev.channel.id) ? c : [...c, ev.channel]));
     };
     return () => ws.close();
-  }, []);
+  }, [active]);
 
   const send = useCallback(() => {
     if (!draft.trim() || active == null) return;
@@ -57,13 +80,29 @@ export function App() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh", fontFamily: "system-ui, sans-serif" }}>
-      <nav style={{ display: "flex", gap: 8, padding: "8px 12px", borderBottom: "1px solid #ddd", background: "#fff", flexShrink: 0 }}>
+      <nav style={{ display: "flex", gap: 8, padding: "8px 12px", borderBottom: "1px solid #ddd", background: "#fff", flexShrink: 0, alignItems: "center" }}>
         <button onClick={() => setView("chat")} style={tabStyle(view === "chat")}>Chat</button>
+        <button onClick={() => setView("board")} style={tabStyle(view === "board")}>Board</button>
         <button onClick={() => setView("dashboard")} style={tabStyle(view === "dashboard")}>Dashboard</button>
-        <span style={{ marginLeft: "auto", color: "#888", fontSize: 12, alignSelf: "center" }}>The Collective</span>
+        <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12 }}>
+          {(() => {
+            const total = Object.values(unread).reduce((a, b) => a + b, 0);
+            if (total === 0) return null;
+            return (
+              <button onClick={() => { setUnread({}); setMentionUnread(false); channels.forEach((c) => localStorage.setItem("collective.seen." + c.id, String(Date.now()))); setView("chat"); }}
+                title="Unread messages" style={{ position: "relative", border: "none", background: "none", cursor: "pointer", fontSize: 16 }}>
+                🔔
+                <span style={{ position: "absolute", top: -6, right: -10, background: mentionUnread ? "#dc2626" : "#4f46e5", color: "#fff", borderRadius: 999, fontSize: 10, padding: "1px 5px", fontWeight: 700 }}>{total}</span>
+              </button>
+            );
+          })()}
+          <span style={{ color: "#888", fontSize: 12, alignSelf: "center" }}>The Collective</span>
+        </span>
       </nav>
       {view === "dashboard" ? (
         <div style={{ flex: 1, minHeight: 0 }}><Dashboard /></div>
+      ) : view === "board" ? (
+        <div style={{ flex: 1, minHeight: 0 }}><Board /></div>
       ) : (
         <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
       <aside style={{ width: 220, borderRight: "1px solid #ddd", padding: 12, background: "#fafafa" }}>
@@ -98,9 +137,12 @@ export function App() {
         </header>
         <div style={{ flex: 1, overflowY: "auto", padding: 16 }}>
           {messages.map((m) => (
-            <div key={m.id} style={{ marginBottom: 10 }}>
-              <span style={{ color: "#555", fontSize: 12 }}>user #{m.author_id} · {new Date(m.created_at).toLocaleTimeString()}</span>
-              <div style={{ whiteSpace: "pre-wrap" }}>{m.body}</div>
+            <div key={m.id} style={{ marginBottom: 10, borderLeft: m.mentions.length > 0 ? "3px solid #4f46e5" : "3px solid transparent", paddingLeft: 8 }}>
+              <span style={{ color: "#555", fontSize: 12 }}>
+                user #{m.author_id} · {new Date(m.created_at).toLocaleTimeString()}
+                {m.mentions.length > 0 && <span style={{ marginLeft: 8, fontSize: 11, color: "#4f46e5", fontWeight: 600 }}>mentions {m.mentions.join(", ")}</span>}
+              </span>
+              <div style={{ whiteSpace: "pre-wrap" }}>{renderBody(m.body)}</div>
             </div>
           ))}
           {active == null && <p style={{ color: "#888" }}>Pick a channel to chat.</p>}
@@ -131,6 +173,8 @@ export function App() {
               {col.issues.map((i) => (
                 <li key={i.id} style={{ padding: "3px 0", borderBottom: "1px solid #eee" }}>
                   {i.title} <span style={{ color: "#888" }}>[{i.priority}]</span>
+                  {i.labels.length > 0 && <span style={{ color: "#4338ca", fontSize: 11 }}> {i.labels.join(", ")}</span>}
+                  {i.due_date != null && <span style={{ color: "#888", fontSize: 11 }}> · due {new Date(i.due_date).toLocaleDateString()}</span>}
                 </li>
               ))}
             </ul>

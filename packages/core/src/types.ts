@@ -6,7 +6,7 @@ export interface Channel {
 }
 export interface Message {
   id: number; channel_id: number; author_id: number; body: string;
-  thread_root_id: number | null; created_at: number;
+  thread_root_id: number | null; mentions: string[]; created_at: number;
 }
 export interface Idea {
   id: number; title: string; description: string; submitted_by: number | null;
@@ -21,6 +21,7 @@ export interface Project {
 export interface Issue {
   id: number; project_id: number | null; title: string; description: string;
   status: string; priority: string; assignee_id: number | null;
+  labels: string[]; due_date: number | null;
   created_at: number; updated_at: number;
 }
 export type IssueStatus = "todo" | "in_progress" | "review" | "done";

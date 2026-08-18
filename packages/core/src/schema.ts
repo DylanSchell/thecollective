@@ -19,6 +19,7 @@ export const SCHEMA_SQL = [
     author_id INTEGER NOT NULL,
     body TEXT NOT NULL,
     thread_root_id INTEGER,
+    mentions TEXT NOT NULL DEFAULT '[]',
     created_at INTEGER NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS ideas (
@@ -37,6 +38,8 @@ export const SCHEMA_SQL = [
     status TEXT NOT NULL DEFAULT 'todo',
     priority TEXT NOT NULL DEFAULT 'medium',
     assignee_id INTEGER,
+    labels TEXT NOT NULL DEFAULT '[]',
+    due_date INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
@@ -70,4 +73,16 @@ export const SCHEMA_SQL = [
     summary TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL
   )`,
+];
+
+/**
+ * Idempotent migrations for databases created before a column existed
+ * (CREATE TABLE IF NOT EXISTS never alters an existing table). Each statement
+ * is applied best-effort: SQLite throws on an already-present column, which
+ * the migrate() helper ignores.
+ */
+export const MIGRATION_SQL = [
+  `ALTER TABLE issues ADD COLUMN labels TEXT NOT NULL DEFAULT '[]'`,
+  `ALTER TABLE issues ADD COLUMN due_date INTEGER`,
+  `ALTER TABLE messages ADD COLUMN mentions TEXT NOT NULL DEFAULT '[]'`,
 ];
