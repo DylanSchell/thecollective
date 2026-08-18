@@ -206,3 +206,99 @@ describe("harness standard cycle (integration)", () => {
     expect(inboxB.status).toBe(401); // token from app A is not valid in app B
   });
 });
+
+describe("agent runtime configuration (Spec 03)", () => {
+  function managerApp() {
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Ada','ada@thecollective.com','manager','human',?)", Date.now());
+    const { app } = createApp(db, { git: null });
+    return { db, app };
+  }
+
+  it("GET /api/config/agents returns rows, env, builtin and effective chain", async () => {
+    const { app } = managerApp();
+    const res = await req(app, "/api/config/agents");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.rows).toEqual([]);
+    expect(body.builtin.provider).toBe("llama-swap");
+    expect(body.effective).toBeInstanceOf(Array);
+    const architect = body.effective.find((e: any) => e.role === "architect");
+    expect(architect.provider).toBe("llama-swap");
+    expect(architect.enabled).toBe(true);
+  });
+
+  it("PATCH upserts rows, coerces enabled, and reflects in the chain", async () => {
+    const { app } = managerApp();
+    const patch = await req(app, "/api/config/agents", {
+      method: "PATCH",
+      body: { rows: [{ role: "architect", provider: "llama-swap", model: "deepseek-v4-flash-0731", base_url: "http://arch:8080", enabled: false }] },
+    });
+    expect(patch.status).toBe(200);
+    const saved = await patch.json();
+    const row = saved.rows.find((r: any) => r.role === "architect");
+    expect(row.enabled).toBe(0);
+    const arch = saved.effective.find((e: any) => e.role === "architect");
+    expect(arch.enabled).toBe(false);
+    expect(arch.model).toBe("deepseek-v4-flash-0731");
+    expect(arch.source.model).toBe("role");
+    // persisted in the store
+    const again = await (await req(app, "/api/config/agents")).json();
+    expect(again.rows.find((r: any) => r.role === "architect").base_url).toBe("http://arch:8080");
+  });
+
+  it("PATCH rejects unknown roles", async () => {
+    const { app } = managerApp();
+    const res = await req(app, "/api/config/agents", {
+      method: "PATCH",
+      body: { rows: [{ role: "not-a-role", model: "x" }] },
+    });
+    expect(res.status).toBe(422);
+  });
+
+  it("PATCH validates non-empty provider/model when set", async () => {
+    const { app } = managerApp();
+    const res = await req(app, "/api/config/agents", {
+      method: "PATCH",
+      body: { rows: [{ role: "architect", model: "" }] },
+    });
+    expect(res.status).toBe(400); // zod: empty string fails min(1)
+  });
+
+  it("GET /api/agent/config resolves for the session role via Bearer", async () => {
+    const { app } = managerApp();
+    const sess = await (await req(app, "/api/agent/session", { body: { identity: "ada@thecollective.com" } })).json();
+    await req(app, "/api/config/agents", {
+      method: "PATCH",
+      token: sess.token,
+      body: { rows: [{ role: "manager", model: "manager-model", enabled: 1 }] },
+    });
+    const cfg = await (await req(app, "/api/agent/config", { token: sess.token })).json();
+    expect(cfg.role).toBe("manager");
+    expect(cfg.model).toBe("manager-model");
+    expect(cfg.source.model).toBe("role");
+  });
+
+  it("GET /api/agent/config requires a Bearer session", async () => {
+    const { app } = managerApp();
+    const res = await req(app, "/api/agent/config");
+    expect(res.status).toBe(401);
+  });
+
+  it("enforces config.manage for authenticated non-manager roles", async () => {
+    const { app } = managerApp();
+    // start a developer session
+    const sess = await (await req(app, "/api/agent/session", { body: { identity: "ada@thecollective.com" } })).json();
+    // force the session role to developer by inserting a developer user with same name? Instead, create a developer user.
+    const devDb = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) devDb.run(sql);
+    devDb.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@thecollective.com','developer','agent',?)", Date.now());
+    const { app: devApp } = createApp(devDb, { git: null });
+    const devSess = await (await req(devApp, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    const res = await req(devApp, "/api/config/agents", { method: "PATCH", token: devSess.token, body: { rows: [{ role: "developer", model: "x" }] } });
+    expect(res.status).toBe(403);
+    const getRes = await req(devApp, "/api/config/agents", { token: devSess.token });
+    expect(getRes.status).toBe(403);
+  });
+});

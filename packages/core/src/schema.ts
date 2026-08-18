@@ -73,6 +73,14 @@ export const SCHEMA_SQL = [
     summary TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS agent_config (
+    role TEXT PRIMARY KEY,
+    provider TEXT,
+    model TEXT,
+    base_url TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL
+  )`,
 ];
 
 /**

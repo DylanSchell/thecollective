@@ -43,5 +43,18 @@ createIssue(db, { title: "Design the CLI command surface", description: "Map the
 createIssue(db, { title: "Implement chat via the CLI", description: "Read and post messages from the terminal.", priority: "medium", assigneeId: devon });
 createIssue(db, { title: "Write the landing page copy", description: "Draft marketing copy for the public site.", priority: "low" });
 
+// Seed the global agent-config row ('*') from LLM_* env at first boot, so the
+// resolution chain has a concrete global default. Role rows stay empty (inherit).
+const provider = process.env.PI_PROVIDER;
+const model = process.env.LLM_MODEL;
+const baseUrl = process.env.LLM_BASE_URL;
+if (provider || model || baseUrl) {
+  db.run(
+    `INSERT INTO agent_config (role, provider, model, base_url, enabled, updated_at)
+     VALUES ('*', ?, ?, ?, 1, ?)`,
+    provider ?? null, model ?? null, baseUrl ?? null, Date.now(),
+  );
+}
+
 console.log("Seeded: users, channels, ideas, issues.");
 console.log({ ada, archi, devon, managerBot, bob });

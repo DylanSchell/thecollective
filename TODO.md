@@ -23,6 +23,7 @@ Legend: `[x]` done · `[ ]` planned. Status reflects the current working tree.
 
 - [x] Deployment / self-host the platform: Dockerfile + docker-compose (api serving web same-origin + agents scheduler), DB volume + seed-on-boot, deploy/.env.example + deploy/README.md, docker-compose validated and image run-tested
 ### Observability & the agent dashboard
+- [x] Role & agent settings UI (spec 03): `agent_config` table, `GET/PATCH /api/config/agents` + `GET /api/agent/config`, `config.manage` capability, Settings tab in web (packages/config, Settings.tsx)
 - [ ] Persist sessions (currently in-memory bearer tokens) + expiry/cleanup
 - [ ] Activity / audit log of agent tool calls (actor, action, target, timestamp)
 - [ ] Agent dashboard in the web UI: agents & roles, live status, activity feed, work in flight

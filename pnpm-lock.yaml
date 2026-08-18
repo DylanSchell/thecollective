@@ -57,6 +57,9 @@ importers:
       '@collective/chat':
         specifier: workspace:*
         version: link:../../packages/chat
+      '@collective/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@collective/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -185,6 +188,16 @@ importers:
         version: 5.9.3
 
   packages/chat:
+    dependencies:
+      '@collective/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
+
+  packages/config:
     dependencies:
       '@collective/core':
         specifier: workspace:*
