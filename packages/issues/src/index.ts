@@ -3,7 +3,7 @@ import type { Db, Issue, IssuePriority, IssueStatus } from "@collective/core";
 interface IssueRow {
   id: number; project_id: number | null; title: string; description: string;
   status: string; priority: string; assignee_id: number | null;
-  labels: string; due_date: number | null;
+  labels: string; due_date: number | null; position: number;
   created_at: number; updated_at: number;
 }
 
@@ -12,6 +12,7 @@ function rowToIssue(row: IssueRow): Issue {
     id: row.id, project_id: row.project_id, title: row.title, description: row.description,
     status: row.status, priority: row.priority, assignee_id: row.assignee_id,
     labels: safeParseLabels(row.labels), due_date: row.due_date ?? null,
+    position: row.position ?? 0,
     created_at: row.created_at, updated_at: row.updated_at,
   };
 }
@@ -40,7 +41,8 @@ export function listIssues(
   if (opts?.status != null) { where.push("status = ?"); params.push(opts.status); }
   if (opts?.priority != null) { where.push("priority = ?"); params.push(opts.priority); }
   if (opts?.label != null) { where.push("EXISTS (SELECT 1 FROM json_each(issues.labels) WHERE json_each.value = ?)"); params.push(opts.label); }
-  const sql = "SELECT * FROM issues" + (where.length ? " WHERE " + where.join(" AND ") : "") + " ORDER BY updated_at DESC";
+  // Lane priority first (manual drag reorder), then recency as tiebreak.
+  const sql = "SELECT * FROM issues" + (where.length ? " WHERE " + where.join(" AND ") : "") + " ORDER BY position ASC, updated_at DESC";
   return db.query<IssueRow>(sql, ...params).map(rowToIssue);
 }
 
@@ -54,10 +56,12 @@ export function createIssue(
   opts: { projectId?: number; title: string; description?: string; priority?: IssuePriority; assigneeId?: number; labels?: string[]; dueDate?: number },
 ): Issue {
   const now = Date.now();
+  // New issues land at the bottom of the todo lane (manual reorder can move them up).
+  const nextPos = db.get<{ m: number | null }>("SELECT MAX(position) AS m FROM issues WHERE status = 'todo'")?.m ?? 0;
   const { lastInsertRowid } = db.run(
-    "INSERT INTO issues (project_id, title, description, status, priority, assignee_id, labels, due_date, created_at, updated_at) VALUES (?, ?, ?, 'todo', ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO issues (project_id, title, description, status, priority, assignee_id, labels, due_date, position, created_at, updated_at) VALUES (?, ?, ?, 'todo', ?, ?, ?, ?, ?, ?, ?)",
     opts.projectId ?? null, opts.title, opts.description ?? "", opts.priority ?? "medium",
-    opts.assigneeId ?? null, JSON.stringify(opts.labels ?? []), opts.dueDate ?? null, now, now,
+    opts.assigneeId ?? null, JSON.stringify(opts.labels ?? []), opts.dueDate ?? null, nextPos + 1, now, now,
   );
   return getIssue(db, lastInsertRowid)!;
 }
@@ -78,16 +82,52 @@ export function updateIssue(db: Db, id: number, patch: IssueUpdate): Issue | und
   const params: unknown[] = [];
   if (patch.title !== undefined) { sets.push("title = ?"); params.push(patch.title); }
   if (patch.description !== undefined) { sets.push("description = ?"); params.push(patch.description); }
-  if (patch.status !== undefined) { sets.push("status = ?"); params.push(patch.status); }
   if (patch.priority !== undefined) { sets.push("priority = ?"); params.push(patch.priority); }
   if (patch.assigneeId !== undefined) { sets.push("assignee_id = ?"); params.push(patch.assigneeId); }
   if (patch.labels !== undefined) { sets.push("labels = ?"); params.push(JSON.stringify(patch.labels)); }
   if (patch.dueDate !== undefined) { sets.push("due_date = ?"); params.push(patch.dueDate); }
+  // Lane change: land at the END of the target lane (manual reorder can fine-tune).
+  if (patch.status !== undefined) {
+    const nextPos = db.get<{ m: number | null }>("SELECT MAX(position) AS m FROM issues WHERE status = ? AND id != ?", patch.status, id)?.m ?? 0;
+    sets.push("status = ?", "position = ?");
+    params.push(patch.status, nextPos + 1);
+  }
   if (sets.length === 0) return getIssue(db, id);
   sets.push("updated_at = ?");
   params.push(Date.now(), id);
   db.run("UPDATE issues SET " + sets.join(", ") + " WHERE id = ?", ...params);
   return getIssue(db, id);
+}
+
+/**
+ * Persist a manual lane order: assigns position = index for each id in order.
+ * Only touches issues in the given status; ids in other lanes are ignored.
+ * Returns the number of issues reordered.
+ */
+export function reorderIssues(db: Db, status: IssueStatus, orderedIds: number[]): number {
+  let n = 0;
+  db.run("BEGIN");
+  try {
+    orderedIds.forEach((id, idx) => {
+      const r = db.run("UPDATE issues SET position = ?, updated_at = ? WHERE id = ? AND status = ?", idx + 1, Date.now(), id, status);
+      if (r.changes > 0) n += 1;
+    });
+    // Compact the rest of the lane: any issue in this status NOT in orderedIds
+    // lands after the reordered items (stable by old position, then recency).
+    // This keeps a filter-hidden card from jumping above a user's explicit order.
+    const rest = db.query<{ id: number }>(
+      "SELECT id FROM issues WHERE status = ? AND id NOT IN (" + orderedIds.map(() => "?").join(", ") + ") ORDER BY position ASC, updated_at DESC",
+      status, ...orderedIds,
+    );
+    rest.forEach((row, idx) => {
+      db.run("UPDATE issues SET position = ?, updated_at = ? WHERE id = ?", orderedIds.length + idx + 1, Date.now(), row.id);
+    });
+    db.run("COMMIT");
+  } catch (e) {
+    db.run("ROLLBACK");
+    throw e;
+  }
+  return n;
 }
 
 export function updateIssueStatus(db: Db, id: number, status: IssueStatus): Issue | undefined {

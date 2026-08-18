@@ -40,6 +40,7 @@ export const SCHEMA_SQL = [
     assignee_id INTEGER,
     labels TEXT NOT NULL DEFAULT '[]',
     due_date INTEGER,
+    position INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
@@ -92,5 +93,6 @@ export const SCHEMA_SQL = [
 export const MIGRATION_SQL = [
   `ALTER TABLE issues ADD COLUMN labels TEXT NOT NULL DEFAULT '[]'`,
   `ALTER TABLE issues ADD COLUMN due_date INTEGER`,
+  `ALTER TABLE issues ADD COLUMN position INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE messages ADD COLUMN mentions TEXT NOT NULL DEFAULT '[]'`,
 ];

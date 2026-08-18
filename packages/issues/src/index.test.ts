@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
-import { createIssue, getIssue, listIssues, updateIssue, listBoard } from "./index.js";
+import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues } from "./index.js";
 
 function seed(): Db {
   const db = openDb(":memory:");
@@ -78,5 +78,36 @@ describe("issues", () => {
     const board = listBoard(db, undefined, { priority: "high" });
     const titles = board.columns.flatMap((c) => c.issues.map((i) => i.title)).sort();
     expect(titles).toEqual(["H1", "H2"]);
+  });
+
+  it("reorderIssues persists lane order; create/status-change land at lane end", () => {
+    const db = seed();
+    const a = createIssue(db, { title: "A" });
+    const b = createIssue(db, { title: "B" });
+    const c = createIssue(db, { title: "C" });
+    // creation order -> positions 1,2,3
+    expect(listIssues(db).map((i) => i.id)).toEqual([a.id, b.id, c.id]);
+    // reorder: C, A, B
+    reorderIssues(db, "todo", [c.id, a.id, b.id]);
+    expect(listIssues(db).map((i) => i.id)).toEqual([c.id, a.id, b.id]);
+    // moving C to another lane lands it at the END of that lane
+    const d = createIssue(db, { title: "D" });
+    updateIssue(db, c.id, { status: "done" });
+    const done = listBoard(db).columns.find((col) => col.status === "done")!.issues;
+    expect(done.map((i) => i.id)).toEqual([c.id]);
+    // moving it back appends to todo after A,B (and D which is at the end)
+    updateIssue(db, c.id, { status: "todo" });
+    expect(listIssues(db).map((i) => i.id)).toEqual([a.id, b.id, d.id, c.id]);
+  });
+
+  it("reorderIssues ignores ids from other lanes", () => {
+    const db = seed();
+    const a = createIssue(db, { title: "A" });
+    const b = createIssue(db, { title: "B" });
+    const moved = createIssue(db, { title: "M" });
+    updateIssue(db, moved.id, { status: "review" });
+    const n = reorderIssues(db, "todo", [b.id, moved.id, a.id]);
+    expect(n).toBe(2); // only the two todo issues touched
+    expect(listIssues(db, { status: "todo" }).map((i) => i.id)).toEqual([b.id, a.id]);
   });
 });

@@ -49,6 +49,10 @@ export const UpdateIssueInput = z.object({
   assigneeId: z.number().optional(),
   labels: z.array(z.string()).optional(), dueDate: z.number().nullable().optional(),
 });
+export const ReorderIssuesInput = z.object({
+  status: z.enum(["todo", "in_progress", "review", "done"]),
+  orderedIds: z.array(z.number()).min(1),
+});
 export const CreateProjectInput = z.object({
   name: z.string().min(1), description: z.string().optional(),
   ownerId: z.number().optional(), ideaId: z.number().optional(),
