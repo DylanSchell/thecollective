@@ -28,6 +28,15 @@ describe("ForgejoProvider PR methods", () => {
   beforeEach(() => requestMock.mockReset());
   const p = new ForgejoProvider({ kind: "forgejo", token: "tok", baseUrl: "http://g" });
 
+  it("mergePr posts the merge and returns the merged PR", async () => {
+    requestMock.mockResolvedValueOnce({});
+    requestMock.mockResolvedValueOnce({ number: 7, title: "feat", html_url: "http://g/pr/7", state: "merged", head: { ref: "f", sha: "abc" }, base: { ref: "main" } });
+    const out = await p.mergePr("o", "r", 7);
+    expect(requestMock).toHaveBeenNthCalledWith(1, "http://g/api/v1/repos/o/r/pulls/7/merge", "tok", expect.objectContaining({ method: "POST", body: JSON.stringify({ Do: "merge" }) }));
+    expect(out.number).toBe(7);
+    expect(out.state).toBe("merged");
+  });
+
   it("openPr posts to pulls with head/base/title and maps html_url", async () => {
     requestMock.mockResolvedValue({ number: 3, title: "feat", body: "b", html_url: "http://g/pr/3", state: "open", head: { ref: "feat/x", sha: "abc" }, base: { ref: "main" }, draft: false });
     const out = await p.openPr("dylan", "r", { head: "feat/x", base: "main", title: "feat" });

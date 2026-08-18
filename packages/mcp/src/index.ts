@@ -298,6 +298,26 @@ export const TOOLS: CollectiveTool[] = [
     },
   },
   {
+    name: "merge_pr",
+    description: "Merge an open pull request (manager: merge reviewed, CI-green PRs).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prNumber: { type: "number", description: "Pull request number to merge" },
+        owner: { type: "string", description: "Repo owner (optional; resolved from the git remote/default)" },
+        repo: { type: "string", description: "Repo name (optional; resolved from the git remote/default)" },
+      },
+      required: ["prNumber"],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "git.submit");
+      if (!ctx.git) return "ERROR: git host not configured";
+      const pr = await ctx.git.mergePr({ prNumber: Number(args.prNumber), owner: args.owner ? String(args.owner) : undefined, repo: args.repo ? String(args.repo) : undefined });
+      return text({ prNumber: pr.number, prTitle: pr.title, state: pr.state, url: pr.url });
+    },
+  },
+  {
     name: "get_pr_status",
     description: "Read the combined CI status of a pull request.",
     inputSchema: {

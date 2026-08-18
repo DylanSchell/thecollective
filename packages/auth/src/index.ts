@@ -20,7 +20,7 @@ export type Capability =
   | "config.manage"; // manage agent runtime configuration (role/provider/model)
 
 export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
-  manager:        ["ideas.seed", "projects.create", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.assign", "issues.update", "config.manage"],
+  manager:        ["ideas.seed", "projects.create", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.assign", "issues.update", "config.manage", "git.submit"],
   "team-lead":    ["projects.list", "tasks.assign", "issues.create", "issues.assign", "chat.read", "chat.post"],
   architect:      ["ideas.flesh", "projects.list", "chat.read", "chat.post", "docs.write", "issues.create", "issues.update", "git.read"],
   developer:      ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "git.read", "git.submit"],

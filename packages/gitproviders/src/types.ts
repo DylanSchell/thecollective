@@ -49,6 +49,8 @@ export interface GitHostProvider {
   listPrs(owner: string, repo: string, opts?: { state?: "open" | "closed" | "all" }): Promise<PullRequest[]>;
   /** Combined CI status for the head commit of a pull request. */
   getPrStatus(owner: string, repo: string, prNumber: number): Promise<CommitStatus>;
+  /** Merge an open pull request (returns the merged PR). */
+  mergePr(owner: string, repo: string, prNumber: number): Promise<PullRequest>;
 }
 
 export interface GitHostConfig {

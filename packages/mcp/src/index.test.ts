@@ -26,6 +26,16 @@ describe("callTool dispatch + role checks", () => {
     expect(names).toContain("list_board");
     expect(names).toContain("update_issue_status");
     expect(names).toContain("assign_issue");
+    expect(names).toContain("merge_pr");
+  });
+  it("denies merge_pr to a role without git.submit (e.g. support)", async () => {
+    const out = await callTool("merge_pr", { prNumber: 1 }, { ...ctx, actorRole: "support" as const });
+    expect(out).toMatch(/not permitted to "git.submit"/);
+  });
+  it("merge_pr requires a configured git host", async () => {
+    const mgr = { ...ctx, actorRole: "manager" as const };
+    const out = await callTool("merge_pr", { prNumber: 1 }, mgr);
+    expect(out).toMatch(/git host not configured/);
   });
 });
 
