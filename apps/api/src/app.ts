@@ -63,6 +63,12 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   interface Session { userId: number; role: Role; email: string | null; name: string; startedAt: number; lastSeen: number; endpoint: string; }
   const SESSIONS = new Map<string, Session>(); // token -> session
 
+  // Boot hygiene: after a restart the in-memory map is empty, so ANY persisted row
+  // still marked 'active' is a zombie (its token died with the previous process and
+  // session/end never ran). End them so dashboards/activeAgents don't show ghosts.
+  // The real concurrency gate counts SESSIONS (in-memory), so this never blocks work.
+  db.run("UPDATE sessions SET status='ended', ended_at=? WHERE status='active'", Date.now());
+
   function pruneSessions(now = Date.now()): void {
     for (const [token, s] of SESSIONS) {
       if (now - s.startedAt >= sessionTtlMs || now - s.lastSeen >= maxAgentIdleMs) {
@@ -492,21 +498,28 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       const key = a.actor_email ?? "";
       if (key && !lastActionByActor.has(key)) lastActionByActor.set(key, a);
     }
-    const liveWork = activeSessions.map((s) => {
-      const last = lastActionByActor.get(s.identity) ?? lastActionByActor.get(s.identity.split("@")[0] + "@thecollective.com");
-      const lastAt = last?.created_at ?? s.started_at;
-      const idle = now - lastAt >= idleMs;
-      return {
-        identity: s.identity,
-        role: s.role,
-        startedAt: s.started_at,
-        lastAction: last?.action ?? null,
-        lastSummary: last?.summary ?? null,
-        lastActivityAt: last?.created_at ?? null,
-        idle,
-        secondsSinceActivity: Math.max(0, Math.round((now - lastAt) / 1000)),
-      };
-    });
+    const liveWork = [...new Map(
+      // dedupe by identity, keeping the freshest session (restart zombies already
+      // swept at boot; this guards against any mid-run duplicate rows)
+      activeSessions.map((s) => {
+        const last = lastActionByActor.get(s.identity) ?? lastActionByActor.get(s.identity.split("@")[0] + "@thecollective.com");
+        const lastAt = last?.created_at ?? s.started_at;
+        const idle = now - lastAt >= idleMs;
+        return [
+          s.identity,
+          {
+            identity: s.identity,
+            role: s.role,
+            startedAt: s.started_at,
+            lastAction: last?.action ?? null,
+            lastSummary: last?.summary ?? null,
+            lastActivityAt: last?.created_at ?? null,
+            idle,
+            secondsSinceActivity: Math.max(0, Math.round((now - lastAt) / 1000)),
+          },
+        ] as const;
+      }),
+    ).values()];
     return c.json({ counts, activeSessions, recentActivity, recentMessages, pendingWork, liveWork });
   });
 
