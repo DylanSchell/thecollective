@@ -417,7 +417,12 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const out = AGENT_USERS
       .filter((u) => !COORDINATION_ROLES.has(u.role))
       .map((u) => ({ identity: u.email, role: u.role, ...dispatchableWork(u.email, u.role) }));
-    return c.json(out);
+    // Review backlog: while anything sits in the review column the dispatcher
+    // must hold off launching new execution work, so the manager + architect get
+    // the single agent slot to finish the review pipeline (dispatch -> review ->
+    // merge) instead of being starved by back-to-back devon runs.
+    const reviewBacklog = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE status = 'review'")?.n ?? 0;
+    return c.json({ reviewBacklog, pending: out });
   });
 
   // ---------- Dashboard / observability ----------
