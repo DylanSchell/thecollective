@@ -187,6 +187,17 @@ describe("harness standard cycle (integration)", () => {
     expect(b.status).toBe(200);
   });
 
+  it("prunes idle sessions so a dead agent does not hold the slot", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db, { git: null, maxActiveAgents: 1, maxAgentIdleMs: 0 });
+    const sess = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    // idle (maxAgentIdleMs 0): the next authenticated call is rejected and the slot freed
+    const toolRes = await req(app, "/api/agent/tool", { token: sess.token, body: { name: "list_issues" } });
+    expect(toolRes.status).toBe(401);
+    const again = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    expect(again.status).toBe(200);
+  });
+
   it("session is isolated per app instance", async () => {
     const a = createApp(seedDb().db);
     const b = createApp(seedDb().db);
