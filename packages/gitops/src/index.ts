@@ -219,10 +219,10 @@ export function resolveRepoRoot(start: string = process.cwd()): string {
  * repository root (or COLLECTIVE_REPO_DIR when set). Returns null when no git
  * host is configured.
  */
-export function gitOpsFromEnv(env: NodeJS.ProcessEnv = process.env): GitWorkspace | null {
+export function gitOpsFromEnv(env: NodeJS.ProcessEnv = process.env, opts: { token?: string } = {}): GitWorkspace | null {
   const kind = (env.GIT_HOST_KIND ?? "") as "forgejo" | "github";
   if (kind !== "forgejo" && kind !== "github") return null;
-  const token = env.GIT_HOST_TOKEN;
+  const token = opts.token ?? env.GIT_HOST_TOKEN;
   if (!token) return null;
   const provider = createGitHostProvider({
     kind,
