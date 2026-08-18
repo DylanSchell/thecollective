@@ -74,6 +74,18 @@ export function listMessages(db: Db, channelId: number): Message[] {
   ).map(rowToMessage);
 }
 
+export interface MessageWithAuthor extends Message { author: string; }
+
+/** Messages with the author's display name joined in (for the web UI). */
+export function listMessagesWithAuthors(db: Db, channelId: number): MessageWithAuthor[] {
+  const rows = db.query<MessageRow & { author: string }>(
+    `SELECT m.*, u.name AS author FROM messages m JOIN users u ON u.id = m.author_id
+     WHERE m.channel_id = ? AND m.thread_root_id IS NULL ORDER BY m.created_at ASC`,
+    channelId,
+  );
+  return rows.map((row) => ({ ...rowToMessage(row), author: row.author }));
+}
+
 export function listThread(db: Db, rootId: number): Message[] {
   return db.query<MessageRow>(
     "SELECT * FROM messages WHERE thread_root_id = ? ORDER BY created_at ASC",

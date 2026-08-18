@@ -128,6 +128,40 @@ describe("harness standard cycle (integration)", () => {
     expect(msgs[msgs.length - 1].mentions).toContain("Devon");
   });
 
+  it("projects expose a repo_url and chat messages carry author names", async () => {
+    const { db } = seedDb();
+    db.run("INSERT INTO projects (name, description, status, git_host, git_repo, created_at, updated_at) VALUES (?,?,?,?,?,?,?)", "Site", "", "in_progress", "forgejo", "thecollective/public-marketing-site", 1, 1);
+    db.run("INSERT INTO projects (name, description, status, created_at, updated_at) VALUES (?,?,?,?,?)", "NoRepo", "", "idea", 1, 1);
+    const { app } = createApp(db, { git: null });
+
+    const projects = await (await req(app, "/api/projects")).json();
+    const site = projects.find((p: any) => p.name === "Site");
+    expect(site.repo_url).toContain("thecollective/public-marketing-site");
+    const noRepo = projects.find((p: any) => p.name === "NoRepo");
+    expect(noRepo.repo_url).toBeNull();
+
+    const posted = await (await req(app, "/api/messages", { body: { channelId: 1, body: "hello" } })).json();
+    expect(typeof posted.author).toBe("string");
+    expect(posted.author.length).toBeGreaterThan(0);
+    const msgs = await (await req(app, "/api/channels/1/messages")).json();
+    expect(msgs[msgs.length - 1].author).toBe(posted.author);
+  });
+
+  it("sessions expire after the TTL", async () => {
+    const { db } = seedDb();
+    // TTL 0: any session is immediately stale
+    const { app } = createApp(db, { git: null, sessionTtlMs: 0 });
+    const sessionRes = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    expect(sessionRes.status).toBe(200);
+    const session = await sessionRes.json();
+    // token is already expired -> tool call unauthorized
+    const toolRes = await req(app, "/api/agent/tool", { token: session.token, body: { name: "list_issues" } });
+    expect(toolRes.status).toBe(401);
+    // persisted row was ended by expiry
+    const sessions = await (await req(app, "/api/sessions?active=1")).json();
+    expect(sessions).toEqual([]);
+  });
+
   it("session is isolated per app instance", async () => {
     const a = createApp(seedDb().db);
     const b = createApp(seedDb().db);

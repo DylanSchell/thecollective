@@ -17,7 +17,7 @@ function renderBody(body: string) {
 export function App() {
   const [channels, setChannels] = useState<ChannelDto[]>([]);
   const [active, setActive] = useState<number | null>(null);
-  const [messages, setMessages] = useState<MessageDto[]>([]);
+  const [messages, setMessages] = useState<(MessageDto & { author: string })[]>([]);
   const [draft, setDraft] = useState("");
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [ideas, setIdeas] = useState<IdeaDto[]>([]);
@@ -51,7 +51,7 @@ export function App() {
     ws.onmessage = (e) => {
       const ev = JSON.parse(e.data) as ChatEventDto;
       if (ev.type === "message.created") {
-        setMessages((m) => (m.some((x) => x.id === ev.message.id) ? m : [...m, ev.message]));
+        setMessages((m) => (m.some((x) => x.id === ev.message.id) ? m : [...m, { ...ev.message, author: ev.author }]));
         // notifications: messages arriving outside the open channel are unread
         if (ev.message.channel_id !== active) {
           setUnread((u) => ({ ...u, [ev.message.channel_id]: (u[ev.message.channel_id] ?? 0) + 1 }));
@@ -139,7 +139,7 @@ export function App() {
           {messages.map((m) => (
             <div key={m.id} style={{ marginBottom: 10, borderLeft: m.mentions.length > 0 ? "3px solid #4f46e5" : "3px solid transparent", paddingLeft: 8 }}>
               <span style={{ color: "#555", fontSize: 12 }}>
-                user #{m.author_id} · {new Date(m.created_at).toLocaleTimeString()}
+                <strong>{m.author}</strong> · {new Date(m.created_at).toLocaleTimeString()}
                 {m.mentions.length > 0 && <span style={{ marginLeft: 8, fontSize: 11, color: "#4f46e5", fontWeight: 600 }}>mentions {m.mentions.join(", ")}</span>}
               </span>
               <div style={{ whiteSpace: "pre-wrap" }}>{renderBody(m.body)}</div>

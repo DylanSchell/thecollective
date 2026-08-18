@@ -26,6 +26,7 @@ export const ProjectSchema = z.object({
   id: z.number(), name: z.string(), description: z.string(),
   status: z.string(), owner_id: z.number().nullable(), idea_id: z.number().nullable(),
   git_host: z.string().nullable(), git_repo: z.string().nullable(),
+  repo_url: z.string().nullable().optional(),
   created_at: z.number(), updated_at: z.number(),
 });
 export const IssueSchema = z.object({
