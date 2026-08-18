@@ -28,7 +28,7 @@ export type IssueStatus = "todo" | "in_progress" | "review" | "done";
 export type IssuePriority = "low" | "medium" | "high" | "urgent";
 export type Role =
   | "manager" | "team-lead" | "architect" | "developer"
-  | "marketing" | "documentation" | "devops";
+  | "marketing" | "documentation" | "devops" | "support";
 export type ProjectStatus = "idea" | "spec" | "in_progress" | "shipped";
 export interface SessionRow {
   id: number; identity: string; role: string; status: "active" | "ended";

@@ -48,4 +48,14 @@ describe("getPendingWork role-matched queue", () => {
     const w = getPendingWork(db, "devops");
     expect(w.map((i) => i.title).sort()).toEqual(["issue-inprog"]);
   });
+  it("support sees recent #support channel messages as triage work", () => {
+    db.run("INSERT INTO channels (name, kind, created_at) VALUES ('support','team',1)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('ada','ada@c.com','manager','human',1)");
+    db.run("INSERT INTO messages (channel_id, author_id, body, thread_root_id, mentions, created_at) VALUES ((SELECT id FROM channels WHERE name='support'), (SELECT id FROM users WHERE name='ada'), '@SupportBot dashboard shows 500 on /api/board', NULL, '[]', 3)");
+    db.run("INSERT INTO messages (channel_id, author_id, body, thread_root_id, mentions, created_at) VALUES ((SELECT id FROM channels WHERE name='support'), (SELECT id FROM users WHERE name='ada'), 'second report', NULL, '[]', 2)");
+    const w = getPendingWork(db, "support");
+    expect(w).toHaveLength(2);
+    expect(w.every((i) => i.kind === "message")).toBe(true);
+    expect(w[0].title).toContain("dashboard shows 500");
+  });
 });

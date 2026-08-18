@@ -34,6 +34,8 @@ manifest, and the harness runs a standard cycle before shutting down.
 - **developer** → unassigned `issues`
 - **team-lead** → issues to assign
 - **documentation / marketing** → docs / marketing work items
+- **devops** → in-progress / review issues (deployment work)
+- **support** → recent `#support` channel messages (bug report triage queue)
 
 ## `apps/harness`
 
@@ -114,6 +116,7 @@ Which tools an agent gets depends on role:
 | ----- | -------------------------------------------- | ---------------- |
 | manager, team-lead | **disabled** — act purely through the Collective | yes |
 | developer, architect, marketing, documentation | **enabled** — do hands-on repo work, then report | yes |
+| devops, support | **enabled** — deploy/verify (devops) or reproduce/triage reports (support), then report | yes |
 
 Coordination/managerial roles are steered to act only through the Collective's tools
 (`--no-builtin-tools`); execution roles keep pi's local coding tools so they can

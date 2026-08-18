@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
-import { createChannel, postMessage, listMessages, extractMentions } from "./index.js";
+import { createChannel, ensureChannel, channelIdByName, postMessage, listMessages, extractMentions } from "./index.js";
 
 function seed(): Db {
   const db = openDb(":memory:");
@@ -37,5 +37,15 @@ describe("chat mentions", () => {
     const ch = createChannel(db, "general");
     const msg = postMessage(db, { channelId: ch.id, authorId: 1, body: "plain update" });
     expect(msg.mentions).toEqual([]);
+  });
+
+  it("ensureChannel provisions once and is idempotent", () => {
+    const db = seed();
+    const first = ensureChannel(db, "support");
+    const second = ensureChannel(db, "support");
+    expect(second.id).toBe(first.id);
+    const id = channelIdByName(db, "support");
+    expect(id).toBe(first.id);
+    expect(channelIdByName(db, "nope")).toBeUndefined();
   });
 });

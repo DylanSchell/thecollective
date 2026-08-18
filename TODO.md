@@ -64,6 +64,7 @@ Legend: `[x]` done · `[ ]` planned. Status reflects the current working tree.
 - [x] Author identity for chat posts (#8)
 
 ### In-stack agents & deployment access
+- [x] Support engineer role (#support triage: read channel, verify, file issues, reply)
 - [ ] In-stack agent runtime: run developer/architect/documentation/marketing agents
       inside the docker stack (no host deployments) — docs/specs/01-in-stack-agent-runtime.md
 - [ ] Host deployment access for the devops role: second docker socket (host daemon)
