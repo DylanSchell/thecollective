@@ -16,6 +16,7 @@ export interface Project {
   id: number; name: string; description: string; status: string;
   owner_id: number | null; idea_id: number | null;
   git_host: string | null; git_repo: string | null;
+  deployable: boolean;
   created_at: number; updated_at: number;
 }
 export interface Issue {
@@ -25,7 +26,7 @@ export interface Issue {
   position: number;
   created_at: number; updated_at: number;
 }
-export type IssueStatus = "todo" | "in_progress" | "review" | "done";
+export type IssueStatus = "todo" | "in_progress" | "review" | "deploy" | "done";
 export type IssuePriority = "low" | "medium" | "high" | "urgent";
 export type Role =
   | "manager" | "team-lead" | "architect" | "developer"

@@ -18,30 +18,70 @@ export function acceptIdea(db: Db, id: number): Idea | undefined {
   return db.get<Idea>("SELECT * FROM ideas WHERE id = ?", id);
 }
 
+interface ProjectRow {
+  id: number; name: string; description: string; status: string;
+  owner_id: number | null; idea_id: number | null;
+  git_host: string | null; git_repo: string | null;
+  deployable: number; created_at: number; updated_at: number;
+}
+
+function rowToProject(row: ProjectRow): Project {
+  return {
+    id: row.id, name: row.name, description: row.description, status: row.status,
+    owner_id: row.owner_id, idea_id: row.idea_id,
+    git_host: row.git_host, git_repo: row.git_repo,
+    deployable: row.deployable === 1,
+    created_at: row.created_at, updated_at: row.updated_at,
+  };
+}
+
 export function listProjects(db: Db): Project[] {
-  return db.query<Project>("SELECT * FROM projects ORDER BY updated_at DESC");
+  return db.query<ProjectRow>("SELECT * FROM projects ORDER BY updated_at DESC").map(rowToProject);
 }
 
 export function getProject(db: Db, id: number): Project | undefined {
-  return db.get<Project>("SELECT * FROM projects WHERE id = ?", id);
+  const row = db.get<ProjectRow>("SELECT * FROM projects WHERE id = ?", id);
+  return row ? rowToProject(row) : undefined;
 }
 
 export function createProject(
   db: Db,
-  opts: { name: string; description?: string; ownerId?: number; ideaId?: number; gitHost?: string; gitRepo?: string },
+  opts: { name: string; description?: string; ownerId?: number; ideaId?: number; gitHost?: string; gitRepo?: string; deployable?: boolean },
 ): Project {
   const now = Date.now();
   const { lastInsertRowid } = db.run(
-    "INSERT INTO projects (name, description, status, owner_id, idea_id, git_host, git_repo, created_at, updated_at) VALUES (?, ?, 'idea', ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO projects (name, description, status, owner_id, idea_id, git_host, git_repo, deployable, created_at, updated_at) VALUES (?, ?, 'idea', ?, ?, ?, ?, ?, ?, ?)",
     opts.name, opts.description ?? "", opts.ownerId ?? null, opts.ideaId ?? null,
-    opts.gitHost ?? null, opts.gitRepo ?? null, now, now,
+    opts.gitHost ?? null, opts.gitRepo ?? null, opts.deployable ? 1 : 0, now, now,
   );
   // Seeding an idea into a project consumes it: an idea that is already turned
   // into a project must not stay in the manager's pending queue ("open") forever.
   if (opts.ideaId != null) {
     db.run("UPDATE ideas SET status = 'seeded' WHERE id = ? AND status = 'open'", opts.ideaId);
   }
-  return db.get<Project>("SELECT * FROM projects WHERE id = ?", lastInsertRowid)!;
+  return getProject(db, lastInsertRowid)!;
+}
+
+/** Generic project update: only the provided fields change. */
+export function updateProject(
+  db: Db,
+  id: number,
+  patch: { name?: string; description?: string; ownerId?: number | null; ideaId?: number | null; gitHost?: string | null; gitRepo?: string | null; deployable?: boolean },
+): Project | undefined {
+  const sets: string[] = [];
+  const params: unknown[] = [];
+  if (patch.name !== undefined) { sets.push("name = ?"); params.push(patch.name); }
+  if (patch.description !== undefined) { sets.push("description = ?"); params.push(patch.description); }
+  if (patch.ownerId !== undefined) { sets.push("owner_id = ?"); params.push(patch.ownerId); }
+  if (patch.ideaId !== undefined) { sets.push("idea_id = ?"); params.push(patch.ideaId); }
+  if (patch.gitHost !== undefined) { sets.push("git_host = ?"); params.push(patch.gitHost); }
+  if (patch.gitRepo !== undefined) { sets.push("git_repo = ?"); params.push(patch.gitRepo); }
+  if (patch.deployable !== undefined) { sets.push("deployable = ?"); params.push(patch.deployable ? 1 : 0); }
+  if (sets.length === 0) return getProject(db, id);
+  sets.push("updated_at = ?");
+  params.push(Date.now(), id);
+  db.run("UPDATE projects SET " + sets.join(", ") + " WHERE id = ?", ...params);
+  return getProject(db, id);
 }
 
 export function updateProjectStatus(db: Db, id: number, status: ProjectStatus): Project | undefined {
@@ -70,7 +110,7 @@ function reviewItems(db: Db): WorkItem[] {
       "REQUEST_CHANGES) — a chat message is not a review — then move the issue out of review. " +
       "Manager: ensure the architect is dispatched; merge only when get_pr_status (pass issueId " +
       i.id + ") shows state success AND reviewState approved, via merge_pr (pass issueId " + i.id +
-      "), then move the issue to done.",
+      "), then move the issue to the DEPLOY lane (status deploy) — done only after devops ships it.",
   }));
 }
 
@@ -141,8 +181,11 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
         kind: "project", id: p.id, title: p.name, hint: "Market this project / build a landing page.",
       }));
     case "devops":
-      return [...listIssues(db, { status: "in_progress" }), ...listIssues(db, { status: "review" })].map((i): WorkItem => ({
-        kind: "issue", id: i.id, title: i.title, hint: "Deployment/release task: verify or deploy this work and move it toward done.",
+      // The DEPLOY lane is devops' primary queue: merged work that the manager
+      // parked in 'deploy' (not 'done') because it still needs shipping. Deploy
+      // it, verify over HTTP, then move the issue to done.
+      return [...listIssues(db, { status: "deploy" }), ...listIssues(db, { status: "in_progress" }), ...listIssues(db, { status: "review" })].map((i): WorkItem => ({
+        kind: "issue", id: i.id, title: i.title, hint: "Deployment/release task: deploy this work (deploy lane first), verify it over HTTP, then move the issue to done.",
       }));
     case "support": {
       // Triage queue: recent messages in the #support channel (human/agent reports).

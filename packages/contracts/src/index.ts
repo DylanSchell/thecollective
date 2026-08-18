@@ -27,11 +27,12 @@ export const ProjectSchema = z.object({
   status: z.string(), owner_id: z.number().nullable(), idea_id: z.number().nullable(),
   git_host: z.string().nullable(), git_repo: z.string().nullable(),
   repo_url: z.string().nullable().optional(),
+  deployable: z.boolean(),
   created_at: z.number(), updated_at: z.number(),
 });
 export const IssueSchema = z.object({
   id: z.number(), project_id: z.number().nullable(), title: z.string(), description: z.string(),
-  status: z.enum(["todo", "in_progress", "review", "done"]), priority: z.enum(["low", "medium", "high", "urgent"]),
+  status: z.enum(["todo", "in_progress", "review", "deploy", "done"]), priority: z.enum(["low", "medium", "high", "urgent"]),
   assignee_id: z.number().nullable(), labels: z.array(z.string()), due_date: z.number().nullable(),
   created_at: z.number(), updated_at: z.number(),
 });
@@ -44,19 +45,26 @@ export const CreateIssueInput = z.object({
 export const UpdateIssueInput = z.object({
   title: z.string().min(1).optional(),
   description: z.string().optional(),
-  status: z.enum(["todo", "in_progress", "review", "done"]).optional(),
+  status: z.enum(["todo", "in_progress", "review", "deploy", "done"]).optional(),
   priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
   assigneeId: z.number().optional(),
   labels: z.array(z.string()).optional(), dueDate: z.number().nullable().optional(),
 });
 export const ReorderIssuesInput = z.object({
-  status: z.enum(["todo", "in_progress", "review", "done"]),
+  status: z.enum(["todo", "in_progress", "review", "deploy", "done"]),
   orderedIds: z.array(z.number()).min(1),
 });
 export const CreateProjectInput = z.object({
   name: z.string().min(1), description: z.string().optional(),
   ownerId: z.number().optional(), ideaId: z.number().optional(),
   gitHost: z.string().optional(), gitRepo: z.string().optional(),
+  deployable: z.boolean().optional(),
+});
+export const UpdateProjectInput = z.object({
+  name: z.string().min(1).optional(), description: z.string().optional(),
+  ownerId: z.number().nullable().optional(), ideaId: z.number().nullable().optional(),
+  gitHost: z.string().nullable().optional(), gitRepo: z.string().nullable().optional(),
+  deployable: z.boolean().optional(),
 });
 
 export type ChannelDto = z.infer<typeof ChannelSchema>;
