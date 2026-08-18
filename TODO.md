@@ -56,9 +56,22 @@ Legend: `[x]` done · `[ ]` planned. Status reflects the current working tree.
 - [ ] DevOps role (idea): a role for deploying/releasing projects (docker images, environments) — surfaced by the marketing-site deployment task; see Forgejo issue
 
 ### Web UI
-- [ ] Board drag-and-drop + WIP limits
-- [ ] Issue filters (priority, assignee), labels, due dates
-- [ ] Chat mentions / notifications
+- [x] Board drag-and-drop + WIP limits
+- [x] Issue filters (priority, assignee), labels, due dates
+- [x] Chat mentions / notifications
+- [x] Agent dashboard: agents & roles, live status, activity feed, sessions audit
+- [x] Surface git repo link in the web UI per project (#10)
+- [x] Author identity for chat posts (#8)
+
+### In-stack agents & deployment access
+- [ ] In-stack agent runtime: run developer/architect/documentation/marketing agents
+      inside the docker stack (no host deployments) — docs/specs/01-in-stack-agent-runtime.md
+- [ ] Host deployment access for the devops role: second docker socket (host daemon)
+      in a devops-only worker + guarded Collective self-redeploy runbook —
+      docs/specs/02-host-deployment-access.md
+
+### Observability & security (done)
+- [x] Session expiry + cleanup (TTL, in-memory prune, 15-min housekeeping) (#2)
 
 ### Quality
 
