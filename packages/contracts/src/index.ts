@@ -42,6 +42,8 @@ export const CreateIssueInput = z.object({
   labels: z.array(z.string()).optional(), dueDate: z.number().optional(),
 });
 export const UpdateIssueInput = z.object({
+  title: z.string().min(1).optional(),
+  description: z.string().optional(),
   status: z.enum(["todo", "in_progress", "review", "done"]).optional(),
   priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
   assigneeId: z.number().optional(),

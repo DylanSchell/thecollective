@@ -63,6 +63,8 @@ export function createIssue(
 }
 
 export interface IssueUpdate {
+  title?: string;
+  description?: string;
   status?: IssueStatus;
   priority?: IssuePriority;
   assigneeId?: number;
@@ -74,6 +76,8 @@ export interface IssueUpdate {
 export function updateIssue(db: Db, id: number, patch: IssueUpdate): Issue | undefined {
   const sets: string[] = [];
   const params: unknown[] = [];
+  if (patch.title !== undefined) { sets.push("title = ?"); params.push(patch.title); }
+  if (patch.description !== undefined) { sets.push("description = ?"); params.push(patch.description); }
   if (patch.status !== undefined) { sets.push("status = ?"); params.push(patch.status); }
   if (patch.priority !== undefined) { sets.push("priority = ?"); params.push(patch.priority); }
   if (patch.assigneeId !== undefined) { sets.push("assignee_id = ?"); params.push(patch.assigneeId); }
