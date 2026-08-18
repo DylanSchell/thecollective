@@ -80,10 +80,16 @@ export class ForgejoProvider implements GitHostProvider {
   }
 
   async mergePr(owner: string, repo: string, prNumber: number): Promise<PullRequest> {
-    await request(`${this.base}/api/v1/repos/${owner}/${repo}/pulls/${prNumber}/merge`, this.cfg.token, {
-      method: "POST",
-      body: JSON.stringify({ Do: "merge" }),
-    });
+    // Forgejo returns 200 with an empty body (or 204) on merge — tolerate both.
+    try {
+      await request(`${this.base}/api/v1/repos/${owner}/${repo}/pulls/${prNumber}/merge`, this.cfg.token, {
+        method: "POST",
+        body: JSON.stringify({ Do: "merge" }),
+      });
+    } catch (e) {
+      // a non-JSON/empty body should not be treated as a merge failure
+      if (!(e instanceof Error && e.message.includes("JSON"))) throw e;
+    }
     return this.getPr(owner, repo, prNumber);
   }
 
