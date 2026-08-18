@@ -26,6 +26,15 @@ export function endSessionByToken(db: Db, token: string): void {
   db.run("UPDATE sessions SET status='ended', ended_at=? WHERE token=? AND status='active'", now(), token);
 }
 
+/** Mark sessions older than ttlMs as ended (returns the number expired). */
+export function expireStaleSessions(db: Db, ttlMs: number, now: number = Date.now()): number {
+  const r = db.run(
+    "UPDATE sessions SET status='ended', ended_at=? WHERE status='active' AND started_at <= ?",
+    now, now - ttlMs,
+  );
+  return Number(r.changes);
+}
+
 export function listSessions(db: Db, limit = 30, activeOnly = false): SessionRow[] {
   return db.query<SessionRow>(
     activeOnly

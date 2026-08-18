@@ -1,12 +1,26 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import type { IdeaDto, ProjectDto } from "@collective/contracts";
 import { api, type DashboardDto } from "./api.js";
 
 const fmt = (t: number) => new Date(t).toLocaleString();
 
+interface AgentRow { id: number; name: string; email: string | null; role: string; kind: string; }
+interface SessionRow { id: number; identity: string; role: string; status: string; started_at: number; ended_at: number | null; }
+
 export function Dashboard() {
   const [d, setD] = useState<DashboardDto | null>(null);
+  const [agents, setAgents] = useState<AgentRow[]>([]);
+  const [projects, setProjects] = useState<ProjectDto[]>([]);
+  const [ideas, setIdeas] = useState<IdeaDto[]>([]);
+  const [sessions, setSessions] = useState<SessionRow[]>([]);
   useEffect(() => {
-    const load = () => api.dashboard().then(setD).catch(console.error);
+    const load = () => {
+      api.dashboard().then(setD).catch(console.error);
+      api.agents().then(setAgents).catch(console.error);
+      api.projects().then(setProjects).catch(console.error);
+      api.ideas().then(setIdeas).catch(console.error);
+      api.sessions(30).then(setSessions).catch(console.error);
+    };
     load();
     const id = setInterval(load, 5000);
     return () => clearInterval(id);
@@ -17,6 +31,13 @@ export function Dashboard() {
     <div style={{ flex: 1, minWidth: 120, background: "#fafafa", border: "1px solid #eee", borderRadius: 8, padding: 12 }}>
       <div style={{ fontSize: 26, fontWeight: 700 }}>{value}</div>
       <div style={{ fontSize: 12, color: "#888" }}>{label}</div>
+    </div>
+  );
+  const activeIdentities = new Set(d.activeSessions.map((s) => s.identity));
+  const panel = (title: string, children: ReactNode) => (
+    <div style={{ flex: 1, minWidth: 280 }}>
+      <h3 style={{ marginBottom: 8 }}>{title}</h3>
+      {children}
     </div>
   );
   return (
@@ -30,29 +51,45 @@ export function Dashboard() {
         {card("Messages", c.messages)}
         {card("Messages (24h)", c.messagesToday)}
       </div>
-      <div style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>
-        <div style={{ flex: 1, minWidth: 280 }}>
-          <h3>Active agents</h3>
-          {d.activeSessions.length === 0 && <p style={{ color: "#888" }}>None connected.</p>}
-          <ul style={{ listStyle: "none", padding: 0 }}>
-            {d.activeSessions.map((s) => (
-              <li key={s.id} style={{ padding: "6px 0", borderBottom: "1px solid #eee" }}>
-                <span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 10, background: "#22c55e", marginRight: 8 }} />
-                <strong>{s.identity}</strong> <span style={{ color: "#888" }}>({s.role}) · since {fmt(s.started_at)}</span>
+      <div style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "flex-start" }}>
+        {panel("Agents & roles", <>
+          <ul style={{ listStyle: "none", padding: 0, marginTop: 0 }}>
+            {agents.map((a) => {
+              const live = activeIdentities.has(a.email ?? a.name);
+              return (
+                <li key={a.id} style={{ padding: "6px 0", borderBottom: "1px solid #eee", fontSize: 13 }}>
+                  <span style={{ display: "inline-block", width: 9, height: 9, borderRadius: 9, background: live ? "#22c55e" : "#d1d5db", marginRight: 8 }} />
+                  <strong>{a.name}</strong> <span style={{ color: "#888" }}>({a.role}{a.kind === "human" ? ", human" : ""})</span>
+                  {live && <span style={{ marginLeft: 8, fontSize: 11, color: "#16a34a", fontWeight: 600 }}>online</span>}
+                </li>
+              );
+            })}
+          </ul>
+          <h4 style={{ marginBottom: 4, fontSize: 13 }}>Pending work by role</h4>
+          <ul style={{ listStyle: "none", padding: 0, marginTop: 0 }}>
+            {d.pendingWork.map((p) => (
+              <li key={p.role} style={{ padding: "3px 0", fontSize: 13 }}>{p.role}: <strong>{p.count}</strong></li>
+            ))}
+          </ul>
+        </>)}
+        {panel("Projects", <>
+          {projects.length === 0 && <p style={{ color: "#888" }}>None yet.</p>}
+          <ul style={{ listStyle: "none", padding: 0, marginTop: 0 }}>
+            {projects.map((p) => (
+              <li key={p.id} style={{ padding: "6px 0", borderBottom: "1px solid #eee", fontSize: 13 }}>
+                <strong>{p.name}</strong> <span style={{ color: "#888" }}>[{p.status}]</span>
+                {p.repo_url && <div><a href={p.repo_url} target="_blank" rel="noreferrer" style={{ color: "#4f46e5", fontSize: 12 }}>{p.git_repo} ↗</a></div>}
               </li>
             ))}
           </ul>
-          <h3>Pending work by role</h3>
-          <ul style={{ listStyle: "none", padding: 0 }}>
-            {d.pendingWork.map((p) => (
-              <li key={p.role} style={{ padding: "3px 0" }}>{p.role}: <strong>{p.count}</strong></li>
-            ))}
+          <h4 style={{ marginBottom: 4, fontSize: 13 }}>Ideas</h4>
+          <ul style={{ listStyle: "none", padding: 0, marginTop: 0 }}>
+            {ideas.map((i) => <li key={i.id} style={{ padding: "3px 0", fontSize: 13 }}>{i.title} <span style={{ color: "#888" }}>[{i.status}]</span></li>)}
           </ul>
-        </div>
-        <div style={{ flex: 1, minWidth: 280 }}>
-          <h3>Recent activity</h3>
+        </>)}
+        {panel("Recent activity", <>
           {d.recentActivity.length === 0 && <p style={{ color: "#888" }}>No agent activity yet.</p>}
-          <ul style={{ listStyle: "none", padding: 0 }}>
+          <ul style={{ listStyle: "none", padding: 0, marginTop: 0 }}>
             {d.recentActivity.map((a) => (
               <li key={a.id} style={{ padding: "6px 0", borderBottom: "1px solid #eee", fontSize: 13 }}>
                 <strong>{a.actor_email ?? "user #" + a.actor_id}</strong> <span style={{ color: "#888" }}>({a.actor_role})</span>
@@ -61,9 +98,8 @@ export function Dashboard() {
               </li>
             ))}
           </ul>
-        </div>
-        <div style={{ flex: 1, minWidth: 280 }}>
-          <h3>Recent messages</h3>
+        </>)}
+        {panel("Recent messages", <>
           {d.recentMessages.map((m) => (
             <div key={m.id} style={{ padding: "6px 0", borderBottom: "1px solid #eee", fontSize: 13 }}>
               <strong>{m.author}</strong> in <span style={{ color: "#555" }}>#{m.channel}</span>
@@ -71,7 +107,19 @@ export function Dashboard() {
               <div style={{ color: "#aaa", fontSize: 11 }}>{fmt(m.created_at)}</div>
             </div>
           ))}
-        </div>
+        </>)}
+        {panel("Sessions (audit)", <>
+          {sessions.length === 0 && <p style={{ color: "#888" }}>No sessions yet.</p>}
+          <ul style={{ listStyle: "none", padding: 0, marginTop: 0 }}>
+            {sessions.map((s) => (
+              <li key={s.id} style={{ padding: "6px 0", borderBottom: "1px solid #eee", fontSize: 12 }}>
+                <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 8, background: s.status === "active" ? "#22c55e" : "#d1d5db", marginRight: 6 }} />
+                <strong>{s.identity}</strong> ({s.role})
+                <div style={{ color: "#aaa" }}>{fmt(s.started_at)}{s.ended_at ? " → " + fmt(s.ended_at) : " · active"}</div>
+              </li>
+            ))}
+          </ul>
+        </>)}
       </div>
     </div>
   );
