@@ -298,11 +298,23 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // crashed agent until the TTL and would otherwise block new runs for up to 24h.
     // pruneSessions() above already drops TTL-expired tokens from the map.
     //
-    // Two gates, checked in order:
+    // Three gates, checked in order:
+    //   0. Per-IDENTITY gate (always on): one agent = one individual = one active
+    //      session. An identity can never run two tasks at once; to scale, provision
+    //      MORE distinct agents (new user + persona), not a second session for the
+    //      same one.
     //   1. Optional global cap (MAX_ACTIVE_AGENTS, honored only when > 0).
     //   2. Per-endpoint cap (MAX_ACTIVE_PER_ENDPOINT, default 1): serialize agents
     //      on the same resolved endpoint, allow parallel across endpoints. The
     //      coordination scheduler (manager/team-lead/release) is exempt.
+    const busyIdentity = [...SESSIONS.values()].find((s) => s.email === user.email || s.name === user.name);
+    if (busyIdentity) {
+      return c.json({
+        error: "identity busy: " + user.name + " is already active",
+        identity, activeSince: busyIdentity.startedAt,
+        hint: "one agent runs one task at a time — wait for " + user.name + " to finish (or end its session) and retry",
+      }, 409);
+    }
     const active = SESSIONS.size;
     if (maxActiveAgents > 0 && active >= maxActiveAgents) {
       return c.json({
@@ -464,7 +476,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         // endpoint at the per-endpoint cap — the dispatcher should skip it
         // rather than launch a worker that will 409 immediately.
         const busy = [...SESSIONS.values()].filter((s) => s.endpoint === resolved.base_url && s.endpoint).length >= maxActivePerEndpoint;
-        return { identity: u.email, role: u.role, endpoint: resolved.base_url, endpointBusy: busy, ...dispatchableWork(u.email, u.role) };
+        // Identity busy: THE SAME agent already has a live session — one individual
+        // runs one task at a time, so skip it too (per-identity gate).
+        const identityBusy = [...SESSIONS.values()].some((s) => s.email === u.email || s.name === u.name);
+        return { identity: u.email, role: u.role, endpoint: resolved.base_url, endpointBusy: busy, identityBusy, ...dispatchableWork(u.email, u.role) };
       });
     // Review backlog: while anything sits in the review column the dispatcher
     // must hold off launching new execution work, so the manager + architect get

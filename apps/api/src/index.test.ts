@@ -176,37 +176,61 @@ describe("harness standard cycle (integration)", () => {
     expect(sessions).toEqual([]);
   });
 
-  it("enforces at most one active agent by default, freeing the slot on end", async () => {
+  it("per-identity gate: one agent cannot run two tasks at once", async () => {
     const { db } = seedDb();
-    const { app } = createApp(db, { git: null, maxActiveAgents: 1 });
+    const { app } = createApp(db, { git: null, maxActiveAgents: 0 });
     const first = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
     expect(first.status).toBe(200);
+    // same identity again -> 409 "identity busy", even though the global cap is unlimited
     const second = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
     expect(second.status).toBe(409);
     const body = await second.json();
-    expect(body.max).toBe(1);
-    expect(body.active).toBe(1);
-    // ending the first session frees the slot
+    expect(body.error).toContain("identity busy");
+    // ending the first session frees the identity
     await req(app, "/api/agent/session/end", { method: "POST", token: (await first.json()).token });
     const third = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
     expect(third.status).toBe(200);
   });
 
+  it("global cap: two DIFFERENT agents respect MAX_ACTIVE_AGENTS, freeing the slot on end", async () => {
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    const now = Date.now();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "Devon", "devon@thecollective.com", "developer", "agent", now);
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "JuniorBot", "juniorbot@thecollective.com", "junior", "agent", now);
+    const { app } = createApp(db, { git: null, maxActiveAgents: 1 });
+    const first = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    expect(first.status).toBe(200);
+    // different identity, global cap 1 -> 409
+    const second = await req(app, "/api/agent/session", { body: { identity: "juniorbot@thecollective.com" } });
+    expect(second.status).toBe(409);
+    const body = await second.json();
+    expect(body.max).toBe(1);
+    expect(body.active).toBe(1);
+    await req(app, "/api/agent/session/end", { method: "POST", token: (await first.json()).token });
+    const third = await req(app, "/api/agent/session", { body: { identity: "juniorbot@thecollective.com" } });
+    expect(third.status).toBe(200);
+  });
+
   it("serializes agents on the SAME endpoint (per-endpoint gate)", async () => {
-    const { db } = seedDb();
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    const now = Date.now();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "Devon", "devon@thecollective.com", "developer", "agent", now);
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "JuniorBot", "juniorbot@thecollective.com", "junior", "agent", now);
+    // both on the SAME endpoint (no agent_config override -> both inherit builtin)
     const { app } = createApp(db, { git: null, maxActiveAgents: 0, maxActivePerEndpoint: 1 });
     const a = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
     expect(a.status).toBe(200);
-    // same identity, same resolved endpoint -> second is 409 even though the
-    // global cap is unlimited (0)
-    const b = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    // different identity, SAME resolved endpoint -> 409 per-endpoint (identity gate passes)
+    const b = await req(app, "/api/agent/session", { body: { identity: "juniorbot@thecollective.com" } });
     expect(b.status).toBe(409);
     const body = await b.json();
     expect(body.error).toContain("endpoint busy");
     expect(body.maxPerEndpoint).toBe(1);
     // ending the first session frees the endpoint slot
     await req(app, "/api/agent/session/end", { method: "POST", token: (await a.json()).token });
-    const c = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    const c = await req(app, "/api/agent/session", { body: { identity: "juniorbot@thecollective.com" } });
     expect(c.status).toBe(200);
   });
 
@@ -255,9 +279,10 @@ describe("harness standard cycle (integration)", () => {
     const rows = res.pending;
     const devonRow = rows.find((r: any) => r.identity === "devon@thecollective.com");
     expect(devonRow.work).toBe(2); // seeded issue + assigned task
-    // each row carries the resolved endpoint + busy flag for the dispatcher
+    // each row carries the resolved endpoint + busy flags for the dispatcher
     expect(typeof devonRow.endpoint).toBe("string");
     expect(typeof devonRow.endpointBusy).toBe("boolean");
+    expect(typeof devonRow.identityBusy).toBe("boolean");
     // manager is scheduler-driven and excluded
     const managerRow = rows.find((r: any) => r.identity === "managerbot@thecollective.com");
     expect(managerRow).toBeUndefined();

@@ -70,7 +70,7 @@ while (true) {
     const reviewBacklog = res.reviewBacklog ?? 0;
     // Skip identities whose resolved endpoint is busy (another live session at
     // the per-endpoint cap) — launching them would 409 immediately.
-    const workers = rows.filter((r) => r.work > 0 && !r.endpointBusy);
+    const workers = rows.filter((r) => r.work > 0 && !r.endpointBusy && !r.identityBusy);
     if (reviewBacklog > 0) {
       // Leave the slot to the manager + architect so the review pipeline
       // (dispatch -> formal review -> merge) can complete; resume execution
