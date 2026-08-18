@@ -81,7 +81,9 @@ services:
     image: thecollective:latest
     profiles: ["workers"]
     restart: "no"
-    depends_on: [api]
+    # No depends_on: `docker compose run` would otherwise recreate the api
+    # container on every worker launch (killing live sessions). The worker only
+    # needs api reachable on the compose network, which it always is.
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
@@ -110,7 +112,7 @@ services:
     image: thecollective:latest
     profiles: ["devops"]
     restart: "no"
-    depends_on: [api]
+    # No depends_on: `docker compose run` would recreate the api on launch.
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:

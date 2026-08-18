@@ -48,23 +48,30 @@ function launch(identity, repo, role) {
 }
 
 console.log("[dispatcher] running | api=" + API + " tick=" + TICK + "ms");
+// Round-robin across identities with work: a single identity with a long queue
+// (e.g. devon: 9 items) must not starve everyone else (devopsbot deploys,
+// support triage). Track the last-launched identity and pick the next one with
+// work, so work rotates devon -> devopsbot -> support -> ...
+let lastIdentity = "";
 while (true) {
   try {
     const res = await pending();
     const rows = res.pending ?? res;
     const reviewBacklog = res.reviewBacklog ?? 0;
-    const job = rows.find((r) => r.work > 0);
+    const workers = rows.filter((r) => r.work > 0);
     if (reviewBacklog > 0) {
       // Leave the slot to the manager + architect so the review pipeline
       // (dispatch -> formal review -> merge) can complete; resume execution
       // work once the review column drains.
       console.log("[dispatcher] " + reviewBacklog + " item(s) in review — holding off execution work");
-    } else if (job && !(await workerRunning())) {
-      // Prefer the repo of the first dispatchable item (per-project routing);
-      // fall back to the static per-identity map.
+    } else if (workers.length > 0 && !(await workerRunning())) {
+      // Rotate: prefer an identity other than the one we just launched.
+      const others = workers.filter((r) => r.identity !== lastIdentity);
+      const job = (others.length > 0 ? others : workers)[0];
+      lastIdentity = job.identity;
       launch(job.identity, job.repo ?? REPO_MAP[job.identity] ?? "", job.role);
-    } else if (job) {
-      console.log("[dispatcher] work for " + job.identity + " but a worker is already running — waiting");
+    } else if (workers.length > 0) {
+      console.log("[dispatcher] work available but a worker is already running — waiting");
     }
   } catch (e) {
     console.error("[dispatcher] " + (e instanceof Error ? e.message : String(e)));
