@@ -30,8 +30,11 @@ services:
       GIT_HOST_BASE_URL: ${GIT_HOST_BASE_URL:-}
       GIT_HOST_DEFAULT_OWNER: ${GIT_HOST_DEFAULT_OWNER:-}
       GIT_HOST_TOKEN: ${GIT_HOST_TOKEN:-}
+      # per-identity Forgejo tokens so agents act as themselves (PRs, reviews)
+      FORGEJO_TOKENS_FILE: /run/secrets/forgejo-tokens.json
     volumes:
       - collective-data:/data
+      - ${FORGEJO_TOKENS_HOST_FILE:-~/.collective/forgejo-agent-tokens.json}:/run/secrets/forgejo-tokens.json:ro
     ports:
       - "3000:3000"
 

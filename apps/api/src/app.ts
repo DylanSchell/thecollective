@@ -220,12 +220,28 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     return c.json(projects.getPendingWork(db, s.role));
   });
 
+  // Per-identity Forgejo tokens (agents act as themselves, not as the operator):
+  // mounted at FORGEJO_TOKENS_FILE (compose), keyed by email local-part.
+  const forgejoTokensFile = process.env.FORGEJO_TOKENS_FILE;
+  function actorGit(actorEmail?: string | null): GitWorkspace | null {
+    if (!forgejoTokensFile || !actorEmail) return gitWorkspace;
+    try {
+      const user = actorEmail.split("@")[0];
+      const tokens = JSON.parse(require("node:fs").readFileSync(forgejoTokensFile, "utf8")) as Record<string, string>;
+      const token = tokens[user];
+      if (!token) return gitWorkspace;
+      return gitOpsFromEnv(process.env, { token });
+    } catch {
+      return gitWorkspace;
+    }
+  }
+
   app.post("/api/agent/tool", zValidator("json", z.object({ name: z.string().min(1), args: z.record(z.any()).optional() })), async (c) => {
     const s = bearer(c);
     if (!s) return c.json({ error: "unauthorized" }, 401);
     const { name, args } = c.req.valid("json");
     const result = await callTool(name, args ?? {}, {
-      db, actorId: s.userId, actorRole: s.role, git: gitWorkspace,
+      db, actorId: s.userId, actorRole: s.role, git: actorGit(s.email),
       actorName: s.name, actorEmail: s.email ?? undefined,
     } satisfies ToolCtx);
     logActivity(db, { actorId: s.userId, actorEmail: s.email, actorRole: s.role, action: name, summary: summarizeTool(name, args) });

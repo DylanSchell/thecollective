@@ -30,6 +30,24 @@ fi
 git config --global user.name "${GIT_COMMITTER_NAME:-$FG_USER}"
 git config --global user.email "${GIT_COMMITTER_EMAIL:-$IDENTITY}"
 
+# 1b. Project workspace bootstrap (optional WORKSPACE_REPO=owner/name).
+# Clones/updates the project repo into WORKSPACE_DIR with the AGENT's credentials,
+# so the ephemeral container works on its own copy (no host bind-mount ownership
+# issues) and the workspace-scoping logic finds the project via the git remote.
+if [ -n "${WORKSPACE_REPO:-}" ] && [ -n "${TOKEN:-}" ] && [ -n "${HOST:-}" ]; then
+  REPO_URL="http://${FG_USER}:${TOKEN}@${HOST}/${WORKSPACE_REPO}.git"
+  mkdir -p "$WORKSPACE_DIR"
+  if [ ! -d "$WORKSPACE_DIR/.git" ]; then
+    git clone -q "$REPO_URL" "$WORKSPACE_DIR"
+    # scrub the embedded token from the remote URL (auth stays in the credential store)
+    git -C "$WORKSPACE_DIR" remote set-url origin "http://${HOST}/${WORKSPACE_REPO}.git"
+  else
+    git -C "$WORKSPACE_DIR" fetch -q origin || true
+    git -C "$WORKSPACE_DIR" checkout -q main 2>/dev/null || true
+    git -C "$WORKSPACE_DIR" pull -q --ff-only origin main || true
+  fi
+fi
+
 # 2. Standard pi cycle (the pi bridge wires the session + Collective tools).
 cd /app
 exec pnpm agent:pi "$IDENTITY"
