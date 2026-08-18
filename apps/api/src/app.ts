@@ -42,7 +42,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   const maxActiveAgents = opts.maxActiveAgents !== undefined ? opts.maxActiveAgents : Number(process.env.MAX_ACTIVE_AGENTS || 1);
   // A session whose agent stopped calling tools (crash, swallowed end-error) must not
   // hold the single slot: idle sessions are pruned after maxAgentIdleMs.
-  const maxAgentIdleMs = opts.maxAgentIdleMs !== undefined ? opts.maxAgentIdleMs : Number(process.env.MAX_AGENT_IDLE_MS || 30 * 60 * 1000);
+  const maxAgentIdleMs = opts.maxAgentIdleMs !== undefined ? opts.maxAgentIdleMs : Number(process.env.MAX_AGENT_IDLE_MS || 15 * 60 * 1000);
   const gitHostBaseUrl = process.env.GIT_HOST_BASE_URL ?? "";
 
   const app = new Hono();
@@ -58,6 +58,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       if (now - s.startedAt >= sessionTtlMs || now - s.lastSeen >= maxAgentIdleMs) {
         SESSIONS.delete(token);
         endSessionByToken(db, token); // keep the persisted row consistent
+        console.log("[session] pruned " + s.name + " (" + (now - s.startedAt >= sessionTtlMs ? "ttl" : "idle") + ")");
       }
     }
   }
@@ -333,7 +334,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
 
   app.post("/api/agent/tool", zValidator("json", z.object({ name: z.string().min(1), args: z.record(z.any()).optional() })), async (c) => {
     const s = bearer(c);
-    if (!s) return c.json({ error: "unauthorized" }, 401);
+    if (!s) {
+      console.log("[session] tool call rejected: no live session (live=" + SESSIONS.size + ")");
+      return c.json({ error: "unauthorized" }, 401);
+    }
     const { name, args } = c.req.valid("json");
     const result = await callTool(name, args ?? {}, {
       db, actorId: s.userId, actorRole: s.role, git: actorGit(s.email),
@@ -341,6 +345,15 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     } satisfies ToolCtx);
     logActivity(db, { actorId: s.userId, actorEmail: s.email, actorRole: s.role, action: name, summary: summarizeTool(name, args) });
     return c.json({ name, result });
+  });
+
+  // Operator utility: clear ALL live sessions (stuck phantoms) without a restart.
+  app.post("/api/admin/sessions/clear", (c) => {
+    const n = SESSIONS.size;
+    SESSIONS.clear();
+    db.run("UPDATE sessions SET status='ended', ended_at=? WHERE status='active'", Date.now());
+    console.log("[admin] cleared " + n + " live sessions");
+    return c.json({ cleared: n });
   });
 
   app.post("/api/agent/session/end", (c) => {
