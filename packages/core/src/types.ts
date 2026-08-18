@@ -22,6 +22,7 @@ export interface Issue {
   id: number; project_id: number | null; title: string; description: string;
   status: string; priority: string; assignee_id: number | null;
   labels: string[]; due_date: number | null;
+  position: number;
   created_at: number; updated_at: number;
 }
 export type IssueStatus = "todo" | "in_progress" | "review" | "done";

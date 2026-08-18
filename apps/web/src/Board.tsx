@@ -26,6 +26,8 @@ export function Board() {
   const [filters, setFilters] = useState<BoardQuery>({});
   const [dragId, setDragId] = useState<number | null>(null);
   const [overStatus, setOverStatus] = useState<string | null>(null);
+  // In-lane drop target: which column + which index the dragged card would land at.
+  const [dropPos, setDropPos] = useState<{ status: string; index: number } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback((q: BoardQuery) => {
@@ -50,8 +52,6 @@ export function Board() {
   }, [all]);
 
   const userById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
-  // Live-work set: user ids whose agent has an active session (what is being
-  // worked on right now, per the "Active work now" dashboard panel).
   const liveUserIds = useMemo(() => {
     const byEmail = new Map(users.filter((u) => u.email).map((u) => [u.email, u.id]));
     const ids = new Set<number>();
@@ -77,7 +77,6 @@ export function Board() {
       flash("WIP limit reached for " + target.title + " (" + limit + ")");
       return;
     }
-    // optimistic move
     const prev = board;
     setBoard({
       ...prev,
@@ -96,6 +95,27 @@ export function Board() {
     });
   }, [board, filters, load]);
 
+  // In-lane reorder: move a card to a new position WITHIN the same column (prioritization).
+  const reorderInLane = useCallback((id: number, status: string, toIndex: number) => {
+    if (!board) return;
+    const col = board.columns.find((c) => c.status === status);
+    if (!col) return;
+    const issue = col.issues.find((i) => i.id === id);
+    if (!issue) return;
+    const rest = col.issues.filter((i) => i.id !== id);
+    const clamped = Math.max(0, Math.min(toIndex, rest.length));
+    rest.splice(clamped, 0, issue);
+    const prev = board;
+    setBoard({
+      ...prev,
+      columns: prev.columns.map((c) => c.status === status ? { ...c, issues: rest } : c),
+    });
+    api.reorderIssues(status, rest.map((i) => i.id)).catch(() => {
+      flash("Failed to reorder; reverting");
+      load(filters);
+    });
+  }, [board, filters, load]);
+
   const toggleLabel = (label: string) => {
     setFilters((f) => ({ ...f, label: f.label === label ? undefined : label }));
   };
@@ -107,11 +127,15 @@ export function Board() {
     opacity: dragging ? 0.6 : 1,
   });
 
+  // Drop indicator: a 2px line rendered above the card at the drop index.
+  const dropLine = { height: 2, background: "#4f46e5", borderRadius: 2, marginBottom: 8 } as CSSProperties;
+  const showDropLine = (status: string, index: number) =>
+    dragId != null && dropPos != null && dropPos.status === status && dropPos.index === index;
+
   return (
     <div style={{ padding: 20, overflowY: "auto", height: "100%", fontFamily: "system-ui, sans-serif" }}>
       <h2 style={{ marginTop: 0 }}>Board</h2>
 
-      {/* Filter bar */}
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
         <label style={{ fontSize: 13 }}>Priority
           <select value={filters.priority ?? ""} onChange={(e) => setFilters((f) => ({ ...f, priority: e.target.value || undefined }))}
@@ -142,12 +166,11 @@ export function Board() {
         {Object.keys(filters).length > 0 && (
           <button onClick={() => setFilters({})} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid #ccc", background: "#fff", cursor: "pointer" }}>Clear filters</button>
         )}
-        <span style={{ marginLeft: "auto", fontSize: 12, color: "#888" }}>WIP limits: in_progress ≤ 1 · review ≤ 2</span>
+        <span style={{ marginLeft: "auto", fontSize: 12, color: "#888" }}>WIP limits: in_progress ≤ 1 · review ≤ 2 · drag within a lane to reorder</span>
       </div>
       {notice && <div style={{ marginBottom: 10, padding: "8px 12px", borderRadius: 6, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: 13 }}>{notice}</div>}
       <style>{"@keyframes livepulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }"}</style>
 
-      {/* Columns */}
       <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
         {board?.columns.map((col) => {
           const limit = WIP_LIMITS[col.status] ?? 0;
@@ -155,9 +178,18 @@ export function Board() {
           const isOver = overStatus === col.status;
           return (
             <div key={col.status}
-              onDragOver={(e) => { e.preventDefault(); setOverStatus(col.status); }}
+              onDragOver={(e) => { e.preventDefault(); setOverStatus(col.status); setDropPos({ status: col.status, index: col.issues.length }); }}
               onDragLeave={() => setOverStatus((s) => (s === col.status ? null : s))}
-              onDrop={() => { setOverStatus(null); if (dragId != null) moveIssue(dragId, col.status); }}
+              onDrop={() => {
+                setOverStatus(null);
+                if (dragId == null) return;
+                const pos = dropPos;
+                setDropPos(null);
+                // Same lane -> reorder (prioritize); different lane -> move across columns.
+                const fromCol = board?.columns.find((c) => c.issues.some((i) => i.id === dragId));
+                if (pos && fromCol?.status === col.status) reorderInLane(dragId, col.status, pos.index);
+                else moveIssue(dragId, col.status);
+              }}
               style={{
                 flex: 1, minWidth: 220, background: isOver ? "#eef2ff" : "#f8fafc",
                 border: "1px solid " + (isOver ? "#4f46e5" : "#e2e8f0"), borderRadius: 10, padding: 10,
@@ -170,42 +202,55 @@ export function Board() {
                 </span>
               </div>
               {col.issues.length === 0 && <div style={{ color: "#94a3b8", fontSize: 12, textAlign: "center", padding: "20px 0" }}>Drop issues here</div>}
-              {col.issues.map((i) => {
+              {col.issues.map((i, idx) => {
                 const u = i.assignee_id != null ? userById.get(i.assignee_id) : undefined;
                 const beingWorked = i.assignee_id != null && liveUserIds.has(i.assignee_id) && (col.status === "in_progress" || col.status === "review");
                 return (
-                  <div key={i.id} draggable
-                    onDragStart={() => setDragId(i.id)}
-                    onDragEnd={() => setDragId(null)}
-                    style={{ ...cardStyle(i, dragId === i.id), borderColor: beingWorked ? "#22c55e" : undefined }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <span style={{ width: 8, height: 8, borderRadius: 8, background: PRIORITY_COLORS[i.priority] ?? "#94a3b8", flexShrink: 0 }} />
-                      <span style={{ fontSize: 13, fontWeight: 500 }}>{i.title}</span>
-                      {beingWorked && (
-                        <span style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, color: "#16a34a", fontWeight: 700 }}>
-                          <span style={{ width: 7, height: 7, borderRadius: 7, background: "#22c55e", animation: "livepulse 1.5s infinite" }} />
-                          working
-                        </span>
-                      )}
-                    </div>
-                    {i.labels.length > 0 && (
-                      <div style={{ display: "flex", gap: 4, marginTop: 6, flexWrap: "wrap" }}>
-                        {i.labels.map((l) => (
-                          <span key={l} style={{ fontSize: 11, padding: "1px 8px", borderRadius: 999, background: "#e0e7ff", color: "#4338ca" }}>{l}</span>
-                        ))}
+                  <div key={i.id}>
+                    {showDropLine(col.status, idx) && <div style={dropLine} />}
+                    <div draggable
+                      onDragStart={() => { setDragId(i.id); setDropPos(null); }}
+                      onDragEnd={() => { setDragId(null); setDropPos(null); }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setOverStatus(col.status);
+                        // Split the card in half: top half -> insert before, bottom half -> insert after.
+                        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                        const before = e.clientY < rect.top + rect.height / 2;
+                        setDropPos({ status: col.status, index: before ? idx : idx + 1 });
+                      }}
+                      style={{ ...cardStyle(i, dragId === i.id), borderColor: beingWorked ? "#22c55e" : undefined }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <span style={{ width: 8, height: 8, borderRadius: 8, background: PRIORITY_COLORS[i.priority] ?? "#94a3b8", flexShrink: 0 }} />
+                        <span style={{ fontSize: 13, fontWeight: 500 }}>{i.title}</span>
+                        {beingWorked && (
+                          <span style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, color: "#16a34a", fontWeight: 700 }}>
+                            <span style={{ width: 7, height: 7, borderRadius: 7, background: "#22c55e", animation: "livepulse 1.5s infinite" }} />
+                            working
+                          </span>
+                        )}
                       </div>
-                    )}
-                    <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontSize: 11, color: "#64748b" }}>
-                      <span>{u ? u.name : "unassigned"}</span>
-                      {i.due_date != null && (
-                        <span style={{ color: isOverdue(i) ? "#dc2626" : "#64748b", fontWeight: isOverdue(i) ? 700 : 400 }}>
-                          {isOverdue(i) ? "overdue " : "due "}{fmtDate(i.due_date)}
-                        </span>
+                      {i.labels.length > 0 && (
+                        <div style={{ display: "flex", gap: 4, marginTop: 6, flexWrap: "wrap" }}>
+                          {i.labels.map((l) => (
+                            <span key={l} style={{ fontSize: 11, padding: "1px 8px", borderRadius: 999, background: "#e0e7ff", color: "#4338ca" }}>{l}</span>
+                          ))}
+                        </div>
                       )}
+                      <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontSize: 11, color: "#64748b" }}>
+                        <span>{u ? u.name : "unassigned"}</span>
+                        {i.due_date != null && (
+                          <span style={{ color: isOverdue(i) ? "#dc2626" : "#64748b", fontWeight: isOverdue(i) ? 700 : 400 }}>
+                            {isOverdue(i) ? "overdue " : "due "}{fmtDate(i.due_date)}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
               })}
+              {showDropLine(col.status, col.issues.length) && <div style={dropLine} />}
             </div>
           );
         })}

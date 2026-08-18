@@ -117,6 +117,20 @@ describe("harness standard cycle (integration)", () => {
     expect(titles).toContain("Filter me");
   });
 
+  it("issues reorder endpoint persists lane order", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const a = await (await req(app, "/api/issues", { body: { title: "A" } })).json();
+    const b = await (await req(app, "/api/issues", { body: { title: "B" } })).json();
+    const c = await (await req(app, "/api/issues", { body: { title: "C" } })).json();
+    const res = await (await req(app, "/api/issues/reorder", { body: { status: "todo", orderedIds: [c.id, a.id, b.id] } })).json();
+    expect(res.reordered).toBe(3);
+    const todo = await (await req(app, "/api/board")).json();
+    const todoIds = todo.columns.find((col: any) => col.status === "todo").issues.map((i: any) => i.id);
+    // reordered items first, in the given order (any lane-mates compact after)
+    expect(todoIds.slice(0, 3)).toEqual([c.id, a.id, b.id]);
+  });
+
   it("chat messages extract and expose mentions", async () => {
     const { db, channelId } = seedDb();
     const { app } = createApp(db);

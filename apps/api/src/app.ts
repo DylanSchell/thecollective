@@ -19,7 +19,7 @@ import { AGENT_USERS } from "./agent-users.js";
 /** Roles driven by the scheduler tick, not the dispatcher. */
 const COORDINATION_ROLES = new Set(["manager", "team-lead", "release", "architect"]);
 import type { Db, Role } from "@collective/core";
-import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput } from "@collective/contracts";
+import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput } from "@collective/contracts";
 
 /**
  * Build the Collective API as a Hono app over a given Db. Factored out of the
@@ -250,6 +250,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     return i ? c.json(i) : c.json({ error: "not found" }, 404);
   });
   app.post("/api/issues", zValidator("json", CreateIssueInput), (c) => c.json(issues.createIssue(db, c.req.valid("json")), 201));
+  app.post("/api/issues/reorder", zValidator("json", ReorderIssuesInput), (c) => {
+    const { status, orderedIds } = c.req.valid("json");
+    const n = issues.reorderIssues(db, status as any, orderedIds);
+    return c.json({ reordered: n });
+  });
   app.patch("/api/issues/:id", zValidator("json", UpdateIssueInput), (c) => {
     const patch = c.req.valid("json");
     const out = issues.updateIssue(db, Number(c.req.param("id")), patch);
