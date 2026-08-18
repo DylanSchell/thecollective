@@ -76,10 +76,13 @@ v1 is on-demand, mirroring today's `pnpm agent:pi`.)
       PI_PROJECT_DIR: /workspace
       CONTEXT_MODE_PROJECT_DIR: /workspace
       PI_APPROVE: "1"
+      # llama-swap provider endpoint: env-var only (extension reads these with
+      # highest precedence; no seeded pi config needed). host.docker.internal,
+      # never localhost.
+      LLAMA_SWAP_URL: ${LLAMA_SWAP_URL:-http://host.docker.internal:8080}
+      LLAMA_SWAP_PORT: ${LLAMA_SWAP_PORT:-}
+      LLAMA_SWAP_API_KEY: ${LLAMA_SWAP_API_KEY:-}
       # model resolution: role config (DB) -> global default (DB) -> env -> built-in.
-      # env overrides come from LLM_* (endpoint must be reachable from the container,
-      # i.e. host.docker.internal, never localhost):
-      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:8080/v1}
       LLM_MODEL: ${LLM_MODEL:-deepseek-v4-flash-0731}
       PI_PROVIDER: ${PI_PROVIDER:-llama-swap}
       PI_MODEL: ${PI_MODEL:-}
@@ -94,8 +97,9 @@ v1 is on-demand, mirroring today's `pnpm agent:pi`.)
     volumes:
       # project clones + the agent's own scratch space
       - ${WORKSPACE_HOST_DIR:-./data/workspace}:/workspace
-      # pi config (llama-swap provider etc.) — see 'Model access' below
-      - pi-config:/root/.pi
+      # no pi-config volume needed (env-var configuration; extension pre-installed
+      # in the image). Fallback: mount a host-copied ~/.pi only if future
+      # extensions require it.
     # no ports; no docker socket
 ```
 
@@ -112,46 +116,38 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/*            # ensure outbound TLS to forgejo/LLM
 ```
 
-The **same llama-swap extension the host uses** (`npm:@danielmeneses/pi-llama-swap`,
-present in the host's `~/.pi/agent/settings.json` packages list) must be available in
-the container's pi config — see "Container pi configuration" below. No other extensions
-are required for the standard cycle.
+The **same llama-swap extension the host uses** —
+`@danielmeneses/pi-llama-swap` (in the host's `~/.pi/agent/settings.json` packages
+list) — **must be pre-installed in the image**, because it is what registers the
+`llama-swap` provider in pi. No other extensions are required for the standard cycle.
 
-### Container pi configuration (provisioning)
-
-pi reads its config from `~/.pi` (`settings.json`, extensions, model cache). The
-container gets a **starting-point config** that differs from the host in exactly one
-respect: the LLM endpoint must point at the host, not at localhost. On the host the
-relevant settings are:
-
-```json
-{
-  "llamaServerUrl": "http://127.0.0.1:8080",   // host pi points at itself
-  "defaultProvider": "llama-swap",
-  "defaultModel": "deepseek-v4-flash-0731",
-  "packages": ["npm:@danielmeneses/pi-llama-swap", "..."]
-}
+```dockerfile
+# pre-install the llama-swap provider extension (matches the host's extension set)
+RUN pi extensions install npm:@danielmeneses/pi-llama-swap@0.1.2
 ```
 
-Inside the container `127.0.0.1` is the container itself, so the seeded config must
-use the compose network alias instead — `http://host.docker.internal:8080` by default,
-derived from `LLM_BASE_URL` (never hardcoded to localhost). Provisioning options:
+(Exact subcommand to verify against the installed pi version: `pi extension(s)
+install <pkg>`. Pinning the extension version keeps behavior identical to the host.)
 
-1. **Seeded `pi-config` volume** (recommended): a one-time seed step writes a
-   `settings.json` with `llamaServerUrl = ${LLM_BASE_URL:-http://host.docker.internal:8080}`,
-   `defaultProvider`/`defaultModel` from `LLM_PROVIDER`/`LLM_MODEL` (or the built-in
-   fallbacks `llama-swap`/`deepseek-v4-flash-0731`), and the host's extension list
-   (including `@danielmeneses/pi-llama-swap`). The seed runs once (`docker compose
-   run --rm agent-worker pi-llama-swap-seed` or at container first start); extensions
-   install into the volume via `pi extension install`.
-2. **Host copy**: copy `~/.pi` into the volume (`docker compose cp ~/.pi
-   agent-worker:/root/.pi`), then rewrite `llamaServerUrl` to `host.docker.internal`
-   (a tiny sed in the entrypoint). Fastest to stand up on this dev box; option 1 is the
-   portable long-term answer.
+### Container pi configuration — env vars only
 
-Either way the resulting config must satisfy: (a) `llamaServerUrl` reaches the host
-model, (b) `@danielmeneses/pi-llama-swap` is installed, (c) `defaultProvider` /
-`defaultModel` are set (role overrides can then layer on top — next section).
+The llama-swap extension reads its endpoint from **environment variables with the
+highest precedence** (documented load order: defaults → `~/.pi/agent/pi-llama-swap.json`
+→ env):
+
+| variable | purpose | container value |
+| -------- | ------- | --------------- |
+| `LLAMA_SWAP_URL` | origin URL (scheme + host, optional port/path) | `http://host.docker.internal:8080` (derived from `LLM_BASE_URL`) |
+| `LLAMA_SWAP_PORT` | port override | `8080` (usually unnecessary with `LLAMA_SWAP_URL`) |
+| `LLAMA_SWAP_API_KEY` | bearer key when llama-swap requires one | from `LLM_API_KEY` if set |
+
+So **no seeded `settings.json` and no `pi-config` volume are needed** for the
+llama-swap path: set the three envs on the worker, pre-install the extension in the
+image, and pi talks to the host model. The only place the container differs from the
+host is the endpoint host — `host.docker.internal` instead of `127.0.0.1` — which the
+env vars express directly. Provider/model come from the resolution chain
+(`PI_PROVIDER=llama-swap`, `PI_MODEL` per role or default); a host-copied
+`~/.pi` volume remains a fallback only if a future extension needs it.
 
 ### Entrypoint: `apps/workers/agent-entrypoint.sh`
 
@@ -184,8 +180,10 @@ The worker's effective model comes from a **fallback chain** (highest priority f
 1. **Role config** — a per-role override stored in the Collective DB (see
    "Role-linked model configuration").
 2. **Global default** — the same store's global row.
-3. **Environment** — `PI_PROVIDER` / `PI_MODEL` / `LLM_BASE_URL` / `LLM_MODEL` /
-   `LLM_API_KEY` passed to the worker (compose env).
+3. **Environment** — `PI_PROVIDER` / `PI_MODEL` / `LLM_MODEL` / `LLM_API_KEY`
+   plus the endpoint envs `LLAMA_SWAP_URL` / `LLAMA_SWAP_PORT` / `LLAMA_SWAP_API_KEY`
+   (llama-swap provider) or `LLM_BASE_URL` (OpenAI-compatible) passed to the worker
+   (compose env).
 4. **Built-in fallback** — `llama-swap` provider + `deepseek-v4-flash-0731` (the
    host's current defaults), endpoint `http://host.docker.internal:8080`.
 
