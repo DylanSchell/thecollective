@@ -61,10 +61,11 @@ function reviewItems(db: Db): WorkItem[] {
     kind: "review", id: i.id,
     title: "Review: " + i.title,
     hint: "Issue #" + i.id + " is in review — a PR is awaiting review (find it via list_prs). " +
-      "Architect: submit a FORMAL review with review_pr (APPROVED or REQUEST_CHANGES) — a chat " +
-      "message is not a review — then move the issue out of review. " +
-      "Manager: ensure the architect is dispatched; merge only when get_pr_status shows state " +
-      "success AND reviewState approved, via merge_pr, then move the issue to done.",
+      "Architect: submit a FORMAL review with review_pr, passing issueId " + i.id + " (APPROVED or " +
+      "REQUEST_CHANGES) — a chat message is not a review — then move the issue out of review. " +
+      "Manager: ensure the architect is dispatched; merge only when get_pr_status (pass issueId " +
+      i.id + ") shows state success AND reviewState approved, via merge_pr (pass issueId " + i.id +
+      "), then move the issue to done.",
   }));
 }
 
