@@ -24,6 +24,7 @@ import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectI
  */
 import type { Server as HttpServer } from "node:http";
 import type { Http2Server, Http2SecureServer } from "node:http2";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, normalize, extname } from "node:path";
 export interface CollectiveApp { app: Hono; injectWebSocket: (server: HttpServer | Http2Server | Http2SecureServer) => void; }
@@ -227,7 +228,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     if (!forgejoTokensFile || !actorEmail) return gitWorkspace;
     try {
       const user = actorEmail.split("@")[0];
-      const tokens = JSON.parse(require("node:fs").readFileSync(forgejoTokensFile, "utf8")) as Record<string, string>;
+      const tokens = JSON.parse(readFileSync(forgejoTokensFile, "utf8")) as Record<string, string>;
       const token = tokens[user];
       if (!token) return gitWorkspace;
       return gitOpsFromEnv(process.env, { token });
