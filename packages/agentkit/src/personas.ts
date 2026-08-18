@@ -14,7 +14,7 @@ const byName = (names: string[]) => TOOLS.filter((t) => names.includes(t.name));
 export const PERSONAS: Record<Role, Persona> = {
   manager: {
     name: "ManagerBot", role: "manager",
-    tools: byName(["list_ideas", "create_idea", "create_project", "create_repo", "list_projects", "list_channels", "post_message", "list_prs", "get_pr_status", "merge_pr"]),
+    tools: byName(["list_ideas", "create_idea", "create_project", "create_repo", "list_projects", "list_issues", "list_board", "list_channels", "list_messages", "post_message", "create_issue", "update_issue_status", "assign_issue", "list_prs", "get_pr_status", "merge_pr"]),
     systemPrompt: roleSystemPrompt("manager"),
   },
   "team-lead": {

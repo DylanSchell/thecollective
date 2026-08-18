@@ -371,32 +371,52 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // ---------- Dispatch (execution-role auto-launch) ----------
   // The dispatcher service polls this to decide which worker container to launch.
   // Coordination roles (manager/team-lead) are scheduler-driven and excluded; the
-  // count is "dispatchable work" per identity (assigned open issues, or the
-  // status-driven queues for devops/support).
-  function dispatchableWork(identityEmail: string, role: string): number {
+  // result is "dispatchable work" per identity: how many open items, and the git
+  // repo of the FIRST dispatchable item (from its project) so the dispatcher can
+  // launch the worker into the right workspace. Falls back to a static per-identity
+  // repo map in the dispatcher when no item has a project repo.
+  function dispatchableWork(identityEmail: string, role: string): { work: number; repo: string | null } {
     const user = db.get<{ id: number }>("SELECT id FROM users WHERE email = ?", identityEmail);
-    if (!user) return 0;
+    if (!user) return { work: 0, repo: null };
+    const firstRepo = (sql: string, ...params: (string | number)[]): string | null => {
+      const row = db.get<{ git_repo: string | null }>(sql, ...params);
+      return row?.git_repo ?? null;
+    };
     switch (role) {
       case "developer":
       case "architect":
       case "marketing":
       case "documentation":
       case "junior":
-        return db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE assignee_id = ? AND status IN ('todo','in_progress')", user.id)?.n ?? 0;
+        return {
+          work: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE assignee_id = ? AND status IN ('todo','in_progress')", user.id)?.n ?? 0,
+          repo: firstRepo(
+            "SELECT p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.assignee_id = ? AND i.status IN ('todo','in_progress') AND p.git_repo IS NOT NULL ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
+            user.id,
+          ),
+        };
       case "devops":
-        return db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE status IN ('in_progress','review')")?.n ?? 0;
+        return {
+          work: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE status IN ('in_progress','review')")?.n ?? 0,
+          repo: firstRepo(
+            "SELECT p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.status IN ('in_progress','review') AND p.git_repo IS NOT NULL ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
+          ),
+        };
       case "support":
-        return db.get<{ n: number }>(
-          "SELECT COUNT(*) AS n FROM messages m JOIN channels c ON c.id = m.channel_id WHERE c.name = 'support' AND m.thread_root_id IS NULL",
-        )?.n ?? 0;
+        return {
+          work: db.get<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM messages m JOIN channels c ON c.id = m.channel_id WHERE c.name = 'support' AND m.thread_root_id IS NULL",
+          )?.n ?? 0,
+          repo: null,
+        };
       default:
-        return 0;
+        return { work: 0, repo: null };
     }
   }
   app.get("/api/dispatch/pending", (c) => {
     const out = AGENT_USERS
       .filter((u) => !COORDINATION_ROLES.has(u.role))
-      .map((u) => ({ identity: u.email, role: u.role, work: dispatchableWork(u.email, u.role) }));
+      .map((u) => ({ identity: u.email, role: u.role, ...dispatchableWork(u.email, u.role) }));
     return c.json(out);
   });
 

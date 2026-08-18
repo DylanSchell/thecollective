@@ -24,6 +24,8 @@ describe("auth RBAC", () => {
     expect(can("support", "chat.post")).toBe(true);
     expect(can("support", "git.submit")).toBe(false);
     expect(can("manager", "git.submit")).toBe(true); // merges reviewed, CI-green PRs
+    expect(can("manager", "issues.create")).toBe(true); // manager tracks chat requests as issues
+    expect(can("manager", "git.read")).toBe(true); // manager lists PRs / reads CI itself
     expect(can("team-lead", "marketing.build")).toBe(false);
     expect(can("documentation", "docs.write")).toBe(true);
   });

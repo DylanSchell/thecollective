@@ -24,18 +24,26 @@ async function pending() {
 
 function workerRunning() {
   return new Promise((resolve) => {
-    execFile("docker", ["ps", "-q", "--filter", "name=agent-worker-run"], (err, stdout) => {
+    execFile("docker", ["ps", "-q", "--filter", "name=agent-worker-run", "--filter", "name=devops-worker-run"], (err, stdout) => {
       resolve(err ? false : stdout.trim().split("\n").filter(Boolean).length > 0);
     });
   });
 }
 
-function launch(identity, repo) {
-  const args = ["compose", "-f", COMPOSE + "/docker-compose.yml", "--profile", "workers", "run", "--rm"];
+function launch(identity, repo, role) {
+  // Devops work (deploy/release of in-flight work) needs the HOST docker socket,
+  // so route devops identities to the devops-worker service; everything else gets
+  // the standard agent-worker.
+  const service = role === "devops" ? "devops-worker" : "agent-worker";
+  const profile = role === "devops" ? "devops" : "workers";
+  const args = ["compose", "-f", COMPOSE + "/docker-compose.yml", "--profile", profile, "run", "--rm"];
   if (repo) args.push("-e", "WORKSPACE_REPO=" + repo);
-  args.push("agent-worker", "/app/apps/workers/agent-entrypoint.sh", identity);
-  console.log("[dispatcher] launching " + identity + (repo ? " (repo " + repo + ")" : ""));
-  const child = spawn("docker", args, { cwd: COMPOSE, stdio: "ignore", detached: true });
+  args.push(service, "/app/apps/workers/agent-entrypoint.sh", identity);
+  console.log("[dispatcher] launching " + identity + " via " + service + (repo ? " (repo " + repo + ")" : ""));
+  // Stream the worker's stdout/stderr so launch failures (e.g. compose errors) are
+  // visible in the dispatcher log instead of being silently swallowed.
+  const child = spawn("docker", args, { cwd: COMPOSE, stdio: ["ignore", "inherit", "inherit"], detached: true });
+  child.on("error", (e) => console.error("[dispatcher] spawn error: " + e.message));
   child.unref();
 }
 
@@ -45,7 +53,9 @@ while (true) {
     const rows = await pending();
     const job = rows.find((r) => r.work > 0);
     if (job && !(await workerRunning())) {
-      launch(job.identity, REPO_MAP[job.identity] ?? "");
+      // Prefer the repo of the first dispatchable item (per-project routing);
+      // fall back to the static per-identity map.
+      launch(job.identity, job.repo ?? REPO_MAP[job.identity] ?? "", job.role);
     } else if (job) {
       console.log("[dispatcher] work for " + job.identity + " but a worker is already running — waiting");
     }

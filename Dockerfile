@@ -34,9 +34,16 @@ RUN npm i -g @earendil-works/pi-coding-agent@0.84.2 \
  && pi install npm:@danielmeneses/pi-llama-swap@0.1.2 \
  && pi --version
 
-# docker CLI for the devops worker (talks to the HOST daemon through the mounted
-# second socket /var/run/docker-host.sock; the daemon itself never runs in here).
-RUN apt-get update && apt-get install -y --no-install-recommends docker.io \
+# docker CLI for the devops worker + dispatcher (talks to the HOST daemon through
+# the mounted second socket /var/run/docker-host.sock; the daemon never runs here).
+# Debian's docker.io is v20.10 and ships NO compose plugin (apt only has v1, which
+# does not support profiles:) - install the compose v2 plugin binary so the
+# dispatcher can run ephemeral workers via docker compose.
+RUN apt-get update && apt-get install -y --no-install-recommends docker.io curl \
+ && mkdir -p /usr/libexec/docker/cli-plugins \
+ && curl -fsSL "https://github.com/docker/compose/releases/download/v2.24.7/docker-compose-linux-$(uname -m)" -o /usr/libexec/docker/cli-plugins/docker-compose \
+ && chmod +x /usr/libexec/docker/cli-plugins/docker-compose \
+ && docker compose version \
  && rm -rf /var/lib/apt/lists/*
 
 # Default command: seed an empty DB (idempotent) then run the API.
