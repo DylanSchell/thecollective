@@ -3,7 +3,7 @@ import { serve } from "@hono/node-server";
 import { db } from "./db.js";
 import { createApp } from "./app.js";
 import { ensureChannel } from "@collective/chat";
-import { ensureAgentUsers } from "./seed.js";
+import { ensureAgentUsers } from "./agent-users.js";
 import { expireStaleSessions } from "@collective/core";
 
 // Provision the support channel (idempotent) so humans and agents can report findings.
