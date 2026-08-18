@@ -149,6 +149,11 @@ services:
       DISPATCH_TICK_MS: ${DISPATCH_TICK_MS:-300000}
       DISPATCH_REPO_MAP: ${DISPATCH_REPO_MAP:-devon@thecollective.com=dylan/thecollective,archi@thecollective.com=thecollective/public-marketing-site,devopsbot@thecollective.com=thecollective/public-marketing-site,supportbot@thecollective.com=}
       DOCKER_HOST: unix:///var/run/docker-host.sock
+      # Nested docker compose run interpolates these from THIS process env (not the
+      # mounted .env), so they must be absolute HOST paths for the host daemon.
+      FORGEJO_TOKENS_HOST_FILE: ${FORGEJO_TOKENS_HOST_FILE:-/Users/dylan/.collective/forgejo-agent-tokens.json}
+      WORKSPACE_HOST_DIR: ${WORKSPACE_HOST_DIR:-/Users/dylan/Developer/thecollective/data/workspace}
+      COLLECTIVE_DEPLOY_HOST_DIR: ${COLLECTIVE_DEPLOY_HOST_DIR:-/Users/dylan/Developer/thecollective}
     volumes:
       - /var/run/docker.sock:/var/run/docker-host.sock
       - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy/thecollective:ro

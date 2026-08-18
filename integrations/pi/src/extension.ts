@@ -27,7 +27,8 @@ const DEFAULT_TOOLS: PiSessionTool[] = [
   { name: "submit_change", description: "Commit all current working-tree changes on a feature branch and open a pull request for review (developer role).", inputSchema: { type: "object", properties: { commitMessage: { type: "string" }, title: { type: "string" }, body: { type: "string" }, branch: { type: "string" }, base: { type: "string" }, issues: { type: "array", items: { type: "number" } } }, required: ["commitMessage"] } },
   { name: "open_pr", description: "Open a pull request for an already-pushed branch (agent works in its own clone; no server checkout needed).", inputSchema: { type: "object", properties: { head: { type: "string" }, base: { type: "string" }, title: { type: "string" }, body: { type: "string" }, repo: { type: "string" } }, required: ["head", "title"] } },
   { name: "list_prs", description: "List pull requests (optionally filtered by state).", inputSchema: { type: "object", properties: { state: { enum: ["open", "closed", "all"] } } } },
-  { name: "get_pr_status", description: "Read the combined CI status of a pull request.", inputSchema: { type: "object", properties: { prNumber: { type: "number" } }, required: ["prNumber"] } },
+  { name: "get_pr_status", description: "Read the combined CI status AND formal review state of a pull request.", inputSchema: { type: "object", properties: { prNumber: { type: "number" } }, required: ["prNumber"] } },
+  { name: "review_pr", description: "Submit a formal review on a pull request (APPROVED / REQUEST_CHANGES / COMMENT).", inputSchema: { type: "object", properties: { prNumber: { type: "number" }, event: { type: "string", enum: ["APPROVED", "REQUEST_CHANGES", "COMMENT"] }, body: { type: "string" } }, required: ["prNumber", "event"] } },
 ];
 
 /** Call one Collective tool over the identity-scoped HTTP interface. */

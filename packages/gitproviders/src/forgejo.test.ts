@@ -64,4 +64,22 @@ describe("ForgejoProvider PR methods", () => {
     expect(out.state).toBe("success");
     expect(out.statuses[0].context).toBe("CI / build");
   });
+
+  it("reviewPr posts the formal review and maps the result", async () => {
+    requestMock.mockResolvedValue({ id: 9, state: "APPROVED", user: { login: "archi" } });
+    const out = await p.reviewPr("dylan", "r", 7, "APPROVED", "LGTM");
+    expect(requestMock).toHaveBeenCalledWith("http://g/api/v1/repos/dylan/r/pulls/7/reviews", "tok", expect.objectContaining({ method: "POST", body: JSON.stringify({ event: "APPROVED", body: "LGTM" }) }));
+    expect(out.id).toBe(9);
+    expect(out.state).toBe("APPROVED");
+    expect(out.user).toBe("archi");
+  });
+
+  it("getPrStatus includes the formal review state from reviews", async () => {
+    requestMock.mockResolvedValueOnce({ head: { sha: "abc" } });
+    requestMock.mockResolvedValueOnce({ state: "success", statuses: [{ context: "CI / build", state: "success" }] });
+    requestMock.mockResolvedValueOnce([{ user: { login: "archi" }, state: "APPROVED" }, { user: { login: "devon" }, state: "COMMENT" }]);
+    const out = await p.getPrStatus("dylan", "r", 3);
+    expect(out.reviewState).toBe("approved");
+    expect(out.approvedBy).toEqual(["archi"]);
+  });
 });

@@ -217,6 +217,12 @@ export class GitWorkspace {
     return this.provider.mergePr(owner, repo, input.prNumber);
   }
 
+  async reviewPr(input: { owner?: string; repo?: string; prNumber: number; event: "APPROVED" | "REQUEST_CHANGES" | "COMMENT"; body?: string }): Promise<{ id: number; state: string; user: string }> {
+    const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
+    if (!owner || !repo) throw new Error("could not determine repo owner/name");
+    return this.provider.reviewPr(owner, repo, input.prNumber, input.event, input.body);
+  }
+
   /** Provision a new repository on the git host (manager: project setup). */
   async createRepo(input: { name: string; description?: string; private?: boolean; owner?: string }): Promise<import("@collective/gitproviders").GitRepo> {
     return this.provider.createRepo({
