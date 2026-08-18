@@ -238,6 +238,9 @@ describe("harness standard cycle (integration)", () => {
     // manager is scheduler-driven and excluded
     const managerRow = rows.find((r: any) => r.identity === "managerbot@thecollective.com");
     expect(managerRow).toBeUndefined();
+    // architect is scheduler-driven (review/spec only) and excluded from execution dispatch
+    const archiRow = rows.find((r: any) => r.identity === "archi@thecollective.com");
+    expect(archiRow).toBeUndefined();
   });
 
   it("session is isolated per app instance", async () => {

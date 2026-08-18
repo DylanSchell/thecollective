@@ -17,7 +17,7 @@ import { getCounts, listActivity, listSessions, listUsers, startSession, endSess
 import { AGENT_USERS } from "./agent-users.js";
 
 /** Roles driven by the scheduler tick, not the dispatcher. */
-const COORDINATION_ROLES = new Set(["manager", "team-lead", "release"]);
+const COORDINATION_ROLES = new Set(["manager", "team-lead", "release", "architect"]);
 import type { Db, Role } from "@collective/core";
 import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput } from "@collective/contracts";
 
@@ -410,8 +410,12 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       return row?.git_repo ?? null;
     };
     switch (role) {
-      case "developer":
+      // Architect is a scheduler-driven review/spec role (see COORDINATION_ROLES),
+      // never an execution worker — it must not be launched into a repo workspace
+      // where it could do implementation work instead of reviewing.
       case "architect":
+        return { work: 0, repo: null };
+      case "developer":
       case "marketing":
       case "documentation":
       case "junior":
