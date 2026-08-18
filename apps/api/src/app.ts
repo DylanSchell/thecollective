@@ -27,10 +27,13 @@ import type { Http2Server, Http2SecureServer } from "node:http2";
 import { readFile } from "node:fs/promises";
 import { join, normalize, extname } from "node:path";
 export interface CollectiveApp { app: Hono; injectWebSocket: (server: HttpServer | Http2Server | Http2SecureServer) => void; }
-export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: string | null; sessionTtlMs?: number } = {}): CollectiveApp {
+export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: string | null; sessionTtlMs?: number; maxActiveAgents?: number } = {}): CollectiveApp {
   const gitWorkspace = opts.git !== undefined ? opts.git : gitOpsFromEnv();
   const webDist = opts.webDist !== undefined ? opts.webDist : (process.env.WEB_DIST || null);
   const sessionTtlMs = opts.sessionTtlMs !== undefined ? opts.sessionTtlMs : Number(process.env.SESSION_TTL_MS || 24 * 3600 * 1000);
+  // Hard cap on concurrently active agent sessions: the local LLM can sustain one
+  // generation at a time, so default 1. Raise MAX_ACTIVE_AGENTS if the model allows.
+  const maxActiveAgents = opts.maxActiveAgents !== undefined ? opts.maxActiveAgents : Number(process.env.MAX_ACTIVE_AGENTS || 1);
   const gitHostBaseUrl = process.env.GIT_HOST_BASE_URL ?? "";
 
   const app = new Hono();
@@ -173,6 +176,15 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // housekeeping: drop expired sessions (in-memory + persisted) on every connect
     pruneSessions(now);
     expireStaleSessions(db, sessionTtlMs, now);
+    // concurrency gate: at most maxActiveAgents active agent sessions at once
+    const active = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE status = 'active'")?.n ?? 0;
+    if (active >= maxActiveAgents) {
+      return c.json({
+        error: "max active agents reached",
+        active, max: maxActiveAgents,
+        hint: "another agent is running — wait for it to finish (or end its session) and retry",
+      }, 409);
+    }
     const token = randomUUID();
     SESSIONS.set(token, { userId: user.id, role, email: user.email, name: user.name, startedAt: now });
     startSession(db, { identity, role, token });

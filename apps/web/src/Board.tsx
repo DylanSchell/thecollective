@@ -10,7 +10,8 @@ const COLUMNS: { status: string; title: string }[] = [
   { status: "done", title: "Done" },
 ];
 // WIP limits per column; 0 = no limit.
-const WIP_LIMITS: Record<string, number> = { todo: 0, in_progress: 3, review: 2, done: 0 };
+// in_progress is 1 because the local LLM can only sustain one generation at a time.
+const WIP_LIMITS: Record<string, number> = { todo: 0, in_progress: 1, review: 2, done: 0 };
 
 interface User { id: number; name: string; role: string; }
 
@@ -121,7 +122,7 @@ export function Board() {
         {Object.keys(filters).length > 0 && (
           <button onClick={() => setFilters({})} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid #ccc", background: "#fff", cursor: "pointer" }}>Clear filters</button>
         )}
-        <span style={{ marginLeft: "auto", fontSize: 12, color: "#888" }}>WIP limits: in_progress ≤ 3 · review ≤ 2</span>
+        <span style={{ marginLeft: "auto", fontSize: 12, color: "#888" }}>WIP limits: in_progress ≤ 1 · review ≤ 2</span>
       </div>
       {notice && <div style={{ marginBottom: 10, padding: "8px 12px", borderRadius: 6, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: 13 }}>{notice}</div>}
 

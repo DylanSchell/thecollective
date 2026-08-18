@@ -162,6 +162,31 @@ describe("harness standard cycle (integration)", () => {
     expect(sessions).toEqual([]);
   });
 
+  it("enforces at most one active agent by default, freeing the slot on end", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db, { git: null, maxActiveAgents: 1 });
+    const first = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    expect(first.status).toBe(200);
+    const second = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    expect(second.status).toBe(409);
+    const body = await second.json();
+    expect(body.max).toBe(1);
+    expect(body.active).toBe(1);
+    // ending the first session frees the slot
+    await req(app, "/api/agent/session/end", { method: "POST", token: (await first.json()).token });
+    const third = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    expect(third.status).toBe(200);
+  });
+
+  it("allows concurrent agents when maxActiveAgents is raised", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db, { git: null, maxActiveAgents: 3 });
+    const a = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    const b = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+  });
+
   it("session is isolated per app instance", async () => {
     const a = createApp(seedDb().db);
     const b = createApp(seedDb().db);

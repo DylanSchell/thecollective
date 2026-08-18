@@ -22,7 +22,14 @@ async function authed<T>(token: string, path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-const session = await connectSession(BASE, identity);
+const session = await connectSession(BASE, identity).catch((err) => {
+  const msg = err instanceof Error ? err.message : String(err);
+  console.error("failed to connect to " + BASE + ": " + msg);
+  if (msg.includes("409") || msg.includes("max active agents")) {
+    console.error("hint: another agent is already active (the Collective runs one agent at a time). Wait for it to finish, then retry.");
+  }
+  process.exit(1);
+});
 const inbox = await authed<unknown[]>(session.token, "/api/agent/inbox");
 const work = await authed<unknown[]>(session.token, "/api/agent/work");
 
