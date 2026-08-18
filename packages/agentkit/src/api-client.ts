@@ -35,6 +35,16 @@ export class ApiClient {
 
   inbox(token: string): Promise<InboxItem[]> { return this.authed<InboxItem[]>(token, "/api/agent/inbox"); }
   work(token: string): Promise<WorkItem[]> { return this.authed<WorkItem[]>(token, "/api/agent/work"); }
+  /** Deterministic pre-check: pending work for an identity WITHOUT opening a session. */
+  async peekWork(identity: string): Promise<WorkItem[]> {
+    const res = await fetch(this.base.replace(/\/$/, "") + "/api/agent/work/peek", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identity }),
+    });
+    if (!res.ok) throw new Error("work peek failed " + res.status + " for " + identity);
+    return res.json() as Promise<WorkItem[]>;
+  }
   executeTool(token: string, name: string, args: Record<string, unknown>): Promise<{ result: string }> {
     return this.authed<{ result: string }>(token, "/api/agent/tool", { method: "POST", body: JSON.stringify({ name, args }) });
   }

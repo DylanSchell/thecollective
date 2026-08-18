@@ -20,6 +20,7 @@ function fakeFetch(routes: Record<string, any>): void {
     if (u.endsWith("/api/agent/session") && method === "POST") payload = session;
     else if (u.endsWith("/api/agent/inbox")) payload = inbox;
     else if (u.endsWith("/api/agent/work")) payload = routes.work ?? work;
+    else if (u.endsWith("/api/agent/work/peek") && method === "POST") payload = routes.peek ?? routes.work ?? work;
     else if (u.endsWith("/api/agent/tool")) payload = { result: routes.toolResult ?? "ok" };
     else if (u.endsWith("/api/agent/session/end")) payload = { ok: true };
     if (payload === null) throw new Error("unmocked " + method + " " + u);
@@ -40,8 +41,16 @@ describe("ContinuousAgentScheduler", () => {
     expect(report.runs[0].output).toContain("issue#1");
   });
 
-  it("skips when there is no pending work", async () => {
-    fakeFetch({ work: [] });
+  it("skips when there is no pending work — via peek, without opening a session", async () => {
+    const calls: string[] = [];
+    (globalThis as any).fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      calls.push(u);
+      const method = (init?.method ?? "GET") as string;
+      if (u.endsWith("/api/agent/work/peek") && method === "POST") return { ok: true, json: async () => [] } as any;
+      if (u.endsWith("/api/agent/session") && method === "POST") return { ok: true, json: async () => session } as any;
+      throw new Error("unexpected call " + method + " " + u);
+    });
     const s = new ContinuousAgentScheduler({
       apiBase: "http://x", llm: new StubProvider(),
       identities: ["devon@thecollective.com"], tickMs: 1000, cooldownMs: 0,
@@ -49,6 +58,8 @@ describe("ContinuousAgentScheduler", () => {
     const report = await s.tick();
     expect(report.runs[0].acted).toBe(false);
     expect(report.runs[0].skipped).toBe("no-work");
+    // deterministic gate: only the peek was called, NO session was opened
+    expect(calls.every((u) => u.endsWith("/api/agent/work/peek"))).toBe(true);
   });
 
   it("respects cooldown after a successful run", async () => {
@@ -64,8 +75,9 @@ describe("ContinuousAgentScheduler", () => {
   });
 
   it("reports errors per agent without failing the tick", async () => {
-    (globalThis as any).fetch = vi.fn(async () => {
-      throw new Error("connect timeout");
+    (globalThis as any).fetch = vi.fn(async (url: string) => {
+      if (String(url).endsWith("/api/agent/work/peek")) throw new Error("connect timeout");
+      throw new Error("unexpected");
     });
     const s = new ContinuousAgentScheduler({
       apiBase: "http://x", llm: new StubProvider(),
