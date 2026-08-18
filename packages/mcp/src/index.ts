@@ -298,6 +298,30 @@ export const TOOLS: CollectiveTool[] = [
     },
   },
   {
+    name: "create_repo",
+    description: "Provision a git repository on the configured host for a project (manager: complete project setup).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { type: "number", description: "Id of the project to attach a repo to" },
+      },
+      required: ["projectId"],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "projects.create");
+      if (!ctx.git) return "ERROR: git host not configured";
+      const project = ctx.db.get<{ id: number; name: string; description: string }>("SELECT id, name, description FROM projects WHERE id = ?", Number(args.projectId));
+      if (!project) return "ERROR: project not found";
+      const repo = await ctx.git.createRepo({
+        name: project.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "project-" + project.id,
+        description: project.description || undefined,
+      });
+      ctx.db.run("UPDATE projects SET git_host = ?, git_repo = ?, updated_at = ? WHERE id = ?", ctx.git.kind, repo.fullName, Date.now(), project.id);
+      return text({ projectId: project.id, repo: repo.fullName, cloneUrl: repo.cloneUrl });
+    },
+  },
+  {
     name: "merge_pr",
     description: "Merge an open pull request (manager: merge reviewed, CI-green PRs).",
     inputSchema: {
