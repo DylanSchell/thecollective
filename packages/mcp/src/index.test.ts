@@ -28,6 +28,15 @@ describe("callTool dispatch + role checks", () => {
     expect(names).toContain("assign_issue");
     expect(names).toContain("merge_pr");
   });
+  it("denies create_repo to a developer (projects.create gate)", async () => {
+    const out = await callTool("create_repo", { projectId: 1 }, ctx);
+    expect(out).toMatch(/not permitted to "projects.create"/);
+  });
+  it("create_repo requires a configured git host", async () => {
+    const mgr = { ...ctx, actorRole: "manager" as const };
+    const out = await callTool("create_repo", { projectId: 1 }, mgr);
+    expect(out).toMatch(/git host not configured/);
+  });
   it("denies merge_pr to a role without git.submit (e.g. support)", async () => {
     const out = await callTool("merge_pr", { prNumber: 1 }, { ...ctx, actorRole: "support" as const });
     expect(out).toMatch(/not permitted to "git.submit"/);

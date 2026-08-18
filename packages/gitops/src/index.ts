@@ -68,6 +68,9 @@ export class GitWorkspace {
     private readonly provider: GitHostProvider,
   ) {}
 
+  /** Git host kind (forgejo | github). */
+  get kind(): string { return this.provider.kind; }
+
   /** Run a git command, returning stdout trimmed. Throws with stderr on failure. */
   private git(args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
@@ -212,6 +215,16 @@ export class GitWorkspace {
     const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
     if (!owner || !repo) throw new Error("could not determine repo owner/name");
     return this.provider.mergePr(owner, repo, input.prNumber);
+  }
+
+  /** Provision a new repository on the git host (manager: project setup). */
+  async createRepo(input: { name: string; description?: string; private?: boolean; owner?: string }): Promise<import("@collective/gitproviders").GitRepo> {
+    return this.provider.createRepo({
+      name: input.name,
+      description: input.description,
+      private: input.private ?? false,
+      owner: input.owner,
+    });
   }
 }
 
