@@ -443,7 +443,14 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.get("/api/dispatch/pending", (c) => {
     const out = AGENT_USERS
       .filter((u) => !COORDINATION_ROLES.has(u.role))
-      .map((u) => ({ identity: u.email, role: u.role, ...dispatchableWork(u.email, u.role) }));
+      .map((u) => {
+        const resolved = configStore.resolveAgentConfig(db, u.role);
+        // Endpoint busy: another live session is on this identity's resolved
+        // endpoint at the per-endpoint cap — the dispatcher should skip it
+        // rather than launch a worker that will 409 immediately.
+        const busy = [...SESSIONS.values()].filter((s) => s.endpoint === resolved.base_url && s.endpoint).length >= maxActivePerEndpoint;
+        return { identity: u.email, role: u.role, endpoint: resolved.base_url, endpointBusy: busy, ...dispatchableWork(u.email, u.role) };
+      });
     // Review backlog: while anything sits in the review column the dispatcher
     // must hold off launching new execution work, so the manager + architect get
     // the single agent slot to finish the review pipeline (dispatch -> review ->

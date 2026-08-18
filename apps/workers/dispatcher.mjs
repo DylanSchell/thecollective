@@ -30,51 +30,79 @@ function workerRunning() {
   });
 }
 
+console.log("[dispatcher] running | api=" + API + " tick=" + TICK + "ms");
+// Round-robin across identities with work: a single identity with a long queue
+// (e.g. devon: 9 items) must not starve everyone else (devopsbot deploys,
+// support triage). We rotate through ALL identities with work — even ones whose
+// last attempt failed — so every role eventually gets a turn.
+//
+// Failure handling: a worker that dies quickly (endpoint busy 409, launch error)
+// is a "failed attempt". We do NOT burn a full tick on it: after a failed
+// attempt we retry the next identity with a short backoff instead of sleeping
+// TICK. This is what makes the rotation truly reach every role even when some
+// attempts fail — the old code slept TICK after every launch decision, so five
+// consecutive failures took 25 minutes to cycle.
+let lastIdentity = "";
+const RETRY_AFTER_FAILURE_MS = Number(process.env.DISPATCH_RETRY_MS ?? 15 * 1000);
+const WORKER_MIN_RUN_MS = Number(process.env.DISPATCH_MIN_RUN_MS ?? 60 * 1000);
+
 function launch(identity, repo, role) {
   // Devops work (deploy/release of in-flight work) needs the HOST docker socket,
   // so route devops identities to the devops-worker service; everything else gets
-  // the standard agent-worker.
+  // the standard agent-worker. Fire-and-forget: the worker runs detached; quick
+  // failures are detected by polling workerRunning() shortly after launch.
   const service = role === "devops" ? "devops-worker" : "agent-worker";
   const profile = role === "devops" ? "devops" : "workers";
   const args = ["compose", "-f", COMPOSE + "/docker-compose.yml", "--profile", profile, "run", "--rm"];
   if (repo) args.push("-e", "WORKSPACE_REPO=" + repo);
   args.push(service, "/app/apps/workers/agent-entrypoint.sh", identity);
   console.log("[dispatcher] launching " + identity + " via " + service + (repo ? " (repo " + repo + ")" : ""));
-  // Stream the worker's stdout/stderr so launch failures (e.g. compose errors) are
-  // visible in the dispatcher log instead of being silently swallowed.
   const child = spawn("docker", args, { cwd: COMPOSE, stdio: ["ignore", "inherit", "inherit"], detached: true });
   child.on("error", (e) => console.error("[dispatcher] spawn error: " + e.message));
   child.unref();
 }
 
-console.log("[dispatcher] running | api=" + API + " tick=" + TICK + "ms");
-// Round-robin across identities with work: a single identity with a long queue
-// (e.g. devon: 9 items) must not starve everyone else (devopsbot deploys,
-// support triage). Track the last-launched identity and pick the next one with
-// work, so work rotates devon -> devopsbot -> support -> ...
-let lastIdentity = "";
 while (true) {
+  let waitMs = TICK;
   try {
     const res = await pending();
     const rows = res.pending ?? res;
     const reviewBacklog = res.reviewBacklog ?? 0;
-    const workers = rows.filter((r) => r.work > 0);
+    // Skip identities whose resolved endpoint is busy (another live session at
+    // the per-endpoint cap) — launching them would 409 immediately.
+    const workers = rows.filter((r) => r.work > 0 && !r.endpointBusy);
     if (reviewBacklog > 0) {
       // Leave the slot to the manager + architect so the review pipeline
       // (dispatch -> formal review -> merge) can complete; resume execution
       // work once the review column drains.
       console.log("[dispatcher] " + reviewBacklog + " item(s) in review — holding off execution work");
     } else if (workers.length > 0 && !(await workerRunning())) {
-      // Rotate: prefer an identity other than the one we just launched.
+      // Rotate: prefer an identity other than the one we just launched. If we
+      // come back around to the same identity, that's fine — it means everyone
+      // else had no work (or busy endpoints) this cycle.
       const others = workers.filter((r) => r.identity !== lastIdentity);
       const job = (others.length > 0 ? others : workers)[0];
       lastIdentity = job.identity;
       launch(job.identity, job.repo ?? REPO_MAP[job.identity] ?? "", job.role);
+      // Fire-and-forget launch. A worker that fails fast (endpoint busy 409,
+      // auth error) exits within seconds; check shortly after and if nothing
+      // is running, treat it as a failed attempt and retry the next identity
+      // soon instead of sleeping a full tick. Long-running workers are left
+      // alone — the next poll picks up after they finish.
+      await sleep(WORKER_MIN_RUN_MS);
+      const running = await workerRunning();
+      if (!running) {
+        console.log("[dispatcher] " + job.identity + " worker not running after " + Math.round(WORKER_MIN_RUN_MS / 1000) + "s — likely failed; retrying next identity in " + Math.round(RETRY_AFTER_FAILURE_MS / 1000) + "s");
+        waitMs = RETRY_AFTER_FAILURE_MS;
+      } else {
+        console.log("[dispatcher] " + job.identity + " worker is running — normal cycle, next poll in " + Math.round(TICK / 1000) + "s");
+      }
     } else if (workers.length > 0) {
       console.log("[dispatcher] work available but a worker is already running — waiting");
     }
   } catch (e) {
     console.error("[dispatcher] " + (e instanceof Error ? e.message : String(e)));
+    waitMs = RETRY_AFTER_FAILURE_MS; // transient API error: retry soon, not a full tick
   }
-  await sleep(TICK);
+  await sleep(waitMs);
 }
