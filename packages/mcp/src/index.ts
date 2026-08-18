@@ -5,6 +5,7 @@ import { assertCan } from "@collective/auth";
 import * as chat from "@collective/chat";
 import * as projects from "@collective/projects";
 import * as issues from "@collective/issues";
+import * as releases from "@collective/releases";
 import type { GitWorkspace } from "@collective/gitops";
 
 /**
@@ -423,6 +424,118 @@ export const TOOLS: CollectiveTool[] = [
         repo: repo ?? r2,
       });
       return text({ state: st.state, statuses: st.statuses, reviewState: st.reviewState, approvedBy: st.approvedBy });
+    },
+  },
+  {
+    name: "list_releases",
+    description: "List releases, optionally filtered by project/status (release manager role).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { type: "number", description: "Filter releases by project (optional)" },
+        status: { type: "string", enum: ["draft", "ready", "deploying", "deployed", "rolled_back"], description: "Filter by release status (optional)" },
+      },
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "releases.create");
+      return text(releases.listReleases(ctx.db, {
+        projectId: args.projectId ? Number(args.projectId) : undefined,
+        status: args.status ? String(args.status) as any : undefined,
+      }));
+    },
+  },
+  {
+    name: "get_release",
+    description: "Get a release with its issues and computed readiness (release manager role).",
+    inputSchema: {
+      type: "object",
+      properties: { releaseId: { type: "number", description: "Id of the release to read" } },
+      required: ["releaseId"],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "releases.update");
+      const r = releases.getRelease(ctx.db, Number(args.releaseId));
+      if (!r) return "not found";
+      return text({ release: r, issues: releases.releaseIssues(ctx.db, r.id), readiness: releases.releaseReadiness(ctx.db, r.id) });
+    },
+  },
+  {
+    name: "create_release",
+    description: "Create a new draft release — a named group of issues that ship together (release manager role).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Release name, e.g. \"v1.1\" or \"Q3 ship\"" },
+        projectId: { type: "number", description: "Project this release ships (optional)" },
+        description: { type: "string", description: "Release description / goals (optional)" },
+      },
+      required: ["name"],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "releases.create");
+      return text(releases.createRelease(ctx.db, {
+        projectId: args.projectId ? Number(args.projectId) : undefined,
+        name: String(args.name),
+        description: args.description ? String(args.description) : undefined,
+      }));
+    },
+  },
+  {
+    name: "update_release",
+    description: "Edit a release: rename, set description, or change its lifecycle status (draft -> ready -> ...). Marking a release 'ready' only succeeds once its issues are all done and CI is green (release manager role).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        releaseId: { type: "number", description: "Id of the release to edit" },
+        name: { type: "string", description: "New name (optional)" },
+        description: { type: "string", description: "New description (optional)" },
+        status: { type: "string", enum: ["draft", "ready", "deploying", "deployed", "rolled_back"], description: "New lifecycle status (optional)" },
+      },
+      required: ["releaseId"],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "releases.update");
+      return text(releases.updateRelease(ctx.db, Number(args.releaseId), {
+        name: args.name !== undefined ? String(args.name) : undefined,
+        description: args.description !== undefined ? String(args.description) : undefined,
+        status: args.status as any,
+      }) ?? "not found");
+    },
+  },
+  {
+    name: "assign_issue_to_release",
+    description: "Assign an issue to a release (or remove it with releaseId null). An issue belongs to at most one release. Grouping issues into a release is how a ship is formed (release manager role).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        issueId: { type: "number", description: "Id of the issue to group" },
+        releaseId: { type: "number", description: "Id of the release to add it to, or null to remove it" },
+      },
+      required: ["issueId", "releaseId"],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "releases.update");
+      const rid = args.releaseId == null ? null : Number(args.releaseId);
+      return text(releases.setIssueRelease(ctx.db, Number(args.issueId), rid));
+    },
+  },
+  {
+    name: "trigger_deploy",
+    description: "Trigger the guarded deploy of a release. Enforces readiness: every issue in the release must be done (and CI green when a git host is configured). Moves the release to 'deploying' for the deterministic deploy-runner (release manager role).",
+    inputSchema: {
+      type: "object",
+      properties: { releaseId: { type: "number", description: "Id of the release to deploy" } },
+      required: ["releaseId"],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "releases.deploy");
+      return text(releases.triggerDeploy(ctx.db, Number(args.releaseId), {}));
     },
   },
   {

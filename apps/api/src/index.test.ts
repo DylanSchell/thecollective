@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { openDb, SCHEMA_SQL } from "@collective/core";
 import { createChannel } from "@collective/chat";
-import { createIssue } from "@collective/issues";
+import { createIssue, updateIssueStatus } from "@collective/issues";
 import { createApp } from "./app.js";
 
 /**
@@ -408,5 +408,71 @@ describe("agent runtime configuration (Spec 03)", () => {
     expect(res.status).toBe(403);
     const getRes = await req(devApp, "/api/config/agents", { token: devSess.token });
     expect(getRes.status).toBe(403);
+  });
+});
+
+describe("releases API (Spec 06)", () => {
+  function releaseApp() {
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('ReleaseBot','releasebot@thecollective.com','release','agent',?)", Date.now());
+    db.run("INSERT INTO projects (name, status, deployable, created_at, updated_at) VALUES ('Aircade','in_progress',1,?,?)", Date.now(), Date.now());
+    const { app } = createApp(db, { git: null });
+    return { db, app };
+  }
+  async function releaseSession(app: any) {
+    const res = await req(app, "/api/agent/session", { body: { identity: "releasebot@thecollective.com" } });
+    expect(res.status).toBe(200);
+    return (await res.json()) as { token: string; role: string; capabilities: string[] };
+  }
+
+  it("release role can create a release and the capability is granted", async () => {
+    const { app } = releaseApp();
+    const sess = await releaseSession(app);
+    expect(sess.role).toBe("release");
+    expect(sess.capabilities).toContain("releases.create");
+    expect(sess.capabilities).toContain("releases.deploy");
+
+    const res = await req(app, "/api/releases", { method: "POST", token: sess.token, body: { name: "v1.1", description: "Q3 ship" } });
+    expect(res.status).toBe(201);
+    const rel = await res.json();
+    expect(rel.status).toBe("draft");
+
+    const list = await (await req(app, "/api/releases", { token: sess.token })).json();
+    expect(list).toHaveLength(1);
+  });
+
+  it("assigns an issue to a release via PATCH /api/issues/:id and reports readiness", async () => {
+    const { db, app } = releaseApp();
+    const sess = await releaseSession(app);
+    const rel = await (await req(app, "/api/releases", { method: "POST", token: sess.token, body: { name: "v1.1" } })).json();
+    const issue = createIssue(db, { projectId: 1, title: "Snake game", priority: "high" });
+
+    const patch = await req(app, "/api/issues/" + issue.id, { method: "PATCH", body: { releaseId: rel.id } });
+    expect(patch.status).toBe(200);
+    expect((await patch.json()).release_id).toBe(rel.id);
+
+    const detail = await (await req(app, "/api/releases/" + rel.id, { token: sess.token })).json();
+    expect(detail.issues).toHaveLength(1);
+    expect(detail.readiness.ready).toBe(false);
+    expect(detail.readiness.total).toBe(1);
+  });
+
+  it("deploy endpoint rejects an unready release and accepts a ready one", async () => {
+    const { db, app } = releaseApp();
+    const sess = await releaseSession(app);
+    const rel = await (await req(app, "/api/releases", { method: "POST", token: sess.token, body: { name: "v1.1" } })).json();
+    const issue = createIssue(db, { projectId: 1, title: "Snake game" });
+    await req(app, "/api/issues/" + issue.id, { method: "PATCH", body: { releaseId: rel.id } });
+
+    // not ready -> 409
+    const bad = await req(app, "/api/releases/" + rel.id + "/deploy", { method: "POST", token: sess.token });
+    expect(bad.status).toBe(409);
+
+    // finish the issue -> ready -> deploy succeeds
+    updateIssueStatus(db, issue.id, "done");
+    const ok = await req(app, "/api/releases/" + rel.id + "/deploy", { method: "POST", token: sess.token });
+    expect(ok.status).toBe(200);
+    expect((await ok.json()).status).toBe("deploying");
   });
 });

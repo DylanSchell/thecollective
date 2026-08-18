@@ -130,6 +130,32 @@ List pull requests. *Requires `git.read`.*
 Read the combined CI status of a pull request. *Requires `git.read`.*
 - `prNumber` (number, required)
 
+## Releases (Spec 06) — release role
+
+### `list_releases`
+List releases, optionally filtered by `projectId` / `status`. *Requires `releases.create`.*
+
+### `get_release`
+Get a release with its issues + computed readiness. *Requires `releases.update`.*
+- `releaseId` (number, required)
+
+### `create_release`
+Create a draft release: a named group of issues that ship together. *Requires `releases.create`.*
+- `name` (string, required)
+
+### `update_release`
+Edit a release (name/description/status). Status transitions are lifecycle-validated;
+marking `ready` only succeeds once every issue is done + CI green. *Requires `releases.update`.*
+
+### `assign_issue_to_release`
+Group an issue into a release (`releaseId` null removes it). *Requires `releases.update`.*
+- `issueId`, `releaseId` (required)
+
+### `trigger_deploy`
+Trigger the guarded deploy — readiness-enforced, moves the release to `deploying` for the
+deterministic deploy-runner. *Requires `releases.deploy`.*
+- `releaseId` (number, required)
+
 ## Errors
 
 - Unknown tool: `ERROR: unknown tool "<name>"`

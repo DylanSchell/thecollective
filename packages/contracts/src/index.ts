@@ -34,6 +34,7 @@ export const IssueSchema = z.object({
   id: z.number(), project_id: z.number().nullable(), title: z.string(), description: z.string(),
   status: z.enum(["todo", "in_progress", "review", "deploy", "done"]), priority: z.enum(["low", "medium", "high", "urgent"]),
   assignee_id: z.number().nullable(), labels: z.array(z.string()), due_date: z.number().nullable(),
+  release_id: z.number().nullable(),
   created_at: z.number(), updated_at: z.number(),
 });
 export const CreateIssueInput = z.object({
@@ -49,6 +50,7 @@ export const UpdateIssueInput = z.object({
   priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
   assigneeId: z.number().optional(),
   labels: z.array(z.string()).optional(), dueDate: z.number().nullable().optional(),
+  releaseId: z.number().nullable().optional(),
 });
 export const ReorderIssuesInput = z.object({
   status: z.enum(["todo", "in_progress", "review", "deploy", "done"]),
@@ -72,6 +74,36 @@ export type MessageDto = z.infer<typeof MessageSchema>;
 export type IdeaDto = z.infer<typeof IdeaSchema>;
 export type ProjectDto = z.infer<typeof ProjectSchema>;
 export type IssueDto = z.infer<typeof IssueSchema>;
+
+// ---------- Releases (Spec 06) ----------
+export const ReleaseSchema = z.object({
+  id: z.number(), project_id: z.number().nullable(), name: z.string(), description: z.string(),
+  status: z.enum(["draft", "ready", "deploying", "deployed", "rolled_back"]),
+  created_at: z.number(), deployed_at: z.number().nullable(),
+});
+export const ReleaseReadinessSchema = z.object({
+  releaseId: z.number(), status: z.enum(["draft", "ready", "deploying", "deployed", "rolled_back"]),
+  issues: z.array(IssueSchema),
+  done: z.number(), total: z.number(), allDone: z.boolean(),
+  ciGreen: z.boolean(), ready: z.boolean(),
+});
+export const CreateReleaseInput = z.object({
+  name: z.string().min(1), description: z.string().optional(), projectId: z.number().optional(),
+});
+export const UpdateReleaseInput = z.object({
+  name: z.string().min(1).optional(),
+  description: z.string().optional(),
+  status: z.enum(["draft", "ready", "deploying", "deployed", "rolled_back"]).optional(),
+});
+export const AssignIssueToReleaseInput = z.object({
+  issueId: z.number(), releaseId: z.number().nullable(),
+});
+
+export type ReleaseDto = z.infer<typeof ReleaseSchema>;
+export type ReleaseReadinessDto = z.infer<typeof ReleaseReadinessSchema>;
+
+// Issue schema carries release_id so the board/API can show release grouping.
+export const ReleaseIdPatchSchema = z.object({ releaseId: z.number().nullable() });
 
 export const ChatEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("message.created"), message: MessageSchema, author: z.string() }),

@@ -4,6 +4,7 @@ import { api, type BoardDto } from "./api.js";
 import { Dashboard } from "./Dashboard.js";
 import { Board } from "./Board.js";
 import { Settings } from "./Settings.js";
+import { Releases } from "./Releases.js";
 
 const MENTION_RE = /(@[A-Za-z][A-Za-z0-9_.-]*)/g;
 
@@ -25,7 +26,7 @@ export function App() {
   const [ideaTitle, setIdeaTitle] = useState("");
   const [ideaDesc, setIdeaDesc] = useState("");
   const [board, setBoard] = useState<BoardDto | null>(null);
-  const [view, setView] = useState<"chat" | "board" | "dashboard" | "settings">("dashboard");
+  const [view, setView] = useState<"chat" | "board" | "dashboard" | "settings" | "releases">("dashboard");
   const [unread, setUnread] = useState<Record<number, number>>({});
   const [mentionUnread, setMentionUnread] = useState(false);
 
@@ -86,6 +87,7 @@ export function App() {
         <button onClick={() => setView("board")} style={tabStyle(view === "board")}>Board</button>
         <button onClick={() => setView("dashboard")} style={tabStyle(view === "dashboard")}>Dashboard</button>
         <button onClick={() => setView("settings")} style={tabStyle(view === "settings")}>Settings</button>
+        <button onClick={() => setView("releases")} style={tabStyle(view === "releases")}>Releases</button>
         <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12 }}>
           {(() => {
             const total = Object.values(unread).reduce((a, b) => a + b, 0);
@@ -107,6 +109,8 @@ export function App() {
         <div style={{ flex: 1, minHeight: 0 }}><Board /></div>
       ) : view === "settings" ? (
         <div style={{ flex: 1, minHeight: 0 }}><Settings /></div>
+      ) : view === "releases" ? (
+        <div style={{ flex: 1, minHeight: 0 }}><Releases /></div>
       ) : (
         <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
       <aside style={{ width: 220, borderRight: "1px solid #ddd", padding: 12, background: "#fafafa" }}>

@@ -57,6 +57,11 @@ export const PERSONAS: Record<Role, Persona> = {
     tools: byName(["list_channels", "list_messages", "post_message", "list_projects", "list_issues", "list_board", "create_issue", "update_issue_status", "assign_issue", "list_prs", "get_pr_status"]),
     systemPrompt: roleSystemPrompt("support"),
   },
+  release: {
+    name: "ReleaseBot", role: "release",
+    tools: byName(["list_releases", "create_release", "update_release", "get_release", "assign_issue_to_release", "trigger_deploy", "list_projects", "list_issues", "list_board", "list_channels", "list_messages", "post_message", "list_prs", "get_pr_status"]),
+    systemPrompt: roleSystemPrompt("release"),
+  },
 };
 
 export function getPersona(name: string): Persona {

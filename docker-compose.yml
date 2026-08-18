@@ -167,5 +167,28 @@ services:
       - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy/thecollective:ro
     command: ["node", "/app/apps/workers/dispatcher.mjs"]
 
+  # --- Deterministic deploy-runner (spec 06 §3) ---------------------------
+  # Long-running; NO LLM in the deploy path. Watches releases in 'deploying'
+  # (POST /api/releases/:id/deploy parks them there) and executes the guarded
+  # runbook for the release's project repo, then marks it deployed/rolled_back.
+  # Needs host docker (second socket) + a deploy checkout of the project repos.
+  deploy-runner:
+    build: .
+    image: thecollective:latest
+    container_name: thecollective-deploy-runner
+    profiles: ["deploy-runner"]
+    restart: unless-stopped
+    depends_on: [api]
+    environment:
+      DSH_API: http://api:3000
+      DEPLOY_TICK_MS: ${DEPLOY_TICK_MS:-30000}
+      COLLECTIVE_DEPLOY_DIR: /deploy
+      RUN_DRY: ${DEPLOY_RUN_DRY:-0}
+      DOCKER_HOST: unix:///var/run/docker-host.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker-host.sock
+      - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy:ro
+    command: ["node", "/app/apps/deploy-runner/deploy-runner.mjs"]
+
 volumes:
   collective-data:

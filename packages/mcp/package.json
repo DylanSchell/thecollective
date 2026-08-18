@@ -20,6 +20,7 @@
     "@collective/issues": "workspace:*",
     "@collective/gitops": "workspace:*",
     "@collective/gitproviders": "workspace:*",
+    "@collective/releases": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.5.0"
   },
   "devDependencies": {
