@@ -39,6 +39,9 @@ Copy [deploy/.env.example](../deploy/.env.example) to `.env` at the repo root. D
 compose resolves `${VAR:-default}` from that file. Highlights:
 
 - **Agent scheduler**: `IDENTITIES`, `TICK_MS`, `COOLDOWN_MS`.
+- **Concurrency cap**: `MAX_ACTIVE_AGENTS` — max concurrently active agent sessions
+  (default `1`; the local LLM sustains one generation at a time). Raise only if the
+  model/hardware allows parallel runs.
 - **LLM**: `LLM_BASE_URL` (default `http://host.docker.internal:8080/v1` so the agents
   container can reach a model hosted on the same machine), `LLM_MODEL`, `LLM_API_KEY`.
   Set `STUB_LLM=1` for the stub provider. See [docs/LLM.md](LLM.md).
