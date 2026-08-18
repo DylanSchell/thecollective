@@ -37,9 +37,12 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   const gitWorkspace = opts.git !== undefined ? opts.git : gitOpsFromEnv();
   const webDist = opts.webDist !== undefined ? opts.webDist : (process.env.WEB_DIST || null);
   const sessionTtlMs = opts.sessionTtlMs !== undefined ? opts.sessionTtlMs : Number(process.env.SESSION_TTL_MS || 24 * 3600 * 1000);
-  // Hard cap on concurrently active agent sessions: the local LLM can sustain one
-  // generation at a time, so default 1. Raise MAX_ACTIVE_AGENTS if the model allows.
-  const maxActiveAgents = opts.maxActiveAgents !== undefined ? opts.maxActiveAgents : Number(process.env.MAX_ACTIVE_AGENTS || 1);
+  // Cap on concurrently active agent sessions. llama-swap can multiplex two
+  // slower generations better than it can serialize long agents, and two slots
+  // let a dispatcher worker run alongside the manager/architect scheduler (the
+  // review loop no longer starves behind a single long execution). Tune with
+  // MAX_ACTIVE_AGENTS (default 2).
+  const maxActiveAgents = opts.maxActiveAgents !== undefined ? opts.maxActiveAgents : Number(process.env.MAX_ACTIVE_AGENTS || 2);
   // A session whose agent stopped calling tools (crash, swallowed end-error) must not
   // hold the single slot: idle sessions are pruned after maxAgentIdleMs.
   const maxAgentIdleMs = opts.maxAgentIdleMs !== undefined ? opts.maxAgentIdleMs : Number(process.env.MAX_AGENT_IDLE_MS || 15 * 60 * 1000);
