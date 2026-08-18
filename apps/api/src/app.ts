@@ -176,8 +176,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // housekeeping: drop expired sessions (in-memory + persisted) on every connect
     pruneSessions(now);
     expireStaleSessions(db, sessionTtlMs, now);
-    // concurrency gate: at most maxActiveAgents active agent sessions at once
-    const active = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE status = 'active'")?.n ?? 0;
+    // Concurrency gate: count LIVE sessions (tokens this API process handed out and
+    // has not seen ended), not persisted rows — persisted 'active' rows linger for a
+    // crashed agent until the TTL and would otherwise block new runs for up to 24h.
+    // pruneSessions() above already drops TTL-expired tokens from the map.
+    const active = SESSIONS.size;
     if (active >= maxActiveAgents) {
       return c.json({
         error: "max active agents reached",
