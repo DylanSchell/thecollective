@@ -323,13 +323,14 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "merge_pr",
-    description: "Merge an open pull request (manager: merge reviewed, CI-green PRs).",
+    description: "Merge an open pull request (manager: merge reviewed, CI-green PRs). Pass issueId when the PR closes a Collective issue — the repo is resolved from the issue's project, so the manager does not need to know the repo.",
     inputSchema: {
       type: "object",
       properties: {
         prNumber: { type: "number", description: "Pull request number to merge" },
-        owner: { type: "string", description: "Repo owner (optional; resolved from the git remote/default)" },
-        repo: { type: "string", description: "Repo name (optional; resolved from the git remote/default)" },
+        issueId: { type: "number", description: "Collective issue id the PR closes (resolves owner/repo from the issue's project)" },
+        owner: { type: "string", description: "Repo owner (optional; resolved from the git remote/default or issueId)" },
+        repo: { type: "string", description: "Repo name (optional; resolved from the git remote/default or issueId)" },
       },
       required: ["prNumber"],
       additionalProperties: false,
@@ -337,19 +338,23 @@ export const TOOLS: CollectiveTool[] = [
     async run(args, ctx) {
       assertCan(ctx.actorRole, "git.submit");
       if (!ctx.git) return "ERROR: git host not configured";
-      const pr = await ctx.git.mergePr({ prNumber: Number(args.prNumber), owner: args.owner ? String(args.owner) : undefined, repo: args.repo ? String(args.repo) : undefined });
+      const owner = args.owner ? String(args.owner) : undefined;
+      const repo = args.repo ? String(args.repo) : undefined;
+      const { owner: o2, repo: r2 } = resolveRepoFromIssue(ctx.db, args.issueId ? Number(args.issueId) : undefined);
+      const pr = await ctx.git.mergePr({ prNumber: Number(args.prNumber), owner: owner ?? o2, repo: repo ?? r2 });
       return text({ prNumber: pr.number, prTitle: pr.title, state: pr.state, url: pr.url });
     },
   },
   {
     name: "get_pr_status",
-    description: "Read the combined CI status AND formal review state of a pull request (approval gate).",
+    description: "Read the combined CI status AND formal review state of a pull request (approval gate). Pass issueId to resolve the repo from the issue's project.",
     inputSchema: {
       type: "object",
       properties: {
         prNumber: { type: "number", description: "Pull request number" },
-        owner: { type: "string", description: "Repo owner (optional; resolved from the git remote/default)" },
-        repo: { type: "string", description: "Repo name (optional; resolved from the git remote/default)" },
+        issueId: { type: "number", description: "Collective issue id (resolves owner/repo from the issue's project)" },
+        owner: { type: "string", description: "Repo owner (optional; resolved from the git remote/default or issueId)" },
+        repo: { type: "string", description: "Repo name (optional; resolved from the git remote/default or issueId)" },
       },
       required: ["prNumber"],
       additionalProperties: false,
@@ -357,25 +362,29 @@ export const TOOLS: CollectiveTool[] = [
     async run(args, ctx) {
       assertCan(ctx.actorRole, "git.read");
       if (!ctx.git) return "ERROR: git host not configured";
+      const owner = args.owner ? String(args.owner) : undefined;
+      const repo = args.repo ? String(args.repo) : undefined;
+      const { owner: o2, repo: r2 } = resolveRepoFromIssue(ctx.db, args.issueId ? Number(args.issueId) : undefined);
       const st = await ctx.git.getPrStatus({
         prNumber: Number(args.prNumber),
-        owner: args.owner ? String(args.owner) : undefined,
-        repo: args.repo ? String(args.repo) : undefined,
+        owner: owner ?? o2,
+        repo: repo ?? r2,
       });
       return text({ state: st.state, statuses: st.statuses, reviewState: st.reviewState, approvedBy: st.approvedBy });
     },
   },
   {
     name: "review_pr",
-    description: "Submit a formal review on a pull request (architect). Event APPROVED or REQUEST_CHANGES; this is the approval gate the manager checks before merging.",
+    description: "Submit a formal review on a pull request (architect). Event APPROVED or REQUEST_CHANGES; this is the approval gate the manager checks before merging. Pass issueId to resolve the repo from the issue's project.",
     inputSchema: {
       type: "object",
       properties: {
         prNumber: { type: "number", description: "Pull request number" },
+        issueId: { type: "number", description: "Collective issue id (resolves owner/repo from the issue's project)" },
         event: { type: "string", enum: ["APPROVED", "REQUEST_CHANGES", "COMMENT"], description: "Review verdict: APPROVED / REQUEST_CHANGES / COMMENT" },
         body: { type: "string", description: "Review summary (optional)" },
-        owner: { type: "string", description: "Repo owner (optional; resolved from the git remote/default)" },
-        repo: { type: "string", description: "Repo name (optional; resolved from the git remote/default)" },
+        owner: { type: "string", description: "Repo owner (optional; resolved from the git remote/default or issueId)" },
+        repo: { type: "string", description: "Repo name (optional; resolved from the git remote/default or issueId)" },
       },
       required: ["prNumber", "event"],
       additionalProperties: false,
@@ -383,12 +392,15 @@ export const TOOLS: CollectiveTool[] = [
     async run(args, ctx) {
       assertCan(ctx.actorRole, "git.review");
       if (!ctx.git) return "ERROR: git host not configured";
+      const owner = args.owner ? String(args.owner) : undefined;
+      const repo = args.repo ? String(args.repo) : undefined;
+      const { owner: o2, repo: r2 } = resolveRepoFromIssue(ctx.db, args.issueId ? Number(args.issueId) : undefined);
       const rv = await ctx.git.reviewPr({
         prNumber: Number(args.prNumber),
         event: args.event as "APPROVED" | "REQUEST_CHANGES" | "COMMENT",
         body: args.body ? String(args.body) : undefined,
-        owner: args.owner ? String(args.owner) : undefined,
-        repo: args.repo ? String(args.repo) : undefined,
+        owner: owner ?? o2,
+        repo: repo ?? r2,
       });
       return text({ prNumber: Number(args.prNumber), reviewId: rv.id, state: rv.state, user: rv.user });
     },
@@ -396,6 +408,23 @@ export const TOOLS: CollectiveTool[] = [
 ];
 
 export const TOOL_MAP: Record<string, CollectiveTool> = Object.fromEntries(TOOLS.map((t) => [t.name, t]));
+
+/**
+ * Resolve owner/repo for a PR-related tool from a Collective issue: the issue's
+ * project carries git_repo (e.g. "thecollective/aircade"). Lets the manager and
+ * architect act on PRs without knowing the repo — the work item's issue id is
+ * enough. Returns empty when no issueId or the issue has no project repo.
+ */
+function resolveRepoFromIssue(db: Db, issueId?: number): { owner: string | undefined; repo: string | undefined } {
+  if (!issueId) return { owner: undefined, repo: undefined };
+  const row = db.get<{ git_repo: string | null }>(
+    "SELECT p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.id = ? AND p.git_repo IS NOT NULL",
+    issueId,
+  );
+  if (!row?.git_repo) return { owner: undefined, repo: undefined };
+  const [owner, repo] = row.git_repo.split("/", 2);
+  return { owner, repo: repo ?? undefined };
+}
 
 /** Programmatic dispatch used by the internal agent runtime (framework-agnostic). */
 export async function callTool(name: string, args: Record<string, unknown>, ctx: ToolCtx): Promise<string> {
