@@ -232,6 +232,9 @@ describe("harness standard cycle (integration)", () => {
     const rows = res.pending;
     const devonRow = rows.find((r: any) => r.identity === "devon@thecollective.com");
     expect(devonRow.work).toBe(2); // seeded issue + assigned task
+    // each row carries the resolved endpoint + busy flag for the dispatcher
+    expect(typeof devonRow.endpoint).toBe("string");
+    expect(typeof devonRow.endpointBusy).toBe("boolean");
     // manager is scheduler-driven and excluded
     const managerRow = rows.find((r: any) => r.identity === "managerbot@thecollective.com");
     expect(managerRow).toBeUndefined();

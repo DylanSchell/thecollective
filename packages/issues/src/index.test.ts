@@ -61,6 +61,15 @@ describe("issues", () => {
     expect(cleared?.due_date).toBeNull();
   });
 
+  it("updateIssue can edit title and description", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "Old title", description: "use port 8082" });
+    const edited = updateIssue(db, i.id, { title: "New title", description: "use port 8084" });
+    expect(edited?.title).toBe("New title");
+    expect(edited?.description).toBe("use port 8084");
+    expect(getIssue(db, i.id)?.description).toBe("use port 8084");
+  });
+
   it("board filters propagate to columns", () => {
     const db = seed();
     createIssue(db, { title: "H1", priority: "high" });
