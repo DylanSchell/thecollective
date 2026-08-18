@@ -36,6 +36,11 @@ export function createProject(
     opts.name, opts.description ?? "", opts.ownerId ?? null, opts.ideaId ?? null,
     opts.gitHost ?? null, opts.gitRepo ?? null, now, now,
   );
+  // Seeding an idea into a project consumes it: an idea that is already turned
+  // into a project must not stay in the manager's pending queue ("open") forever.
+  if (opts.ideaId != null) {
+    db.run("UPDATE ideas SET status = 'seeded' WHERE id = ? AND status = 'open'", opts.ideaId);
+  }
   return db.get<Project>("SELECT * FROM projects WHERE id = ?", lastInsertRowid)!;
 }
 
@@ -75,15 +80,21 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
   const ideas = listIdeas(db);
   switch (role) {
     case "manager": {
-      const seeds = ideas.filter((i) => i.status === "open").map((i): WorkItem => ({
-        kind: "idea", id: i.id, title: i.title, hint: "Open idea: accept it, seed a project (create_project), and provision its git repo (create_repo on the new project).",
+      // Only truly unseeded open ideas are pending; an idea already turned into a
+      // project (create_project set it to 'seeded') must not nag the manager forever.
+      const seededIds = new Set(projects.filter((p) => p.idea_id != null).map((p) => p.idea_id as number));
+      const seeds = ideas.filter((i) => i.status === "open" && !seededIds.has(i.id)).map((i): WorkItem => ({
+        kind: "idea", id: i.id, title: i.title, hint: "Open idea: seed it into a project (create_project) and provision its git repo (create_repo on the new project).",
       }));
       // The manager's coordination job: detect work stuck in review and dispatch it.
       return [...seeds, ...reviewItems(db)];
     }
     case "architect": {
-      const specs = ideas.filter((i) => i.status === "accepted").map((i): WorkItem => ({
-        kind: "idea", id: i.id, title: i.title, hint: "Accepted idea: flesh it out into a spec.",
+      // Architect specs ideas that have NOT been seeded into a project yet
+      // (seeding consumes the idea — createProject sets it to 'seeded').
+      const seededIds = new Set(projects.filter((p) => p.idea_id != null).map((p) => p.idea_id as number));
+      const specs = ideas.filter((i) => !seededIds.has(i.id) && i.status !== "seeded").map((i): WorkItem => ({
+        kind: "idea", id: i.id, title: i.title, hint: "Idea: flesh it out into a spec (or, if unseeded, the manager may seed it into a project first).",
       }));
       const ideaStage = projects.filter((p) => p.status === "idea").map((p): WorkItem => ({
         kind: "project", id: p.id, title: p.name, hint: "Idea-stage project: write the specification.",

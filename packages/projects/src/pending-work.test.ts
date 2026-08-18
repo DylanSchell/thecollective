@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
-import { getPendingWork } from "./index.js";
+import { getPendingWork, createProject } from "./index.js";
 
 function makeDb(): Db {
   const db = openDb(":memory:");
@@ -24,9 +24,20 @@ describe("getPendingWork role-matched queue", () => {
     const w = getPendingWork(db, "manager");
     expect(w.map((i) => i.kind + ":" + i.title)).toEqual(["idea:idea-open"]);
   });
-  it("architect sees accepted ideas and idea-stage projects", () => {
+  it("architect sees unseeded ideas (open or accepted) and idea-stage projects", () => {
     const w = getPendingWork(db, "architect");
-    expect(w.map((i) => i.kind + ":" + i.title).sort()).toEqual(["idea:idea-accepted", "project:proj-idea"]);
+    expect(w.map((i) => i.kind + ":" + i.title).sort()).toEqual(["idea:idea-accepted", "idea:idea-open", "project:proj-idea"]);
+  });
+
+  it("seeded ideas leave both the manager and architect queues", () => {
+    // seed a project linked to idea-open: createProject marks the idea 'seeded'
+    const ideaId = db.get<{ id: number }>("SELECT id FROM ideas WHERE status='open'")!.id;
+    createProject(db, { name: "from-open-idea", ideaId });
+    const mgr = getPendingWork(db, "manager");
+    expect(mgr.some((i) => i.kind === "idea" && i.id === ideaId)).toBe(false);
+    const arch = getPendingWork(db, "architect");
+    expect(arch.some((i) => i.kind === "idea" && i.id === ideaId)).toBe(false);
+    expect(db.get<{ status: string }>("SELECT status FROM ideas WHERE id=?", ideaId)?.status).toBe("seeded");
   });
   it("developer sees todo and in_progress issues", () => {
     const w = getPendingWork(db, "developer");
