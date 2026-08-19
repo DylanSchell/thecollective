@@ -244,11 +244,15 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
     }
     case "support": {
       // Triage queue: recent messages in the #support channel (human/agent reports).
+      // Excludes the support agent's OWN reports (it must not triage its own
+      // output) and threads that already have a reply (handled) so the queue drains.
       const rows = db.query<{ id: number; body: string; author: string; created_at: number }>(
         `SELECT m.id, m.body, u.name AS author, m.created_at FROM messages m
          JOIN channels c ON c.id = m.channel_id
          JOIN users u ON u.id = m.author_id
          WHERE c.name = 'support' AND m.thread_root_id IS NULL
+           AND u.role != 'support'
+           AND NOT EXISTS (SELECT 1 FROM messages r WHERE r.thread_root_id = m.id)
          ORDER BY m.created_at DESC LIMIT 20`,
       );
       return rows.map((r): WorkItem => {
