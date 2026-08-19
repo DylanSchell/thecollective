@@ -92,12 +92,13 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "update_project",
-    description: "Edit a project: mark it deployable (has a Dockerfile / ships as a container or site) so merged work goes to the deploy lane, or clear it.",
+    description: "Edit a project: mark it deployable (has a Dockerfile / ships as a container or site) so merged work goes to the deploy lane, or clear it; advance a project's lifecycle stage (idea -> spec -> in_progress -> shipped).",
     inputSchema: {
       type: "object",
       properties: {
         projectId: { type: "number", description: "Id of the project to edit" },
         deployable: { type: "boolean", description: "Whether this project deploys (Dockerfile/site). Only deployable projects get merged work parked in the deploy lane." },
+        status: { type: "string", enum: ["idea", "spec", "in_progress", "shipped"], description: "Lifecycle stage (idea -> spec -> in_progress -> shipped)" },
         name: { type: "string", description: "New project name (optional)" },
         description: { type: "string", description: "New description (optional)" },
       },
@@ -105,11 +106,12 @@ export const TOOLS: CollectiveTool[] = [
       additionalProperties: false,
     },
     async run(args, ctx) {
-      assertCan(ctx.actorRole, "projects.create");
+      assertCan(ctx.actorRole, "projects.update");
       const out = projects.updateProject(ctx.db, Number(args.projectId), {
         name: args.name !== undefined ? String(args.name) : undefined,
         description: args.description !== undefined ? String(args.description) : undefined,
         deployable: args.deployable !== undefined ? Boolean(args.deployable) : undefined,
+        status: args.status !== undefined ? String(args.status) as any : undefined,
       });
       return text(out ?? "not found");
     },

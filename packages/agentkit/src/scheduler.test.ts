@@ -20,7 +20,7 @@ function fakeFetch(routes: Record<string, any>): void {
     if (u.endsWith("/api/agent/session") && method === "POST") payload = session;
     else if (u.endsWith("/api/agent/inbox")) payload = inbox;
     else if (u.endsWith("/api/agent/work")) payload = routes.work ?? work;
-    else if (u.endsWith("/api/agent/work/peek") && method === "POST") payload = routes.peek ?? routes.work ?? work;
+    else if (u.endsWith("/api/agent/work/peek") && method === "POST") payload = routes.peek ?? { items: routes.work ?? work, fp: "fp" };
     else if (u.endsWith("/api/agent/tool")) payload = { result: routes.toolResult ?? "ok" };
     else if (u.endsWith("/api/agent/session/end")) payload = { ok: true };
     if (payload === null) throw new Error("unmocked " + method + " " + u);
@@ -47,7 +47,7 @@ describe("ContinuousAgentScheduler", () => {
       const u = String(url);
       calls.push(u);
       const method = (init?.method ?? "GET") as string;
-      if (u.endsWith("/api/agent/work/peek") && method === "POST") return { ok: true, json: async () => [] } as any;
+      if (u.endsWith("/api/agent/work/peek") && method === "POST") return { ok: true, json: async () => ({ items: [], fp: "fp" }) } as any;
       if (u.endsWith("/api/agent/session") && method === "POST") return { ok: true, json: async () => session } as any;
       throw new Error("unexpected call " + method + " " + u);
     });
@@ -60,6 +60,35 @@ describe("ContinuousAgentScheduler", () => {
     expect(report.runs[0].skipped).toBe("no-work");
     // deterministic gate: only the peek was called, NO session was opened
     expect(calls.every((u) => u.endsWith("/api/agent/work/peek"))).toBe(true);
+  });
+
+  it("skips an unchanged non-empty queue (no-change) without an LLM session", async () => {
+    fakeFetch({});
+    const s = new ContinuousAgentScheduler({
+      apiBase: "http://x", llm: new StubProvider(),
+      identities: ["devon@thecollective.com"], tickMs: 1000, cooldownMs: 0,
+    });
+    const first = await s.tick();
+    expect(first.runs[0].acted).toBe(true); // first peek: no baseline -> act
+    const second = await s.tick();
+    expect(second.runs[0].acted).toBe(false); // same fingerprint -> no session
+    expect(second.runs[0].skipped).toBe("no-change");
+  });
+
+  it("re-checks an unchanged non-empty queue once the force-check window elapses", async () => {
+    fakeFetch({});
+    const s = new ContinuousAgentScheduler({
+      apiBase: "http://x", llm: new StubProvider(),
+      identities: ["devon@thecollective.com"], tickMs: 1000, cooldownMs: 0, forceCheckMs: 50,
+    });
+    const first = await s.tick();
+    expect(first.runs[0].acted).toBe(true);
+    const within = await s.tick(); // fingerprint unchanged + window not elapsed -> skip
+    expect(within.runs[0].acted).toBe(false);
+    expect(within.runs[0].skipped).toBe("no-change");
+    await new Promise((r) => setTimeout(r, 60)); // let the force-check window elapse
+    const after = await s.tick();
+    expect(after.runs[0].acted).toBe(true); // force re-check despite same fp
   });
 
   it("respects cooldown after a successful run", async () => {

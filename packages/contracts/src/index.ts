@@ -70,6 +70,7 @@ export const UpdateProjectInput = z.object({
   gitHost: z.string().nullable().optional(), gitRepo: z.string().nullable().optional(),
   deployable: z.boolean().optional(),
   deployPort: z.number().nullable().optional(),
+  status: z.enum(["idea", "spec", "in_progress", "shipped"]).optional(),
 });
 
 export type ChannelDto = z.infer<typeof ChannelSchema>;

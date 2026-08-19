@@ -5,6 +5,7 @@ export type Capability =
   | "ideas.seed"        // management: seed new ideas
   | "ideas.flesh"       // architect: expand an idea into a spec
   | "projects.create"
+  | "projects.update"   // manager/architect: edit project fields incl. lifecycle stage
   | "projects.assign"   // management/team-lead: assign agents to projects
   | "projects.list"
   | "chat.read"
@@ -24,9 +25,9 @@ export type Capability =
   | "releases.deploy"; // release role: trigger the guarded deploy-runner
 
 export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
-  manager:        ["ideas.seed", "projects.create", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.create", "issues.assign", "issues.update", "config.manage", "git.read", "git.submit"],
+  manager:        ["ideas.seed", "projects.create", "projects.update", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.create", "issues.assign", "issues.update", "config.manage", "git.read", "git.submit"],
   "team-lead":    ["projects.list", "tasks.assign", "issues.create", "issues.assign", "chat.read", "chat.post"],
-  architect:      ["ideas.flesh", "projects.list", "chat.read", "chat.post", "docs.write", "issues.create", "issues.update", "issues.assign", "git.read", "git.review"],
+  architect:      ["ideas.flesh", "projects.update", "projects.list", "chat.read", "chat.post", "docs.write", "issues.create", "issues.update", "issues.assign", "git.read", "git.review"],
   developer:      ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "git.read", "git.submit"],
   // Intern-level execution role on the secondary LLM endpoint. Same shape as a
   // developer (it must push PRs to go through review), but no ideas.seed / deploy

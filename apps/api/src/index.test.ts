@@ -296,8 +296,11 @@ describe("harness standard cycle (integration)", () => {
     const { app } = createApp(db, { git: null });
     const peek = await (await req(app, "/api/agent/work/peek", { body: { identity: "devon@thecollective.com" } })).json();
     // devon is a developer: sees todo/in_progress issues (the seeded one is todo+unassigned)
-    expect(Array.isArray(peek)).toBe(true);
-    expect(peek.length).toBeGreaterThan(0);
+    expect(Array.isArray(peek.items)).toBe(true);
+    expect(peek.items.length).toBeGreaterThan(0);
+    // the change fingerprint is present so the scheduler can skip unchanged queues
+    expect(typeof peek.fp).toBe("string");
+    expect(peek.fp.length).toBeGreaterThan(0);
     // peek must NOT create a session row
     const sessions = await (await req(app, "/api/sessions?limit=50")).json();
     expect(sessions).toEqual([]);
