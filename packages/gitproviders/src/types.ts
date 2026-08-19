@@ -15,6 +15,10 @@ export interface PullRequest {
   body?: string;
   url: string;
   state: string;
+  /** True when the PR has been merged. Hosts differ on `state` after a merge
+   * (github: "merged"; forgejo: "closed" + merged=true), so callers MUST
+   * check this flag, never `state === "merged"`. */
+  merged?: boolean;
   head: string;
   base: string;
   headSha?: string;
@@ -51,6 +55,8 @@ export interface GitHostProvider {
   openPr(owner: string, repo: string, opts: OpenPrOptions): Promise<PullRequest>;
   /** List pull requests for a repo, optionally filtered by state. */
   listPrs(owner: string, repo: string, opts?: { state?: "open" | "closed" | "all" }): Promise<PullRequest[]>;
+  /** Fetch a single pull request (state + merged flag). */
+  getPr(owner: string, repo: string, prNumber: number): Promise<PullRequest>;
   /** Combined CI status for the head commit of a pull request. */
   getPrStatus(owner: string, repo: string, prNumber: number): Promise<CommitStatus>;
   /** Merge an open pull request (returns the merged PR). */

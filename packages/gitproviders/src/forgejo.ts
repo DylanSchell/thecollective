@@ -98,11 +98,11 @@ export class ForgejoProvider implements GitHostProvider {
     return this.getPr(owner, repo, prNumber);
   }
 
-  private async getPr(owner: string, repo: string, prNumber: number): Promise<PullRequest> {
+  async getPr(owner: string, repo: string, prNumber: number): Promise<PullRequest> {
     const data = await request(`${this.base}/api/v1/repos/${owner}/${repo}/pulls/${prNumber}`, this.cfg.token);
     return {
       number: data.number, title: data.title, body: data.body,
-      url: data.html_url, state: data.state,
+      url: data.html_url, state: data.state, merged: data.merged === true,
       head: data.head?.ref ?? "", base: data.base?.ref ?? "",
       headSha: data.head?.sha, draft: data.draft,
     };

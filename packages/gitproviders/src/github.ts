@@ -17,6 +17,16 @@ export class GitHubProvider implements GitHostProvider {
     return this.cfg.defaultOwner ?? "user";
   }
 
+  async getPr(owner: string, repo: string, prNumber: number): Promise<PullRequest> {
+    const data = await request(`${BASE}/repos/${owner}/${repo}/pulls/${prNumber}`, this.cfg.token);
+    return {
+      number: data.number, title: data.title, body: data.body,
+      url: data.html_url, state: data.state, merged: data.merged === true,
+      head: data.head?.ref ?? "", base: data.base?.ref ?? "",
+      headSha: data.head?.sha, draft: data.draft,
+    };
+  }
+
   async createRepo(opts: { name: string; description?: string; private?: boolean }): Promise<GitRepo> {
     const data = await request(`${BASE}/user/repos`, this.cfg.token, {
       method: "POST",
@@ -74,7 +84,7 @@ export class GitHubProvider implements GitHostProvider {
     });
     return {
       number: data.number ?? prNumber, title: data.title ?? "", body: data.body,
-      url: data.html_url ?? "", state: "merged",
+      url: data.html_url ?? "", state: "merged", merged: true,
       head: data.head?.ref ?? "", base: data.base?.ref ?? "",
       headSha: data.head?.sha ?? data.sha,
     };

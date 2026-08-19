@@ -123,8 +123,9 @@ describe("deterministic pr_number back-link + merge resolution", () => {
   }
 
   const fakeGit = {
-    openPr: async () => ({ number: 42, state: "open", title: "PR", url: "u", head: "feat/x" }),
-    mergePr: async () => ({ number: 42, state: "merged", title: "PR", url: "u" }),
+    openPr: async () => ({ number: 42, state: "open", merged: false, title: "PR", url: "u", head: "feat/x" }),
+    // forgejo semantics: a merged PR reports state "closed" + merged=true
+    mergePr: async () => ({ number: 42, state: "closed", merged: true, title: "PR", url: "u" }),
   };
   const mgrCtx = (db: any) => ({ db, actorId: 1, actorRole: "manager" as const, git: fakeGit as any });
 

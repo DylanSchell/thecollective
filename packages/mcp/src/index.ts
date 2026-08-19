@@ -443,13 +443,16 @@ export const TOOLS: CollectiveTool[] = [
         args.issueId !== undefined
           ? Number(args.issueId)
           : (ctx.db.get<{ id: number }>(
-              "SELECT id FROM issues WHERE pr_number = ? AND status != 'done' AND (pr_repo IS NULL OR pr_repo = '' OR ? IS NULL OR pr_repo = ?) ORDER BY id DESC LIMIT 1",
+              "SELECT id FROM issues WHERE pr_number = ? AND status != 'done' AND (pr_repo IS NULL OR pr_repo = '' OR ? IS NULL OR pr_repo = ? OR pr_repo LIKE '%/' || ?) ORDER BY id DESC LIMIT 1",
               Number(args.prNumber),
+              repoHint,
               repoHint,
               repoHint,
             )?.id ?? undefined);
       let routed: { status: string; assigneeId: number | null } | null = null;
-      if (resolvedId !== undefined && pr.state === "merged") {
+      // Hosts differ on post-merge state (github: "merged"; forgejo: "closed" +
+      // merged=true) — trust the merged flag, never `state === "merged"`.
+      if (resolvedId !== undefined && (pr.merged === true || pr.state === "merged")) {
         const iid = resolvedId;
         const proj = ctx.db.get<{ deployable: number }>(
           "SELECT p.deployable FROM projects p JOIN issues i ON i.project_id = p.id WHERE i.id = ?",
