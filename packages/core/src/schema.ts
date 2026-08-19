@@ -136,6 +136,13 @@ export const SCHEMA_SQL = [
     synced_at INTEGER NOT NULL,
     UNIQUE(owner, repo, forgejo_number)
   )`,
+  `CREATE TABLE IF NOT EXISTS unassigned_tracker (
+    issue_id INTEGER PRIMARY KEY,
+    cycles INTEGER NOT NULL DEFAULT 0,
+    first_seen_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    escalated INTEGER NOT NULL DEFAULT 0
+  )`,
 ];
 
 /**
@@ -187,5 +194,12 @@ export const MIGRATION_SQL = [
     deploy_lane INTEGER NOT NULL DEFAULT 0,
     synced_at INTEGER NOT NULL,
     UNIQUE(owner, repo, forgejo_number)
+  )`,
+  `CREATE TABLE IF NOT EXISTS unassigned_tracker (
+    issue_id INTEGER PRIMARY KEY,
+    cycles INTEGER NOT NULL DEFAULT 0,
+    first_seen_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    escalated INTEGER NOT NULL DEFAULT 0
   )`,
 ];

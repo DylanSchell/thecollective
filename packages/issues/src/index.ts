@@ -190,6 +190,14 @@ export {
   type MergeAttemptRow,
 } from "./merge-tracking.js";
 
+export {
+  UNASSIGNED_THRESHOLD,
+  getUnassignedTrack,
+  clearUnassignedTrack,
+  tickUnassigned,
+  type UnassignedTrackRow,
+} from "./unassigned-tracking.js";
+
 export interface BoardColumn { status: IssueStatus; title: string; issues: Issue[]; }
 export interface Board {
   projectId: number | null;
