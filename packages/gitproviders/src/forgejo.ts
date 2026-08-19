@@ -1,5 +1,5 @@
 import { request } from "./http.js";
-import type { CommitStatus, GitHostConfig, GitRepo, GitHostProvider, OpenPrOptions, PullRequest } from "./types.js";
+import type { CommitStatus, ForgejoIssue, GitHostConfig, GitRepo, GitHostProvider, IssueCreateOptions, IssueEditOptions, OpenPrOptions, PullRequest } from "./types.js";
 
 /** Forgejo and Gitea share the same REST API. */
 export class ForgejoProvider implements GitHostProvider {
@@ -153,5 +153,94 @@ export class ForgejoProvider implements GitHostProvider {
       state: data.state ?? event,
       user: data.user?.login ?? data.user?.username ?? "",
     };
+  }
+
+  // --- Issues (canonical work store, Spec 07) -------------------------------
+
+  /**
+   * Map a raw Forgejo/Gitea issue payload to the canonical ForgejoIssue shape
+   * the mirror consumes. Forgejo uses ISO-8601 timestamps and a "YYYY-MM-DD"
+   * due_date string; we normalize everything to ms-since-epoch (or null).
+   */
+  private toIssue(raw: any): ForgejoIssue {
+    return {
+      number: raw.number,
+      title: raw.title,
+      body: raw.body ?? "",
+      state: raw.state === "closed" ? "closed" : "open",
+      labels: (raw.labels ?? []).map((l: any) => l.name).filter((x: any): x is string => typeof x === "string"),
+      assignees: (raw.assignees ?? []).map((a: any) => a.login ?? a.username).filter((x: any): x is string => typeof x === "string"),
+      dueDate: raw.due_date ? Date.parse(raw.due_date + "T00:00:00Z") || null : null,
+      milestoneId: raw.milestone?.id ?? null,
+      milestoneTitle: raw.milestone?.title ?? null,
+      comments: raw.comments ?? 0,
+      htmlUrl: raw.html_url ?? "",
+      createdAt: raw.created_at ? Date.parse(raw.created_at) : Date.now(),
+      updatedAt: raw.updated_at ? Date.parse(raw.updated_at) : Date.now(),
+    };
+  }
+
+  /** List issues, optionally filtered by state and incrementally since a time. */
+  async listIssues(owner: string, repo: string, opts: { state?: "open" | "closed" | "all"; since?: string | number; limit?: number } = {}): Promise<ForgejoIssue[]> {
+    const state = opts.state ?? "open";
+    const limit = opts.limit ?? 100;
+    const params = new URLSearchParams({ state, limit: String(limit), page: "1" });
+    if (opts.since != null) {
+      // Forgejo accepts an RFC-3339 timestamp for the `since` filter.
+      const t = typeof opts.since === "number" ? new Date(opts.since).toISOString() : opts.since;
+      params.set("since", t);
+    }
+    const data = await request(`${this.repoPath(owner, repo)}/issues?${params.toString()}`, this.cfg.token);
+    return (Array.isArray(data) ? data : []).map((i: any) => this.toIssue(i));
+  }
+
+  /** Fetch a single issue by its index (number) within the repo. */
+  async getIssue(owner: string, repo: string, index: number): Promise<ForgejoIssue | undefined> {
+    const data = await request(`${this.repoPath(owner, repo)}/issues/${index}`, this.cfg.token);
+    return data ? this.toIssue(data) : undefined;
+  }
+
+  /** Create a Forgejo issue; sets labels/deadline when provided (write-through). */
+  async createIssue(owner: string, repo: string, opts: IssueCreateOptions): Promise<ForgejoIssue> {
+    const body: Record<string, unknown> = { title: opts.title, body: opts.body ?? "" };
+    if (opts.assignees?.length) body.assignees = opts.assignees;
+    if (opts.labels?.length) body.labels = opts.labels;
+    const data = await request(`${this.repoPath(owner, repo)}/issues`, this.cfg.token, { method: "POST", body: JSON.stringify(body) });
+    const issue = this.toIssue(data);
+    if (opts.dueDate != null) {
+      await this.setIssueDeadline(owner, repo, issue.number, opts.dueDate);
+    }
+    return (await this.getIssue(owner, repo, issue.number)) ?? issue;
+  }
+
+  /** Edit an issue's title/body/state (write-through). */
+  async editIssue(owner: string, repo: string, index: number, opts: IssueEditOptions): Promise<ForgejoIssue> {
+    const body: Record<string, unknown> = {};
+    if (opts.title !== undefined) body.title = opts.title;
+    if (opts.body !== undefined) body.body = opts.body;
+    if (opts.state !== undefined) body.state = opts.state;
+    await request(`${this.repoPath(owner, repo)}/issues/${index}`, this.cfg.token, { method: "PATCH", body: JSON.stringify(body) });
+    return (await this.getIssue(owner, repo, index))!;
+  }
+
+  /** Set an issue's labels to the given names (replaces the full set). */
+  async setIssueLabels(owner: string, repo: string, index: number, labels: string[]): Promise<ForgejoIssue> {
+    await request(`${this.repoPath(owner, repo)}/issues/${index}/labels`, this.cfg.token, {
+      method: "PUT",
+      body: JSON.stringify({ labels }),
+    });
+    return (await this.getIssue(owner, repo, index))!;
+  }
+
+  /** Set (or clear with null) an issue's due date via the deadline endpoint. */
+  async setIssueDeadline(owner: string, repo: string, index: number, dueDate: number | null): Promise<ForgejoIssue> {
+    const body = dueDate == null
+      ? { due_date: "" }
+      : { due_date: new Date(dueDate).toISOString().slice(0, 10) };
+    await request(`${this.repoPath(owner, repo)}/issues/${index}/deadline`, this.cfg.token, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return (await this.getIssue(owner, repo, index))!;
   }
 }
