@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api, type AgentConfigDto, type AgentConfigPatchRow } from "./api.js";
 
-const ROLES = ["manager", "team-lead", "architect", "developer", "marketing", "documentation", "devops", "support"];
+const ROLES = ["manager", "team-lead", "architect", "developer", "junior", "marketing", "documentation", "devops", "support", "release"];
 const GLOBAL = "*";
 
 const label: CSSProperties = { fontSize: 12, color: "#666", fontWeight: 600, display: "block", marginBottom: 4 };
