@@ -208,8 +208,10 @@ async function scheduleReleases() {
       }
       continue;
     }
-    // Find-or-create the project's open (draft/ready) release.
-    let rel = releases.find((r) => r.project_id === projectId && (r.status === "draft" || r.status === "ready"));
+    // Find-or-create the project's reusable release: any that has not been
+    // deployed yet (draft/ready/rolled_back) — a rolled-back release can be
+    // re-targeted instead of creating a fresh duplicate every tick.
+    let rel = releases.find((r) => r.project_id === projectId && r.status !== "deployed");
     if (!rel) {
       const name = project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + new Date().toISOString().slice(0, 10);
       console.log("[deploy-runner] auto-creating release \"" + name + "\" for " + project.name);
@@ -222,14 +224,18 @@ async function scheduleReleases() {
       rel = await created.json();
       releases = await j("/api/releases");
     }
-    // Assign each deploy-lane issue to this release (unless a human moved it elsewhere).
+    // Assign each deploy-lane issue to this release. An issue placed in a release
+    // of a DIFFERENT project is a genuine human override — leave it. An issue in
+    // this project's release is fine (we may just be re-confirming / moving it
+    // onto the reusable release).
+    const thisProjectsReleaseIds = new Set(releases.filter((r) => r.project_id === projectId).map((r) => r.id));
     for (const i of laneIssues) {
       const placed = issues.find((x) => x.id === i.id);
-      if (placed && placed.release_id != null && placed.release_id !== rel.id) {
-        console.log("[deploy-runner] issue #" + i.id + " already in release #" + placed.release_id + " — leaving (human override)");
+      if (placed && placed.release_id != null && !thisProjectsReleaseIds.has(placed.release_id)) {
+        console.log("[deploy-runner] issue #" + i.id + " in release #" + placed.release_id + " (other project) — human override, leaving");
         continue;
       }
-      if (placed && placed.release_id !== rel.id) {
+      if (!placed || placed.release_id !== rel.id) {
         await patch("/api/issues/" + i.id, { releaseId: rel.id });
         console.log("[deploy-runner] issue #" + i.id + " -> release #" + rel.id);
       }
@@ -237,7 +243,7 @@ async function scheduleReleases() {
     // Promote when ready (all merged + CI green assumed) and auto-trigger deploy.
     const detail = await j("/api/releases/" + rel.id);
     let relFresh = rel;
-    if (detail.readiness.ready && relFresh.status === "draft") {
+    if (detail.readiness.ready && (relFresh.status === "draft" || relFresh.status === "rolled_back")) {
       console.log("[deploy-runner] release #" + rel.id + " ready — promoting + deploying");
       await patch("/api/releases/" + rel.id, { status: "ready" });
       relFresh = await j("/api/releases/" + rel.id);
