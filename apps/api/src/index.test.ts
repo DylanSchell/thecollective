@@ -552,6 +552,21 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     expect(devonRow.issueId).toBe(issue.id);
   });
 
+  it("reconciliation routes a review item whose PR is already merged (missed routing window)", async () => {
+    const { db, devon } = seedDb();
+    db.run("INSERT INTO projects (name, git_repo, deployable, created_at, updated_at) VALUES ('The Collective','dylan/thecollective',1,?,?)", Date.now(), Date.now());
+    const proj = db.get<{ id: number }>("SELECT id FROM projects ORDER BY id DESC LIMIT 1")!.id;
+    const issue = createIssue(db, { title: "merged but never routed", projectId: proj, assigneeId: devon });
+    db.run("UPDATE issues SET status='review', pr_number=55, pr_repo='dylan/thecollective' WHERE id=?", issue.id);
+    const fakeGit = {
+      getPr: async () => ({ number: 55, state: "closed", merged: true, title: "x", url: "u", head: "b", base: "main" }),
+    };
+    const { app } = createApp(db, { git: fakeGit as any });
+    await req(app, "/api/dispatch/pending");
+    const row = db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!;
+    expect(row.status).toBe("deploy");
+  });
+
   it("recovery sweep returns a stale claim to todo for reprocessing", async () => {
     const { db, devon } = seedDb();
     const { app } = createApp(db, { git: null });

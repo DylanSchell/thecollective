@@ -657,6 +657,38 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     }
   }
 
+  // Deterministic post-merge reconciliation (no LLM): a review-lane issue whose
+  // PR is already merged but whose deploy-routing missed its window (manager
+  // forgot issueId AND the fallback failed, or the merge happened before the
+  // routing fix shipped) must still land in the deploy lane — the merge is the
+  // only event that enters deploy, and it happened. Re-check the git host on
+  // every dispatch poll; verified merges are routed deploy|done deterministically.
+  async function reconcileMergedReviewItems(): Promise<void> {
+    if (!gitWorkspace) return;
+    const items = db.query<{ id: number; pr_number: number; pr_repo: string | null }>(
+      "SELECT id, pr_number, pr_repo FROM issues WHERE status='review' AND pr_number IS NOT NULL AND pr_repo IS NOT NULL",
+    );
+    for (const it of items) {
+      const [owner, repo] = (it.pr_repo ?? "").split("/", 2);
+      if (!owner || !repo) continue;
+      try {
+        const pr = await gitWorkspace.getPr({ owner, repo, prNumber: it.pr_number });
+        if (pr.merged !== true) continue;
+        const proj = db.get<{ deployable: number }>(
+          "SELECT p.deployable FROM projects p JOIN issues i ON i.project_id = p.id WHERE i.id = ?", it.id,
+        );
+        const devops = db.get<{ id: number }>("SELECT id FROM users WHERE role = 'devops' ORDER BY id LIMIT 1");
+        const out = issues.routeMergedIssue(db, it.id, {
+          deployable: proj?.deployable === 1,
+          devopsUserId: devops?.id ?? 0,
+        });
+        if (out) console.log("[reconcile] issue " + it.id + " (merged PR #" + it.pr_number + ") routed to " + out.status);
+      } catch (e) {
+        console.log("[reconcile] git lookup failed for issue " + it.id + ": " + ((e as Error).message || e));
+      }
+    }
+  }
+
   // Deterministic crash recovery (no LLM): an issue left in_progress by a persona
   // that is no longer working (stale claim — session dead, no heartbeat) is moved
   // back to todo so it can be re-claimed. Runs on every dispatch poll.
@@ -674,7 +706,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       console.log("[recover] issue " + cl.id + " claimed by " + cl.claimed_by + " returned to todo (claim stale, persona not working)");
     }
   }
-  app.get("/api/dispatch/pending", (c) => {
+  app.get("/api/dispatch/pending", async (c) => {
+    await reconcileMergedReviewItems();
     recoverStuckClaims(Date.now());
     const out = AGENT_USERS
       .filter((u) => !COORDINATION_ROLES.has(u.role))

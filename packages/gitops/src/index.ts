@@ -211,6 +211,12 @@ export class GitWorkspace {
     return this.provider.getPrStatus(owner, repo, input.prNumber);
   }
 
+  async getPr(input: { owner?: string; repo?: string; prNumber: number }): Promise<import("@collective/gitproviders").PullRequest> {
+    const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
+    if (!owner || !repo) throw new Error("could not determine repo owner/name");
+    return this.provider.getPr(owner, repo, input.prNumber);
+  }
+
   async mergePr(input: { owner?: string; repo?: string; prNumber: number }): Promise<import("@collective/gitproviders").PullRequest> {
     const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
     if (!owner || !repo) throw new Error("could not determine repo owner/name");
