@@ -187,7 +187,9 @@ services:
       DOCKER_HOST: unix:///var/run/docker-host.sock
     volumes:
       - /var/run/docker.sock:/var/run/docker-host.sock
-      - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy:ro
+      # rw: the self-deploy path (issue #52) git-pulls the platform repo here
+      # before rebuilding api/agents/dispatcher/deploy-runner on the host daemon.
+      - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy
     command: ["node", "/app/apps/deploy-runner/deploy-runner.mjs"]
 
 volumes:

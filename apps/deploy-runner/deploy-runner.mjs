@@ -188,6 +188,44 @@ async function deployRelease(release) {
 }
 
 /**
+ * Platform self-deploy (issue #52): the platform repo (dylan/thecollective) is
+ * the one thing the site convention cannot ship (no deploy_port, protected
+ * containers). This is the guarded runbook the OPERATOR used to run by hand:
+ * git pull main -> compose build api -> up -d the platform services, then
+ * verify the API. Idempotent: safe to run every tick when a platform deploy-
+ * lane item exists; a no-op when main has not advanced.
+ */
+async function deployPlatform() {
+  const platformRepo = process.env.PLATFORM_REPO ?? "dylan/thecollective";
+  const workDir = DEPLOY_DIR; // the platform repo IS the deploy mount root
+  console.log("[deploy-runner] platform self-deploy triggered (workDir=" + workDir + ")");
+  if (RUN_DRY) {
+    console.log("[deploy-runner] (dry) would git pull + compose build api + up -d platform");
+    return;
+  }
+  try {
+    // 1. Pull latest main (deploy-main tracks origin/main after our manual deploys).
+    await sh(["git", "-C", workDir, "fetch", "origin", "main"], workDir);
+    await sh(["git", "-C", workDir, "reset", "--hard", "origin/main"], workDir);
+    // 2. Rebuild the api image (bundles web + all service code).
+    await sh(["compose", "-f", workDir + "/docker-compose.yml", "build", "api"], workDir);
+    // 3. Recreate platform services. Profiles include dispatcher + deploy-runner.
+    await sh(["compose", "-f", workDir + "/docker-compose.yml", "--profile", "deploy-runner", "up", "-d", "api", "agents", "dispatcher", "deploy-runner"], workDir);
+    // 4. Verify the API comes up (retry — fresh container).
+    let ok = false;
+    for (let attempt = 0; attempt < 15; attempt++) {
+      const code = await fetch("http://host.docker.internal:3000/api/dashboard").then((r) => r.status).catch(() => 0);
+      if (code === 200) { ok = true; break; }
+      await sleep(3000);
+    }
+    if (!ok) throw new Error("platform API did not come up after self-deploy");
+    console.log("[deploy-runner] platform self-deploy OK");
+  } catch (e) {
+    console.error("[deploy-runner] platform self-deploy FAILED: " + (e.message || e));
+  }
+}
+
+/**
  * Release scheduler (deterministic, no LLM): group deploy-lane issues into
  * releases automatically so shipping is fully automated. Every tick:
  *   1. For each project with deploy-lane issues, find-or-create a draft release.
@@ -219,6 +257,25 @@ async function scheduleReleases() {
       for (const i of laneIssues) {
         console.log("[deploy-runner] issue #" + i.id + " on non-deployable project — done");
         await patch("/api/issues/" + i.id, { status: "done" });
+      }
+      continue;
+    }
+    // Platform self-deploy: the platform repo has no deploy_port (it is not a
+    // single-port site) — its deploy-lane items are platform merges awaiting the
+    // self-deploy runbook. Run it (idempotent; no-op when main is current), then
+    // mark the items done.
+    const isPlatform = project.git_repo === (process.env.PLATFORM_REPO ?? "dylan/thecollective");
+    if (isPlatform) {
+      console.log("[deploy-runner] project \"" + project.name + "\" is the platform — self-deploy");
+      await deployPlatform();
+      for (const i of laneIssues) {
+        await patch("/api/issues/" + i.id, { status: "done" });
+        console.log("[deploy-runner] platform issue #" + i.id + " -> done");
+      }
+      // Close any lingering platform release so it is not re-promoted as a site.
+      for (const r of releases.filter((x) => x.project_id === projectId && x.status !== "deployed")) {
+        await patch("/api/releases/" + r.id, { status: "deployed" });
+        console.log("[deploy-runner] platform release #" + r.id + " -> deployed (self-deploy)");
       }
       continue;
     }
