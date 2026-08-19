@@ -68,10 +68,11 @@ const workspaceProject = await (async () => {
 const sessionFile = writeSession(session);
 
 // Role-dependent tool surface:
-//  - coordination-only roles (manager, team-lead) act purely through the Collective's tools
-//  - execution roles (developer, architect, marketing, documentation) also keep pi's local
-//    coding tools (read/bash/edit/write) so they can write code/sites/docs in the repo
-const COORDINATION_ONLY = new Set(["manager", "team-lead"]);
+//  - coordination-only roles (manager, team-lead, architect, support, release) act purely
+//    through the Collective's tools and never edit source / write product code
+//  - execution roles (developer, junior, marketing, documentation, devops) also keep pi's
+//    local coding tools (read/bash/edit/write) so they can write code/sites/docs in the repo
+const COORDINATION_ONLY = new Set(["manager", "team-lead", "architect", "support", "release"]);
 const coordinationOnly = COORDINATION_ONLY.has(session.role);
 const BRIDGE_GUIDANCE = coordinationOnly
   ? "\n\nIMPORTANT — You are connected to The Collective as a remote coordination agent through its tools interface. " +
@@ -104,22 +105,44 @@ const scopedIssue = scopedIssueId
       session.token, "/api/agent/issue/" + scopedIssueId,
     ).catch(() => null)
   : null;
+// Role-aware instructions: coordination roles act ONLY through the Collective tools (file/track
+// issues, reply in threads, move an issue) — they never edit source. Execution roles keep the
+// implement-issue framing (edit files, commit, push, open a PR).
 const instruction = scopedIssue
   ? "You are the " + session.role + " of The Collective. " +
     "Run your standard work cycle now. Inbox: " + JSON.stringify(inbox) + ". " +
-    "The orchestrator has claimed THIS issue for you to implement (it is already in_progress on the board): " +
+    "The orchestrator has claimed THIS issue for you (it is already in_progress on the board): " +
     JSON.stringify(scopedIssue) + ". " +
-    "Implement exactly this issue, hands-on in the workspace (edit files, commit, push). When done, open a pull request with the open_pr tool, passing issueId=" + scopedIssue.id +
-    " (head=<your branch>, base=main, title=..., body=...) so the board advances it to review automatically. Then summarize what you did and end your cycle. " +
-    "If you CANNOT implement it (blocked on missing requirements, credentials, or out of scope): post a message in #management explaining exactly why, then end your cycle — the orchestrator will move it forward." +
+    (coordinationOnly
+      ? "Act on it ONLY through the Collective tools (list_issues, update_issue_status, update_issue, " +
+        "post_message, list_projects, list_board, list_ideas, etc.): read the issue, coordinate the work, " +
+        "track/update its status, and reply in threads. You are coordination-only — you never edit source " +
+        "files, write product code, or make deployments. If the issue needs implementation, ensure it is " +
+        "assigned to an execution role and follow up in the thread. Then summarize what you did and end your " +
+        "cycle. If you CANNOT act on it (blocked on missing requirements, credentials, or out of scope): post " +
+        "a message in #management explaining exactly why, then end your cycle — the orchestrator will move it " +
+        "forward."
+      : "Implement exactly this issue, hands-on in the workspace (edit files, commit, push). When done, open a " +
+        "pull request with the open_pr tool, passing issueId=" + scopedIssue.id +
+        " (head=<your branch>, base=main, title=..., body=...) so the board advances it to review automatically. " +
+        "Then summarize what you did and end your cycle. " +
+        "If you CANNOT implement it (blocked on missing requirements, credentials, or out of scope): post a " +
+        "message in #management explaining exactly why, then end your cycle — the orchestrator will move it " +
+        "forward.") +
     workspaceHint
   : "You are the " + session.role + " of The Collective. " +
     "Run your standard work cycle now. " +
     "Inbox: " + JSON.stringify(inbox) + ". " +
     workSummaryText +
-    " Pick the highest-priority open issue in scope and IMPLEMENT it hands-on in the workspace (edit files, " +
-    "commit, push, open a PR). If nothing can be implemented, take a useful coordination action " +
-    "(post a report, move an issue). Then summarize what you did." +
+    (coordinationOnly
+      ? " Pick the highest-priority open issue in scope and act on it ONLY through the Collective tools " +
+        "(list_issues, update_issue_status, update_issue, post_message, list_projects, list_board, list_ideas, " +
+        "etc.): file/track issues, reply in threads, move an issue, or post a coordination report. You are " +
+        "coordination-only — you never edit source files, write product code, or make deployments. If work needs " +
+        "implementation, ensure it is assigned to an execution role. Then summarize what you did."
+      : " Pick the highest-priority open issue in scope and IMPLEMENT it hands-on in the workspace (edit files, " +
+        "commit, push, open a PR). If nothing can be implemented, take a useful coordination action " +
+        "(post a report, move an issue). Then summarize what you did.") +
     workspaceHint;
 
 // NOTE: do not override PI_CODING_AGENT_DIR here. pi's local-model / provider config
