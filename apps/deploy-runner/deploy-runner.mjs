@@ -326,8 +326,8 @@ async function scheduleReleases() {
       // and compose recreates api/agents/dispatcher/deploy-runner from the
       // freshly built image using the HOST-side compose config (correct mounts).
       try {
-        await sh(["stop", "thecollective-deploy-runner"]);
         console.log("[deploy-runner] self-stop issued — launchd will restart the project on the new image");
+        await sh(["stop", "thecollective-deploy-runner"]);
       } catch (e) {
         console.error("[deploy-runner] self-stop failed (best-effort): " + (e.message || e));
       }
