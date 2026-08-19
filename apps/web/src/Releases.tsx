@@ -1,5 +1,5 @@
-import { useEffect, useState, type CSSProperties } from "react";
-import type { IssueDto } from "@collective/contracts";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import type { IssueDto, ProjectDto } from "@collective/contracts";
 import { api, type ReleaseDetailDto } from "./api.js";
 
 const STATUS_COLOR: Record<string, string> = {
@@ -8,11 +8,16 @@ const STATUS_COLOR: Record<string, string> = {
 
 const box: CSSProperties = { border: "1px solid #e5e7eb", borderRadius: 8, padding: 14, marginBottom: 12, background: "#fff" };
 const btn: CSSProperties = { padding: "5px 12px", borderRadius: 6, border: "1px solid #4f46e5", background: "#eef2ff", color: "#1e293b", cursor: "pointer", fontWeight: 600 };
+const field: CSSProperties = { padding: "5px 8px", borderRadius: 6, border: "1px solid #ccc", marginRight: 6 };
 
 export function Releases() {
   const [list, setList] = useState<{ release: ReleaseDetailDto["release"]; readiness: ReleaseDetailDto["readiness"] }[]>([]);
   const [selected, setSelected] = useState<ReleaseDetailDto | null>(null);
   const [newName, setNewName] = useState("");
+  const [newProjectId, setNewProjectId] = useState<string>("");
+  const [projects, setProjects] = useState<ProjectDto[]>([]);
+  const [issues, setIssues] = useState<IssueDto[]>([]);
+  const [addIssueId, setAddIssueId] = useState<string>("");
 
   const load = async () => {
     try {
@@ -26,19 +31,34 @@ export function Releases() {
     } catch (e) { console.error(e); }
   };
   useEffect(() => { load(); }, []);
+  useEffect(() => {
+    api.projects().then(setProjects).catch(console.error);
+    api.issues({}).then(setIssues).catch(console.error);
+  }, []);
+
+  const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+  const unassignedIssues = useMemo(() => issues.filter((i) => i.status !== "done" && i.release_id == null), [issues]);
 
   const create = async () => {
     if (!newName.trim()) return;
-    await api.createRelease({ name: newName.trim() });
-    setNewName("");
+    await api.createRelease({ name: newName.trim(), projectId: newProjectId ? Number(newProjectId) : undefined });
+    setNewName(""); setNewProjectId("");
     load();
   };
 
   const deploy = async (id: number) => {
-    try {
-      await api.triggerDeploy(id);
-    } catch (e) { alert(e instanceof Error ? e.message : String(e)); }
+    try { await api.triggerDeploy(id); } catch (e) { alert(e instanceof Error ? e.message : String(e)); }
     load();
+  };
+
+  const assignIssue = async (issueId: number) => {
+    if (!selected) return;
+    try {
+      await api.assignIssueToRelease(issueId, selected.release.id);
+      setAddIssueId("");
+      setSelected(await api.release(selected.release.id));
+      load();
+    } catch (e) { alert(e instanceof Error ? e.message : String(e)); }
   };
 
   const open = async (id: number) => setSelected(await api.release(id));
@@ -47,16 +67,22 @@ export function Releases() {
   return (
     <div style={{ display: "flex", gap: 16, padding: 12 }}>
       <div style={{ flex: 1 }}>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12, flexWrap: "wrap" }}>
           <h3 style={{ margin: 0 }}>Releases</h3>
-          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="v1.1" style={{ padding: "5px 8px", borderRadius: 6, border: "1px solid #ccc" }} />
+          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="v1.1" style={field} />
+          <select value={newProjectId} onChange={(e) => setNewProjectId(e.target.value)} style={field}>
+            <option value="">project…</option>
+            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
           <button onClick={create} style={btn}>New release</button>
         </div>
         {list.length === 0 && <p style={{ color: "#6b7280" }}>No releases yet.</p>}
-        {list.map(({ release, readiness }) => (
+        {list.map(({ release, readiness }) => {
+          const proj = release.project_id != null ? projectById.get(release.project_id) : undefined;
+          return (
           <div key={release.id} style={box} onClick={() => open(release.id)}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <strong>{release.name}</strong>
+              <strong>{release.name} {proj ? <span style={{ fontSize: 12, color: "#6b7280" }}>({proj.name})</span> : null}</strong>
               <span style={{ color: STATUS_COLOR[release.status] ?? "#6b7280", fontWeight: 600 }}>{statusLabel(release.status)}</span>
             </div>
             {release.description && <p style={{ margin: "4px 0", color: "#374151" }}>{release.description}</p>}
@@ -76,10 +102,11 @@ export function Releases() {
               </button>
             )}
           </div>
-        ))}
+          );
+        })}
       </div>
       {selected && (
-        <div style={{ ...box, flex: 1, minWidth: 320, maxHeight: "80vh", overflow: "auto" }}>
+        <div style={{ ...box, flex: 1, minWidth: 340, maxHeight: "80vh", overflow: "auto" }}>
           <h3 style={{ margin: "0 0 8px" }}>{selected.release.name}</h3>
           <p style={{ color: STATUS_COLOR[selected.release.status], fontWeight: 600 }}>{statusLabel(selected.release.status)}</p>
           <p style={{ fontSize: 13 }}>{selected.release.description || "No description."}</p>
@@ -88,6 +115,13 @@ export function Releases() {
             {selected.readiness.ready ? "READY TO DEPLOY" : "not ready"}
           </p>
           <h4 style={{ margin: "12px 0 6px" }}>Issues ({selected.issues.length})</h4>
+          <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+            <select value={addIssueId} onChange={(e) => setAddIssueId(e.target.value)} style={{ ...field, flex: 1 }}>
+              <option value="">add issue…</option>
+              {unassignedIssues.map((i) => <option key={i.id} value={i.id}>#{i.id} {i.title.slice(0, 40)}</option>)}
+            </select>
+            <button onClick={() => addIssueId && assignIssue(Number(addIssueId))} style={btn} disabled={!addIssueId}>Add</button>
+          </div>
           {selected.issues.map((i) => (
             <div key={i.id} style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", borderBottom: "1px solid #f3f4f6" }}>
               <span>#{i.id} {i.title}</span>
