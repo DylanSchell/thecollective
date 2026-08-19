@@ -138,14 +138,16 @@ describe("issues", () => {
     expect(canEditStatus(db, i.id, "deploy")).toBe(false);
   });
 
-  it("canEditStatus rejects pulling a merged deploy item back out by hand", () => {
+  it("canEditStatus only allows deploy -> done (deterministic shipping-completion)", () => {
     const db = seed();
     const i = createIssue(db, { title: "Y" });
     routeMergedIssue(db, i.id, { deployable: true, devopsUserId: 6 });
     expect(getIssue(db, i.id)?.status).toBe("deploy");
-    expect(canEditStatus(db, i.id, "done")).toBe(false);
+    expect(canEditStatus(db, i.id, "done")).toBe(true); // deploy-runner shipping-completion
     expect(canEditStatus(db, i.id, "todo")).toBe(false);
     expect(canEditStatus(db, i.id, "review")).toBe(false);
+    expect(canEditStatus(db, i.id, "in_progress")).toBe(false);
+    expect(canEditStatus(db, i.id, "deploy")).toBe(false);
   });
 
   it("canEditStatus allows ordinary lane moves for non-deploy issues", () => {

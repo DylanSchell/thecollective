@@ -172,9 +172,11 @@ export function canEditStatus(db: Db, id: number, next: IssueStatus): boolean {
   if (next === "deploy") return false; // only a verified merge enters deploy
   const cur = getIssue(db, id);
   if (!cur) return true;
-  // A merged, deployable issue is owned by devops until shipped+verified; don't
-  // let it be pulled back into todo/review by hand.
-  if (cur.status === "deploy") return false;
+  // A merged, deployable issue is owned by devops until shipped+verified. The
+  // ONLY exit from the deploy lane is the deterministic shipping-completion
+  // (deploy -> done) performed by the deploy-runner after a successful deploy;
+  // agents must not drag it back into the pipeline.
+  if (cur.status === "deploy") return next === "done";
   return true;
 }
 
