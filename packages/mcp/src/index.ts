@@ -431,12 +431,7 @@ export const TOOLS: CollectiveTool[] = [
       const { owner: o2, repo: r2 } = resolveRepoFromIssue(ctx.db, args.issueId ? Number(args.issueId) : undefined);
       // Issue-derived repo is authoritative (see review_pr): the PR lives on the
       // issue's project repo, so explicit args must not mis-route the merge.
-      const pr = await ctx.git.mergePr({ prNumber: Number(args.prNumber), owner: o2 ?? owner, repo: r2 ?? repo });
-      // Deterministic deploy-lane transition (issue #47): a successful merge is
-      // the ONLY event that may move an issue into the deploy lane. Route the
-      // issue purely from board state — deployable project -> deploy (auto-owned
-      // by devops), otherwise -> done. No agent judgment call.
-      //
+      const prNumber = Number(args.prNumber);
       // Deterministic issue resolution: when the manager merges a PR without
       // passing issueId, resolve the issue from the pr_number back-link that
       // open_pr recorded — the LLM must not be the gatekeeper of this transition.
@@ -446,28 +441,74 @@ export const TOOLS: CollectiveTool[] = [
           ? Number(args.issueId)
           : (ctx.db.get<{ id: number }>(
               "SELECT id FROM issues WHERE pr_number = ? AND status != 'done' AND (pr_repo IS NULL OR pr_repo = '' OR ? IS NULL OR pr_repo = ? OR pr_repo LIKE '%/' || ?) ORDER BY id DESC LIMIT 1",
-              Number(args.prNumber),
+              prNumber,
               repoHint,
               repoHint,
               repoHint,
             )?.id ?? undefined);
-      let routed: { status: string; assigneeId: number | null } | null = null;
-      // Hosts differ on post-merge state (github: "merged"; forgejo: "closed" +
-      // merged=true) — trust the merged flag, never `state === "merged"`.
-      if (resolvedId !== undefined && (pr.merged === true || pr.state === "merged")) {
-        const iid = resolvedId;
-        const proj = ctx.db.get<{ deployable: number }>(
-          "SELECT p.deployable FROM projects p JOIN issues i ON i.project_id = p.id WHERE i.id = ?",
-          iid,
-        );
-        const devops = ctx.db.get<{ id: number }>("SELECT id FROM users WHERE role = 'devops' ORDER BY id LIMIT 1");
-        const out = issues.routeMergedIssue(ctx.db, iid, {
-          deployable: proj?.deployable === 1,
-          devopsUserId: devops?.id ?? 0,
-        });
-        if (out) routed = { status: out.status, assigneeId: out.assignee_id };
+      // Best-effort head sha for stuck-work tracking (issue #44): if the PR head
+      // changed since the last failed attempt, the streak resets — a fresh commit
+      // re-runs CI/review, so a prior failure no longer counts toward "stuck".
+      let headSha: string | undefined;
+      if (resolvedId !== undefined) {
+        try {
+          const prs = await ctx.git.listPrs({ owner: o2 ?? owner, repo: r2 ?? repo, state: "all" });
+          headSha = prs.find((p) => p.number === prNumber)?.headSha;
+        } catch { /* head tracking is best-effort */ }
       }
-      return text({ prNumber: pr.number, prTitle: pr.title, state: pr.state, url: pr.url, routed, resolvedIssueId: resolvedId ?? null });
+      try {
+        const pr = await ctx.git.mergePr({ prNumber, owner: o2 ?? owner, repo: r2 ?? repo });
+        if (resolvedId !== undefined) issues.clearMergeAttempt(ctx.db, resolvedId); // a successful merge clears the streak
+        // Deterministic deploy-lane transition (issue #47): a successful merge is
+        // the ONLY event that may move an issue into the deploy lane. Route the
+        // issue purely from board state — deployable project -> deploy (auto-owned
+        // by devops), otherwise -> done. No agent judgment call.
+        let routed: { status: string; assigneeId: number | null } | null = null;
+        // Hosts differ on post-merge state (github: "merged"; forgejo: "closed" +
+        // merged=true) — trust the merged flag, never `state === "merged"`.
+        if (resolvedId !== undefined && (pr.merged === true || pr.state === "merged")) {
+          const iid = resolvedId;
+          const proj = ctx.db.get<{ deployable: number }>(
+            "SELECT p.deployable FROM projects p JOIN issues i ON i.project_id = p.id WHERE i.id = ?",
+            iid,
+          );
+          const devops = ctx.db.get<{ id: number }>("SELECT id FROM users WHERE role = 'devops' ORDER BY id LIMIT 1");
+          const out = issues.routeMergedIssue(ctx.db, iid, {
+            deployable: proj?.deployable === 1,
+            devopsUserId: devops?.id ?? 0,
+          });
+          if (out) routed = { status: out.status, assigneeId: out.assignee_id };
+        }
+        return text({ prNumber: pr.number, prTitle: pr.title, state: pr.state, url: pr.url, routed, resolvedIssueId: resolvedId ?? null });
+      } catch (e) {
+        // Stuck-work detector (issue #44): surface a repeated failed merge as an
+        // ESCALATION signal instead of a per-cycle retry, and classify ghost PRs
+        // (branch already in target) so the manager closes + reconciles them.
+        const error = e instanceof Error ? e.message : String(e);
+        let attempts = 0;
+        if (resolvedId !== undefined) {
+          issues.recordMergeAttempt(ctx.db, { issueId: resolvedId, prNumber, headSha, error });
+          attempts = issues.getMergeAttempt(ctx.db, resolvedId)?.attempts ?? 0;
+        }
+        const ghost = issues.classifyMergeError(error) === "ghost";
+        const stuck = resolvedId !== undefined ? issues.isMergeStuck(ctx.db, resolvedId) : false;
+        const escalate = stuck || ghost;
+        return text({
+          prNumber,
+          merged: false,
+          error,
+          ghost,
+          stuck,
+          attempts,
+          escalate,
+          resolvedIssueId: resolvedId ?? null,
+          hint: escalate
+            ? "STUCK: do not retry per-cycle. Escalate ONCE to #management with this exact error and the PR number. " +
+              (ghost ? "The branch is already in the target branch (ghost PR) — close the PR and reconcile the issue (done if the work landed, reopen as todo otherwise). " : "") +
+              "Back off and await operator/manager direction rather than retrying every cycle."
+            : undefined,
+        });
+      }
     },
   },
   {
