@@ -261,13 +261,33 @@ describe("harness standard cycle (integration)", () => {
     expect(again.status).toBe(200);
   });
 
-  it("boot sweep ends zombie 'active' session rows left by a restart", async () => {
+  it("boot sweep only ends stale 'active' rows, never fresh liveness (restart resilience)", async () => {
     const { db } = seedDb();
-    // simulate a pre-restart session: a persisted 'active' row with no live token
-    db.run("INSERT INTO sessions (identity, role, token, status, started_at) VALUES ('devon@thecollective.com','developer','dead-token','active',?)", Date.now() - 1000);
+    const now = Date.now();
+    // stale pre-restart session: no heartbeats -> ended at boot
+    db.run("INSERT INTO sessions (identity, role, token, status, started_at, last_seen_at) VALUES ('devon@thecollective.com','developer','dead-token','active',?,NULL)", now - 1000);
+    // fresh pre-restart session: a live worker mid-turn across the restart (self-deploy)
+    db.run("INSERT INTO sessions (identity, role, token, status, started_at, last_seen_at) VALUES ('devon@thecollective.com','developer','live-token','active',?,?)", now - 60_000, now - 5_000);
     createApp(db, { git: null }); // boot
     const rows = db.query("SELECT * FROM sessions WHERE status='active'");
-    expect(rows.length).toBe(0);
+    expect(rows.length).toBe(1);
+    expect((rows[0] as any).token).toBe("live-token");
+  });
+
+  it("a worker's token stays authorized across an API restart (persisted session)", async () => {
+    const { db } = seedDb();
+    // simulate: worker connected, heartbeated, then the api restarted. The token
+    // survives in the DB with fresh liveness; bearer() must rebuild the in-memory
+    // entry instead of 401-ing a live worker.
+    db.run("INSERT INTO sessions (identity, role, token, status, started_at, last_seen_at) VALUES ('devon@thecollective.com','developer','persisted-token','active',?,?)", Date.now() - 60_000, Date.now() - 5_000);
+    const { app } = createApp(db, { git: null });
+    const toolRes = await req(app, "/api/agent/tool", { token: "persisted-token", body: { name: "list_issues" } });
+    expect(toolRes.status).toBe(200);
+    const hb = await req(app, "/api/agent/heartbeat", { method: "POST", token: "persisted-token" });
+    expect(hb.status).toBe(200);
+    // the rebuilt session heartbeats refresh the persisted row
+    const row = db.query<{ last_seen_at: number }>("SELECT last_seen_at FROM sessions WHERE token='persisted-token'");
+    expect(row[0].last_seen_at).toBeGreaterThan(Date.now() - 5_000);
   });
 
   it("dispatch/pending reports execution-role work + review backlog for the dispatcher", async () => {
