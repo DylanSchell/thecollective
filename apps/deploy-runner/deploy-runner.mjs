@@ -43,6 +43,16 @@ function sh(args, cwd) {
   });
 }
 
+/** Run a git command on the host (the deploy mount), separate from docker. */
+function gsh(args, cwd) {
+  return new Promise((resolve, reject) => {
+    execFile("git", args, { cwd }, (err, stdout, stderr) => {
+      if (err) reject(new Error((stderr || err.message).trim()));
+      else resolve(stdout.trim());
+    });
+  });
+}
+
 /** Guarded docker wrapper: refuse operations that target protected containers. */
 function guard(containerName) {
   if (PROTECTED.includes(containerName)) {
@@ -201,12 +211,12 @@ async function deployPlatform() {
   console.log("[deploy-runner] platform self-deploy triggered (workDir=" + workDir + ")");
   if (RUN_DRY) {
     console.log("[deploy-runner] (dry) would git pull + compose build api + up -d platform");
-    return;
+    return true;
   }
   try {
     // 1. Pull latest main (deploy-main tracks origin/main after our manual deploys).
-    await sh(["git", "-C", workDir, "fetch", "origin", "main"], workDir);
-    await sh(["git", "-C", workDir, "reset", "--hard", "origin/main"], workDir);
+    await gsh(["fetch", "origin", "main"], workDir);
+    await gsh(["reset", "--hard", "origin/main"], workDir);
     // 2. Rebuild the api image (bundles web + all service code).
     await sh(["compose", "-f", workDir + "/docker-compose.yml", "build", "api"], workDir);
     // 3. Recreate platform services. Profiles include dispatcher + deploy-runner.
@@ -220,8 +230,10 @@ async function deployPlatform() {
     }
     if (!ok) throw new Error("platform API did not come up after self-deploy");
     console.log("[deploy-runner] platform self-deploy OK");
+    return true;
   } catch (e) {
     console.error("[deploy-runner] platform self-deploy FAILED: " + (e.message || e));
+    return false;
   }
 }
 
@@ -267,7 +279,11 @@ async function scheduleReleases() {
     const isPlatform = project.git_repo === (process.env.PLATFORM_REPO ?? "dylan/thecollective");
     if (isPlatform) {
       console.log("[deploy-runner] project \"" + project.name + "\" is the platform — self-deploy");
-      await deployPlatform();
+      const shipped = await deployPlatform();
+      if (!shipped) {
+        console.error("[deploy-runner] platform self-deploy failed — leaving " + laneIssues.length + " issue(s) in deploy");
+        continue;
+      }
       for (const i of laneIssues) {
         await patch("/api/issues/" + i.id, { status: "done" });
         console.log("[deploy-runner] platform issue #" + i.id + " -> done");
