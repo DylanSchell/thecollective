@@ -313,9 +313,23 @@ async function scheduleReleases() {
         await patch("/api/issues/" + i.id, { status: "done" });
         console.log("[deploy-runner] platform issue #" + i.id + " -> done");
       }
-      for (const r of releases.filter((x) => x.project_id === projectId && x.status !== "deployed")) {
+      // Mark ship-able releases deployed (draft/ready only: rolled_back is a
+      // human override and cannot transition straight to deployed).
+      for (const r of releases.filter((x) => x.project_id === projectId && (x.status === "draft" || x.status === "ready"))) {
         await patch("/api/releases/" + r.id, { status: "deployed" });
         console.log("[deploy-runner] platform release #" + r.id + " -> deployed (self-deploy)");
+      }
+      // APPLY the new image: a foreground "compose up" does NOT pick up image
+      // changes while running, so the deploy-runner stops ITSELF here. The host
+      // launchd agent (com.thecollective.deploy) runs compose up with
+      // --abort-on-container-exit: our exit aborts it, KeepAlive re-runs it,
+      // and compose recreates api/agents/dispatcher/deploy-runner from the
+      // freshly built image using the HOST-side compose config (correct mounts).
+      try {
+        await sh(["stop", "thecollective-deploy-runner"]);
+        console.log("[deploy-runner] self-stop issued — launchd will restart the project on the new image");
+      } catch (e) {
+        console.error("[deploy-runner] self-stop failed (best-effort): " + (e.message || e));
       }
       continue;
     }
