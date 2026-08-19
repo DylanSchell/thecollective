@@ -64,11 +64,37 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   interface Session { userId: number; role: Role; email: string | null; name: string; startedAt: number; lastSeen: number; endpoint: string; }
   const SESSIONS = new Map<string, Session>(); // token -> session
 
-  // Boot hygiene: after a restart the in-memory map is empty, so ANY persisted row
-  // still marked 'active' is a zombie (its token died with the previous process and
-  // session/end never ran). End them so dashboards/activeAgents don't show ghosts.
-  // The real concurrency gate counts SESSIONS (in-memory), so this never blocks work.
-  db.run("UPDATE sessions SET status='ended', ended_at=? WHERE status='active'", Date.now());
+  // Boot hygiene WITHOUT killing live work: sessions are persisted state, not
+  // process memory. A worker can be mid-turn across an API restart (platform
+  // self-deploy), so a fresh last_seen_at means it is STILL WORKING — only end
+  // persisted rows whose liveness has already lapsed (or never started). Stale
+  // rows are also superseded on the next connect and swept by claim recovery.
+  db.run(
+    "UPDATE sessions SET status='ended', ended_at=? WHERE status='active' AND (last_seen_at IS NULL OR last_seen_at < ?)",
+    Date.now(), Date.now() - maxAgentIdleMs,
+  );
+
+  // Restart resilience: rebuild the in-memory session from the persisted row
+  // (token survives in the DB across an API restart). Returns null when the row
+  // is gone, not active, or the identity can no longer be resolved.
+  function sessionFromDb(token: string, now = Date.now()): Session | null {
+    const row = db.get<{ identity: string; role: string; status: string; started_at: number; last_seen_at: number | null }>(
+      "SELECT identity, role, status, started_at, last_seen_at FROM sessions WHERE token = ? ORDER BY id DESC LIMIT 1",
+      token,
+    );
+    if (!row || row.status !== "active") return null;
+    const u = db.get<{ id: number; name: string; email: string | null }>(
+      "SELECT id, name, email FROM users WHERE email = ? OR name = ?", row.identity, row.identity,
+    );
+    if (!u) return null;
+    let endpoint = "";
+    try {
+      endpoint = configStore.resolveAgentConfig(db, row.role as Role).base_url;
+    } catch {
+      return null;
+    }
+    return { userId: u.id, role: row.role as Role, email: u.email, name: u.name, startedAt: row.started_at, lastSeen: row.last_seen_at ?? now, endpoint };
+  }
 
   function pruneSessions(now = Date.now()): void {
     for (const [token, s] of SESSIONS) {
@@ -86,7 +112,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     if (!token) return null;
     const now = Date.now();
     pruneSessions(now);
-    const s = SESSIONS.get(token);
+    let s: Session | null | undefined = SESSIONS.get(token);
+    if (!s) s = sessionFromDb(token, now);
     if (!s) return null;
     if (now - s.startedAt >= sessionTtlMs || now - s.lastSeen >= maxAgentIdleMs) {
       // token has expired (TTL or idle): end the persisted row and drop the entry
@@ -550,7 +577,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const auth = c.req.header("Authorization");
     const token = auth?.replace(/^Bearer\s+/i, "");
     if (token) {
-      const sess = SESSIONS.get(token);
+      const sess = SESSIONS.get(token) ?? sessionFromDb(token);
       SESSIONS.delete(token);
       endSessionByToken(db, token);
       if (sess) {
