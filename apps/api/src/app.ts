@@ -552,9 +552,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           ),
         };
       case "support":
+        // Only unhandled reports count as dispatchable work: exclude the support
+        // agent's own reports and threads that already have a reply.
         return {
           work: db.get<{ n: number }>(
-            "SELECT COUNT(*) AS n FROM messages m JOIN channels c ON c.id = m.channel_id WHERE c.name = 'support' AND m.thread_root_id IS NULL",
+            "SELECT COUNT(*) AS n FROM messages m JOIN channels c ON c.id = m.channel_id JOIN users u ON u.id = m.author_id WHERE c.name = 'support' AND m.thread_root_id IS NULL AND u.role != 'support' AND NOT EXISTS (SELECT 1 FROM messages r WHERE r.thread_root_id = m.id)",
           )?.n ?? 0,
           repo: null,
         };
