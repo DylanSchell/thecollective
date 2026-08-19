@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Db, Idea, Project, ProjectStatus, Role } from "@collective/core";
 import { listIssues } from "@collective/issues";
 import { listReleases, releaseIssues, releaseReadiness } from "@collective/releases";
@@ -69,7 +70,7 @@ export function createProject(
 export function updateProject(
   db: Db,
   id: number,
-  patch: { name?: string; description?: string; ownerId?: number | null; ideaId?: number | null; gitHost?: string | null; gitRepo?: string | null; deployable?: boolean; deployPort?: number | null },
+  patch: { name?: string; description?: string; ownerId?: number | null; ideaId?: number | null; gitHost?: string | null; gitRepo?: string | null; deployable?: boolean; deployPort?: number | null; status?: ProjectStatus },
 ): Project | undefined {
   const sets: string[] = [];
   const params: unknown[] = [];
@@ -81,6 +82,7 @@ export function updateProject(
   if (patch.gitRepo !== undefined) { sets.push("git_repo = ?"); params.push(patch.gitRepo); }
   if (patch.deployable !== undefined) { sets.push("deployable = ?"); params.push(patch.deployable ? 1 : 0); }
   if (patch.deployPort !== undefined) { sets.push("deploy_port = ?"); params.push(patch.deployPort); }
+  if (patch.status !== undefined) { sets.push("status = ?"); params.push(patch.status); }
   if (sets.length === 0) return getProject(db, id);
   sets.push("updated_at = ?");
   params.push(Date.now(), id);
@@ -103,6 +105,32 @@ export interface WorkItem {
   id: number;
   title: string;
   hint: string;
+}
+
+/**
+ * Deterministic change fingerprint of a work queue: a stable hash of each item's
+ * kind + id + source-row version + title. Peek clients (the scheduler) compare
+ * fingerprints across ticks so an agent can be skipped entirely — no session, no
+ * LLM — when nothing in its queue changed since the last check. Any new item,
+ * lane move, assignment, or edit bumps the version and changes the fingerprint.
+ */
+export function workFingerprint(db: Db, items: WorkItem[]): string {
+  const parts: string[] = [];
+  for (const i of items) {
+    let version = 0;
+    if (i.kind === "issue" || i.kind === "review") {
+      version = db.get<{ v: number }>("SELECT updated_at AS v FROM issues WHERE id = ?", i.id)?.v ?? 0;
+    } else if (i.kind === "project") {
+      version = db.get<{ v: number }>("SELECT updated_at AS v FROM projects WHERE id = ?", i.id)?.v ?? 0;
+    } else if (i.kind === "idea") {
+      version = db.get<{ v: number }>("SELECT created_at AS v FROM ideas WHERE id = ?", i.id)?.v ?? 0;
+    } else if (i.kind === "message") {
+      version = db.get<{ v: number }>("SELECT created_at AS v FROM messages WHERE id = ?", i.id)?.v ?? 0;
+    }
+    parts.push(i.kind + ":" + i.id + ":" + version + ":" + (i.title ?? ""));
+  }
+  parts.sort();
+  return createHash("sha1").update(parts.join("|")).digest("hex");
 }
 
 /** Issues sitting in the 'review' board column — the PR-review queue. */
@@ -158,7 +186,7 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
         kind: "idea", id: i.id, title: i.title, hint: "Idea: flesh it out into a spec (or, if unseeded, the manager may seed it into a project first).",
       }));
       const ideaStage = projects.filter((p) => p.status === "idea").map((p): WorkItem => ({
-        kind: "project", id: p.id, title: p.name, hint: "Idea-stage project: write the specification.",
+        kind: "project", id: p.id, title: p.name, hint: "Idea-stage project: write the specification (as an issue or doc), then advance it out of idea stage with update_project (status: spec).",
       }));
       // Reviews come before new spec work: archi wrote the specs, so archi reviews.
       return [...reviewItems(db), ...specs, ...ideaStage];

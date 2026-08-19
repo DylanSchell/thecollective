@@ -455,7 +455,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const { identity } = c.req.valid("json");
     const user = db.get<{ role: string }>("SELECT role FROM users WHERE email = ? OR name = ?", identity, identity);
     if (!user) return c.json({ error: "unknown identity: " + identity }, 404);
-    return c.json(projects.getPendingWork(db, user.role as Role));
+    const items = projects.getPendingWork(db, user.role as Role);
+    // Change fingerprint: the scheduler skips the agent when this is unchanged
+    // since the last peek — nothing new or changed in its queue -> no session, no LLM.
+    return c.json({ items, fp: projects.workFingerprint(db, items) });
   });
 
   // Per-identity Forgejo tokens (agents act as themselves, not as the operator):

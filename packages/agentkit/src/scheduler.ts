@@ -19,6 +19,13 @@ export interface SchedulerOptions {
   tickMs?: number;
   /** Min ms an agent must idle between successful runs. Default 120_000. */
   cooldownMs?: number;
+  /**
+   * Max ms an agent may skip a NON-EMPTY queue whose fingerprint is unchanged
+   * before it re-checks anyway. External state (e.g. new commits on a PR under
+   * review) is not visible to the SQL fingerprint, so a slow re-check keeps the
+   * loop from going permanently blind on a stale queue. Default 600_000 (10 min).
+   */
+  forceCheckMs?: number;
   /** Max tool-call turns per run. Default 8. */
   maxTurns?: number;
   /** Called each tick for observability; errors are non-fatal. */
@@ -30,7 +37,7 @@ export interface AgentRun {
   /** True when the agent actually acted (had pending work and ran the loop). */
   acted: boolean;
   /** Reason for skipping when not acted. */
-  skipped?: "no-work" | "cooldown" | "error";
+  skipped?: "no-work" | "cooldown" | "no-change" | "error";
   error?: string;
   output?: string;
 }
@@ -44,14 +51,18 @@ export interface TickReport {
 export class ContinuousAgentScheduler {
   private readonly tickMs: number;
   private readonly cooldownMs: number;
+  private readonly forceCheckMs: number;
   private readonly maxTurns: number;
   private lastActedAt = new Map<string, number>();
+  /** Last seen queue fingerprint per identity, so unchanged queues skip cleanly. */
+  private lastPeekFp = new Map<string, string>();
   private tickCount = 0;
   private stopped = false;
 
   constructor(private readonly opts: SchedulerOptions) {
     this.tickMs = opts.tickMs ?? 60_000;
     this.cooldownMs = opts.cooldownMs ?? 120_000;
+    this.forceCheckMs = opts.forceCheckMs ?? 600_000;
     this.maxTurns = opts.maxTurns ?? 8;
   }
 
@@ -64,14 +75,24 @@ export class ContinuousAgentScheduler {
     // held, and NO LLM call is made when the queue is empty. This is what lets
     // the scheduler back off cleanly (and not starve dispatcher workers on a
     // shared endpoint) when there is simply nothing for the role to do.
-    const work = await client.peekWork(identity);
-    if (work.length === 0) {
+    const { items, fp } = await client.peekWork(identity);
+    if (items.length === 0) {
       return { identity, acted: false, skipped: "no-work" };
     }
+    // Change gate: if the queue's fingerprint is unchanged since the last peek
+    // and the agent acted recently, do NOT open a session — nothing new or
+    // changed in its queue, so no LLM call. A slow force re-check (forceCheckMs)
+    // still runs so external state (e.g. new commits on a PR under review) that
+    // the SQL fingerprint cannot see is eventually re-examined.
+    const lastActed = this.lastActedAt.get(identity) ?? 0;
+    if (this.lastPeekFp.get(identity) === fp && Date.now() - lastActed < this.forceCheckMs) {
+      return { identity, acted: false, skipped: "no-change" };
+    }
+    this.lastPeekFp.set(identity, fp);
     const session = await client.connect(identity);
     try {
       const inbox = await client.inbox(session.token);
-      const output = await this.act(session, inbox, work, client);
+      const output = await this.act(session, inbox, items, client);
       return { identity, acted: true, output };
     } finally {
       await client.end(session.token).catch(() => undefined);
