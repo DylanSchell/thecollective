@@ -213,14 +213,16 @@ async function deployPlatform() {
     return true;
   }
   try {
+    // Safe fast-forward of the deploy checkout (never reset --hard: the deploy
+    // mount IS the shared working tree; a hard reset would discard developer work).
     await gsh(["fetch", "origin", "main"], workDir);
-    await gsh(["reset", "--hard", "origin/main"], workDir);
+    await gsh(["checkout", "deploy-main"], workDir);
+    await gsh(["merge", "--ff-only", "origin/main"], workDir);
     await sh(["compose", "-p", "thecollective", "-f", workDir + "/docker-compose.yml", "build", "api"], workDir);
-    // Recreate ALL platform services incl. this container; if we die mid-up,
-    // the launchd agent re-runs compose up -d and brings us back with the
-    // freshly built image. -p thecollective matches the running project name.
-    await sh(["compose", "-p", "thecollective", "-f", workDir + "/docker-compose.yml", "--profile", "deploy-runner", "up", "-d", "api", "agents", "dispatcher", "deploy-runner"], workDir);
-    console.log("[deploy-runner] platform self-deploy up issued");
+    // NO up -d here: the host launchd agent (com.thecollective.deploy) runs
+    // foreground "compose up" and recreates services when the image changes,
+    // restarting even the deploy-runner itself. This avoids the self-recreate race.
+    console.log("[deploy-runner] platform image rebuilt — launchd will apply it");
     return true;
   } catch (e) {
     console.error("[deploy-runner] platform self-deploy FAILED: " + (e.message || e));
