@@ -1,3 +1,9 @@
+/**
+ * SCHEMA_SQL is the idempotent table set: every statement uses CREATE TABLE IF
+ * NOT EXISTS, so it can be re-applied on every boot without error.
+ * MIGRATION_SQL is the best-effort column backfill for databases created
+ * before a column existed (ALTER TABLE ADD COLUMN, failures are ignored).
+ */
 export const SCHEMA_SQL = [
   `CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
