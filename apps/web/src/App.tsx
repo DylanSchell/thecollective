@@ -5,6 +5,11 @@ import { Dashboard } from "./Dashboard.js";
 import { Board } from "./Board.js";
 import { Settings } from "./Settings.js";
 import { Releases } from "./Releases.js";
+import { FeatureRequest } from "./FeatureRequest.js";
+
+// Public intake route (issue #63). The SPA fallback serves index.html for these
+// paths, so we read the pathname to render the feature-request form standalone.
+const FEATURE_REQUEST_PATHS = new Set(["/feature-request", "/request"]);
 
 const MENTION_RE = /(@[A-Za-z][A-Za-z0-9_.-]*)/g;
 
@@ -27,6 +32,8 @@ export function App() {
   const [ideaDesc, setIdeaDesc] = useState("");
   const [board, setBoard] = useState<BoardDto | null>(null);
   const [view, setView] = useState<"chat" | "board" | "dashboard" | "settings" | "releases">("dashboard");
+  const [path, setPath] = useState<string>(window.location.pathname);
+  const navigate = (to: string) => { window.history.pushState({}, "", to); setPath(to); };
   const [unread, setUnread] = useState<Record<number, number>>({});
   const [mentionUnread, setMentionUnread] = useState(false);
 
@@ -34,6 +41,12 @@ export function App() {
     padding: "6px 14px", borderRadius: 6, border: "1px solid " + (active ? "#4f46e5" : "#ccc"),
     background: active ? "#eef2ff" : "#fff", cursor: "pointer", fontWeight: active ? 600 : 400,
   });
+
+  useEffect(() => {
+    const onPop = () => setPath(window.location.pathname);
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
 
   useEffect(() => { api.channels().then(setChannels).catch(console.error); }, []);
   useEffect(() => { api.projects().then(setProjects).catch(console.error); }, []);
@@ -83,6 +96,11 @@ export function App() {
 
   const activeChannel = channels.find((c) => c.id === active);
 
+  // Public feature-request route: render the intake form standalone (no app shell).
+  if (FEATURE_REQUEST_PATHS.has(path)) {
+    return <FeatureRequest onBack={() => navigate("/")} />;
+  }
+
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh", fontFamily: "system-ui, sans-serif" }}>
       <nav style={{ display: "flex", gap: 8, padding: "8px 12px", borderBottom: "1px solid #ddd", background: "#fff", flexShrink: 0, alignItems: "center" }}>
@@ -91,6 +109,7 @@ export function App() {
         <button onClick={() => setView("dashboard")} style={tabStyle(view === "dashboard")}>Dashboard</button>
         <button onClick={() => setView("settings")} style={tabStyle(view === "settings")}>Settings</button>
         <button onClick={() => setView("releases")} style={tabStyle(view === "releases")}>Releases</button>
+        <button onClick={() => navigate("/feature-request")} title="Public feature request form" style={{ ...tabStyle(false), background: "#4f46e5", color: "#fff", borderColor: "#4f46e5" }}>Request a feature</button>
         <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12 }}>
           {(() => {
             const total = Object.values(unread).reduce((a, b) => a + b, 0);

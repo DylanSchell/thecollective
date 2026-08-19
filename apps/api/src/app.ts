@@ -314,6 +314,76 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     return out ? c.json(out) : c.json({ error: "not found" }, 404);
   });
 
+  // ---------- Feature requests (issue #63) ----------
+  // Public intake (no auth): a visitor picks a project + types a feature
+  // description; we create a real board issue in todo on that project,
+  // unassigned, so the architect's deterministic peek treats it as pending
+  // work and specs it (no new tooling — pure intake).
+  const FeatureRequestInput = z.object({
+    projectId: z.number(),
+    description: z.string().min(1),
+    requesterName: z.string().optional(),
+    requesterEmail: z.string().optional(),
+    company: z.string().optional(), // honeypot: hidden field bots fill, humans never see
+  });
+  // Simple in-memory per-IP throttle (spec: N submissions / minute) so the
+  // public endpoint can't be spammed into flooding the board. Per-instance so
+  // tests stay isolated.
+  const FEATURE_REQUEST_MAX = 5;
+  const FEATURE_REQUEST_WINDOW_MS = 60_000;
+  const featureRequestHits = new Map<string, number[]>();
+  const featureRequestKey = (c: Context): string =>
+    c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || "local";
+  const featureRequestThrottled = (c: Context): boolean => {
+    const key = featureRequestKey(c);
+    const now = Date.now();
+    const hits = (featureRequestHits.get(key) ?? []).filter((t) => now - t < FEATURE_REQUEST_WINDOW_MS);
+    if (hits.length >= FEATURE_REQUEST_MAX) {
+      featureRequestHits.set(key, hits);
+      return true;
+    }
+    hits.push(now);
+    featureRequestHits.set(key, hits);
+    return false;
+  };
+
+  app.post("/api/feature-requests", zValidator("json", FeatureRequestInput), (c) => {
+    const input = c.req.valid("json");
+    // Honeypot: a real human never sees this field, so a filled value = bot.
+    if (input.company) {
+      return c.json({ error: "invalid submission" }, 422);
+    }
+    if (featureRequestThrottled(c)) {
+      return c.json({ error: "too many requests — please wait a minute and try again", retryInMs: FEATURE_REQUEST_WINDOW_MS }, 429);
+    }
+    const project = projects.getProject(db, input.projectId);
+    if (!project) return c.json({ error: "unknown project", projectId: input.projectId }, 422);
+    if (!project.deployable) return c.json({ error: "project is not accepting feature requests", projectId: input.projectId }, 422);
+    const description = input.description.trim();
+    if (description.length < 20) {
+      return c.json({ error: "feature description too short — please add at least 20 characters" }, 422);
+    }
+    const attribution = input.requesterEmail
+      ? (input.requesterName ? input.requesterName + " <" + input.requesterEmail + ">" : input.requesterEmail)
+      : (input.requesterName ?? "");
+    const prefix =
+      "## Feature request\n" +
+      (attribution ? "**Requested by:** " + attribution + "\n" : "") +
+      "**Submitted via:** public feature-request form\n\n";
+    const issue = issues.createIssue(db, {
+      projectId: project.id,
+      title: "Feature request: " + description.split(/\n/)[0].slice(0, 80),
+      description: prefix + description,
+      priority: "medium",
+      // assigneeId: undefined -> unassigned, so the architect specs it
+    });
+    logActivity(db, {
+      actorId: 1, actorEmail: "admin@thecollective.com", actorRole: "support",
+      action: "feature_request", summary: "created feature request issue #" + issue.id + " on " + project.name,
+    });
+    return c.json({ id: issue.id, projectId: project.id, title: issue.title, url: "/board?projectId=" + project.id }, 201);
+  });
+
   // ---------- Releases (Spec 06) ----------
   // The web UI has no login; if a Bearer session IS presented, the caller's role
   // must hold the releases cap for mutating/deploying actions.
