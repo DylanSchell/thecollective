@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { openDb, SCHEMA_SQL } from "@collective/core";
+import { createIssue } from "@collective/issues";
 import { callTool, TOOLS } from "./index.js";
 
 const ctx = { db: {} as any, actorId: 1, actorRole: "developer" as const };
@@ -82,5 +84,27 @@ describe("tool input schemas are well-specified", () => {
     for (const t of TOOLS) {
       expect((t.inputSchema as any).additionalProperties, `${t.name} missing additionalProperties:false`).toBe(false);
     }
+  });
+});
+
+describe("deterministic deploy lane (issue #47)", () => {
+  function seedCtx(role = "manager" as const) {
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    return { db, ctx: { db, actorId: 1, actorRole: role } };
+  }
+
+  it("update_issue_status rejects moving an issue into deploy by hand", async () => {
+    const { db, ctx } = seedCtx();
+    const i = createIssue(db, { title: "X" });
+    const out = await callTool("update_issue_status", { issueId: i.id, status: "deploy" }, ctx);
+    expect(out).toMatch(/deploy is a deterministic lane/);
+  });
+
+  it("update_issue rejects moving an issue into deploy by hand", async () => {
+    const { db, ctx } = seedCtx();
+    const i = createIssue(db, { title: "Y" });
+    const out = await callTool("update_issue", { issueId: i.id, status: "deploy" }, ctx);
+    expect(out).toMatch(/deploy is a deterministic lane/);
   });
 });

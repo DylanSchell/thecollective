@@ -209,7 +209,12 @@ export const TOOLS: CollectiveTool[] = [
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "issues.update");
-      return text(issues.updateIssueStatus(ctx.db, Number(args.issueId), args.status as any) ?? "not found");
+      const status = args.status as any;
+      const iid = Number(args.issueId);
+      if (!issues.canEditStatus(ctx.db, iid, status)) {
+        return text({ error: "deploy is a deterministic lane: only a verified merge_pr may move an issue to deploy, and merged deploy items stay owned by devops until shipped" });
+      }
+      return text(issues.updateIssueStatus(ctx.db, iid, status) ?? "not found");
     },
   },
   {
@@ -230,10 +235,15 @@ export const TOOLS: CollectiveTool[] = [
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "issues.update");
-      const out = issues.updateIssue(ctx.db, Number(args.issueId), {
+      const iid = Number(args.issueId);
+      const status = args.status as any;
+      if (status !== undefined && !issues.canEditStatus(ctx.db, iid, status)) {
+        return text({ error: "deploy is a deterministic lane: only a verified merge_pr may move an issue to deploy, and merged deploy items stay owned by devops until shipped" });
+      }
+      const out = issues.updateIssue(ctx.db, iid, {
         title: args.title !== undefined ? String(args.title) : undefined,
         description: args.description !== undefined ? String(args.description) : undefined,
-        status: args.status as any,
+        status,
         priority: args.priority as any,
         assigneeId: args.assigneeId !== undefined ? Number(args.assigneeId) : undefined,
       });
@@ -397,7 +407,25 @@ export const TOOLS: CollectiveTool[] = [
       const repo = args.repo ? String(args.repo) : undefined;
       const { owner: o2, repo: r2 } = resolveRepoFromIssue(ctx.db, args.issueId ? Number(args.issueId) : undefined);
       const pr = await ctx.git.mergePr({ prNumber: Number(args.prNumber), owner: owner ?? o2, repo: repo ?? r2 });
-      return text({ prNumber: pr.number, prTitle: pr.title, state: pr.state, url: pr.url });
+      // Deterministic deploy-lane transition (issue #47): a successful merge is
+      // the ONLY event that may move an issue into the deploy lane. Route the
+      // issue purely from board state — deployable project -> deploy (auto-owned
+      // by devops), otherwise -> done. No agent judgment call.
+      let routed: { status: string; assigneeId: number | null } | null = null;
+      if (args.issueId && pr.state === "merged") {
+        const iid = Number(args.issueId);
+        const proj = ctx.db.get<{ deployable: number }>(
+          "SELECT p.deployable FROM projects p JOIN issues i ON i.project_id = p.id WHERE i.id = ?",
+          iid,
+        );
+        const devops = ctx.db.get<{ id: number }>("SELECT id FROM users WHERE role = 'devops' ORDER BY id LIMIT 1");
+        const out = issues.routeMergedIssue(ctx.db, iid, {
+          deployable: proj?.deployable === 1,
+          devopsUserId: devops?.id ?? 0,
+        });
+        if (out) routed = { status: out.status, assigneeId: out.assignee_id };
+      }
+      return text({ prNumber: pr.number, prTitle: pr.title, state: pr.state, url: pr.url, routed });
     },
   },
   {
