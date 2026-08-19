@@ -42,6 +42,8 @@ export const SCHEMA_SQL = [
     due_date INTEGER,
     position INTEGER NOT NULL DEFAULT 0,
     release_id INTEGER,
+    claimed_by TEXT,
+    claimed_at INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
@@ -66,7 +68,8 @@ export const SCHEMA_SQL = [
     token TEXT,
     status TEXT NOT NULL DEFAULT 'active',
     started_at INTEGER NOT NULL,
-    ended_at INTEGER
+    ended_at INTEGER,
+    last_seen_at INTEGER
   )`,
   `CREATE TABLE IF NOT EXISTS activity (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -110,4 +113,7 @@ export const MIGRATION_SQL = [
   `ALTER TABLE projects ADD COLUMN deploy_port INTEGER`,
   `ALTER TABLE messages ADD COLUMN mentions TEXT NOT NULL DEFAULT '[]'`,
   `ALTER TABLE issues ADD COLUMN release_id INTEGER`,
+  `ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER`,
+  `ALTER TABLE issues ADD COLUMN claimed_by TEXT`,
+  `ALTER TABLE issues ADD COLUMN claimed_at INTEGER`,
 ];

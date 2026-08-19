@@ -46,7 +46,7 @@ let lastIdentity = "";
 const RETRY_AFTER_FAILURE_MS = Number(process.env.DISPATCH_RETRY_MS ?? 15 * 1000);
 const WORKER_MIN_RUN_MS = Number(process.env.DISPATCH_MIN_RUN_MS ?? 60 * 1000);
 
-function launch(identity, repo, role) {
+function launch(identity, repo, role, issueId) {
   // Devops work (deploy/release of in-flight work) needs the HOST docker socket,
   // so route devops identities to the devops-worker service; everything else gets
   // the standard agent-worker. Fire-and-forget: the worker runs detached; quick
@@ -55,11 +55,30 @@ function launch(identity, repo, role) {
   const profile = role === "devops" ? "devops" : "workers";
   const args = ["compose", "-f", COMPOSE + "/docker-compose.yml", "--profile", profile, "run", "--rm"];
   if (repo) args.push("-e", "WORKSPACE_REPO=" + repo);
+  // Scoped work (deterministic): the API claimed THE item; the worker implements
+  // exactly that issue instead of picking its own (no LLM judgment in the pick).
+  if (issueId) args.push("-e", "ISSUE_ID=" + issueId);
   args.push(service, "/app/apps/workers/agent-entrypoint.sh", identity);
-  console.log("[dispatcher] launching " + identity + " via " + service + (repo ? " (repo " + repo + ")" : ""));
+  console.log("[dispatcher] launching " + identity + " via " + service + (repo ? " (repo " + repo + ")" : "") + (issueId ? " (issue " + issueId + ")" : ""));
   const child = spawn("docker", args, { cwd: COMPOSE, stdio: ["ignore", "inherit", "inherit"], detached: true });
   child.on("error", (e) => console.error("[dispatcher] spawn error: " + e.message));
   child.unref();
+}
+
+/** Deterministic claim (no LLM): atomically mark the picked item in_progress. */
+async function claim(identity, issueId) {
+  if (!issueId) return true;
+  const res = await fetch(API + "/api/dispatch/claim", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ identity, issueId }),
+  });
+  if (!res.ok) {
+    const body = await res.text();
+    console.error("[dispatcher] claim failed for " + identity + " issue " + issueId + ": " + res.status + " " + body.slice(0, 200));
+    return false;
+  }
+  return true;
 }
 
 while (true) {
@@ -83,19 +102,25 @@ while (true) {
       const others = workers.filter((r) => r.identity !== lastIdentity);
       const job = (others.length > 0 ? others : workers)[0];
       lastIdentity = job.identity;
-      launch(job.identity, job.repo ?? REPO_MAP[job.identity] ?? "", job.role);
-      // Fire-and-forget launch. A worker that fails fast (endpoint busy 409,
-      // auth error) exits within seconds; check shortly after and if nothing
-      // is running, treat it as a failed attempt and retry the next identity
-      // soon instead of sleeping a full tick. Long-running workers are left
-      // alone — the next poll picks up after they finish.
-      await sleep(WORKER_MIN_RUN_MS);
-      const running = await workerRunning();
-      if (!running) {
-        console.log("[dispatcher] " + job.identity + " worker not running after " + Math.round(WORKER_MIN_RUN_MS / 1000) + "s — likely failed; retrying next identity in " + Math.round(RETRY_AFTER_FAILURE_MS / 1000) + "s");
-        waitMs = RETRY_AFTER_FAILURE_MS;
+      // Claim the picked item BEFORE launching, so the board shows it in_progress
+      // (deterministic, no LLM) and the worker is scoped to exactly that issue.
+      if (await claim(job.identity, job.issueId)) {
+        launch(job.identity, job.repo ?? REPO_MAP[job.identity] ?? "", job.role, job.issueId);
+        // Fire-and-forget launch. A worker that fails fast (endpoint busy 409,
+        // auth error) exits within seconds; check shortly after and if nothing
+        // is running, treat it as a failed attempt and retry the next identity
+        // soon instead of sleeping a full tick. Long-running workers are left
+        // alone — the next poll picks up after they finish.
+        await sleep(WORKER_MIN_RUN_MS);
+        const running = await workerRunning();
+        if (!running) {
+          console.log("[dispatcher] " + job.identity + " worker not running after " + Math.round(WORKER_MIN_RUN_MS / 1000) + "s — likely failed; retrying next identity in " + Math.round(RETRY_AFTER_FAILURE_MS / 1000) + "s");
+          waitMs = RETRY_AFTER_FAILURE_MS;
+        } else {
+          console.log("[dispatcher] " + job.identity + " worker is running — normal cycle, next poll in " + Math.round(TICK / 1000) + "s");
+        }
       } else {
-        console.log("[dispatcher] " + job.identity + " worker is running — normal cycle, next poll in " + Math.round(TICK / 1000) + "s");
+        waitMs = RETRY_AFTER_FAILURE_MS;
       }
     } else if (workers.length > 0) {
       console.log("[dispatcher] work available but a worker is already running — waiting");

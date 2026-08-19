@@ -96,15 +96,31 @@ const workspaceHint = workspaceDir !== process.cwd()
 // Prefer issues assigned to this agent; fall back to the project's open issues.
 const scopedWork = workspaceProject ? scopedIssues(workspaceProject) : work;
 const workSummaryText = workSummary(workspaceProject, work);
-const instruction =
-  "You are the " + session.role + " of The Collective. " +
-  "Run your standard work cycle now. " +
-  "Inbox: " + JSON.stringify(inbox) + ". " +
-  workSummaryText +
-  " Pick the highest-priority open issue in scope and IMPLEMENT it hands-on in the workspace (edit files, " +
-  "commit, push, open a PR). If nothing can be implemented, take a useful coordination action " +
-  "(post a report, move an issue). Then summarize what you did." +
-  workspaceHint;
+// Deterministic orchestration: the API claimed a SPECIFIC issue for this worker
+// (ISSUE_ID passed by the dispatcher). Implement exactly that issue — no LLM pick.
+const scopedIssueId = process.env.ISSUE_ID ? Number(process.env.ISSUE_ID) : null;
+const scopedIssue = scopedIssueId
+  ? await authed<{ id: number; title: string; description: string; status: string; priority: string; project: string | null }>(
+      session.token, "/api/agent/issue/" + scopedIssueId,
+    ).catch(() => null)
+  : null;
+const instruction = scopedIssue
+  ? "You are the " + session.role + " of The Collective. " +
+    "Run your standard work cycle now. Inbox: " + JSON.stringify(inbox) + ". " +
+    "The orchestrator has claimed THIS issue for you to implement (it is already in_progress on the board): " +
+    JSON.stringify(scopedIssue) + ". " +
+    "Implement exactly this issue, hands-on in the workspace (edit files, commit, push). When done, open a pull request with the open_pr tool, passing issueId=" + scopedIssue.id +
+    " (head=<your branch>, base=main, title=..., body=...) so the board advances it to review automatically. Then summarize what you did and end your cycle. " +
+    "If you CANNOT implement it (blocked on missing requirements, credentials, or out of scope): post a message in #management explaining exactly why, then end your cycle — the orchestrator will move it forward." +
+    workspaceHint
+  : "You are the " + session.role + " of The Collective. " +
+    "Run your standard work cycle now. " +
+    "Inbox: " + JSON.stringify(inbox) + ". " +
+    workSummaryText +
+    " Pick the highest-priority open issue in scope and IMPLEMENT it hands-on in the workspace (edit files, " +
+    "commit, push, open a PR). If nothing can be implemented, take a useful coordination action " +
+    "(post a report, move an issue). Then summarize what you did." +
+    workspaceHint;
 
 // NOTE: do not override PI_CODING_AGENT_DIR here. pi's local-model / provider config
 // lives in its config dir (default ~/.pi/agent); redirecting it would discard the
@@ -174,7 +190,16 @@ pi.on("close", (code) => {
   void cleanup().then(() => process.exit(code ?? 0));
 });
 
+// Heartbeat: keep the session's last_seen fresh while pi waits on a long LLM
+// generation, so the API never mistakes a healthy-but-slow turn for a dead
+// session (no tool calls happen during generation). Cleared on cleanup.
+const heartbeat = setInterval(() => {
+  fetch(BASE + "/api/agent/heartbeat", { method: "POST", headers: { Authorization: "Bearer " + session.token } }).catch(() => {});
+}, 45_000);
+heartbeat.unref();
+
 async function cleanup() {
+  clearInterval(heartbeat);
   removeSession(sessionFile);
   // End the Collective session and WAIT for it (bounded) so a failed worker
   // cannot leave a zombie 'active' row that blocks the per-identity gate

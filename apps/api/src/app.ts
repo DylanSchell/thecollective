@@ -14,7 +14,7 @@ import * as releases from "@collective/releases";
 import { gitHostFromEnv } from "@collective/gitproviders";
 import { gitOpsFromEnv, type GitWorkspace } from "@collective/gitops";
 import { roleSystemPrompt } from "@collective/agentkit";
-import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity } from "@collective/core";
+import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, endSessionsForIdentity } from "@collective/core";
 import { AGENT_USERS } from "./agent-users.js";
 
 /** Roles driven by the scheduler tick, not the dispatcher. */
@@ -95,6 +95,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       return null;
     }
     s.lastSeen = now;
+    touchSession(db, token, now);
     return s;
   }
 
@@ -395,13 +396,29 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     //   2. Per-endpoint cap (MAX_ACTIVE_PER_ENDPOINT, default 1): serialize agents
     //      on the same resolved endpoint, allow parallel across endpoints. The
     //      coordination scheduler (manager/team-lead/release) is exempt.
-    const busyIdentity = [...SESSIONS.values()].find((s) => s.email === user.email || s.name === user.name);
-    if (busyIdentity) {
+    // Per-identity gate — supersede-or-wait (deterministic, persisted):
+    //   - If this persona is demonstrably WORKING (a live session with a fresh
+    //     last_seen, in memory OR persisted) -> 409: wait. Never let a fresh
+    //     connect kill ongoing work.
+    //   - If its previous session is stale/dead -> supersede: end it and start
+    //     fresh. Latest connect wins per persona; no timer is the source of truth.
+    const identityWorking =
+      [...SESSIONS.values()].some((s) => (s.email === user.email || s.name === user.name) && now - s.lastSeen < maxAgentIdleMs) ||
+      (db.get<{ last_seen_at: number | null }>(
+        "SELECT last_seen_at FROM sessions WHERE identity = ? AND status='active' ORDER BY id DESC LIMIT 1", identity,
+      )?.last_seen_at ?? 0) >= now - maxAgentIdleMs;
+    if (identityWorking) {
+      const live = [...SESSIONS.values()].find((s) => s.email === user.email || s.name === user.name);
       return c.json({
-        error: "identity busy: " + user.name + " is already active",
-        identity, activeSince: busyIdentity.startedAt,
-        hint: "one agent runs one task at a time — wait for " + user.name + " to finish (or end its session) and retry",
+        error: "identity busy: " + user.name + " is already working",
+        identity, activeSince: live?.startedAt ?? now,
+        hint: "the Collective will not double-launch a working persona — wait for " + user.name + " to finish and retry",
       }, 409);
+    }
+    // stale/dead: supersede any lingering session rows + in-memory entries
+    endSessionsForIdentity(db, identity, now);
+    for (const [tk, s] of [...SESSIONS]) {
+      if (s.email === user.email || s.name === user.name) SESSIONS.delete(tk);
     }
     const active = SESSIONS.size;
     if (maxActiveAgents > 0 && active >= maxActiveAgents) {
@@ -508,6 +525,27 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     return c.json({ cleared: n });
   });
 
+  // Worker heartbeat: the pi bridge pings this while waiting on a long LLM
+  // generation, so a healthy-but-slow turn is never mistaken for a dead session
+  // (last_seen stays fresh in memory AND persisted).
+  app.post("/api/agent/heartbeat", (c) => {
+    const s = bearer(c);
+    if (!s) return c.json({ error: "unauthorized" }, 401);
+    s.lastSeen = Date.now();
+    return c.json({ ok: true });
+  });
+
+  // Issue details for a scoped worker (the orchestrator claimed a specific item).
+  app.get("/api/agent/issue/:id", (c) => {
+    const s = bearer(c);
+    if (!s) return c.json({ error: "unauthorized" }, 401);
+    const row = db.get<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; git_repo: string | null }>(
+      "SELECT i.id, i.title, i.description, i.status, i.priority, p.name AS project, p.git_repo FROM issues i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = ?",
+      Number(c.req.param("id")),
+    );
+    return c.json(row ?? { error: "not found" }, row ? 200 : 404);
+  });
+
   app.post("/api/agent/session/end", (c) => {
     const auth = c.req.header("Authorization");
     const token = auth?.replace(/^Bearer\s+/i, "");
@@ -515,7 +553,21 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       const sess = SESSIONS.get(token);
       SESSIONS.delete(token);
       endSessionByToken(db, token);
-      if (sess) logActivity(db, { actorId: sess.userId, actorEmail: sess.email, actorRole: sess.role, action: "session.end", summary: "disconnected" });
+      if (sess) {
+        logActivity(db, { actorId: sess.userId, actorEmail: sess.email, actorRole: sess.role, action: "session.end", summary: "disconnected" });
+        // Clean-cycle end (deterministic): any issue this persona claimed and left
+        // in_progress with no PR was either finished-without-link or could not be
+        // implemented. Advance it to review so the architect arbitrates (review ->
+        // todo when more spec is needed) instead of it stuck in in_progress.
+        const who = sess.email ?? sess.name;
+        if (who) {
+          const moved = db.run(
+            "UPDATE issues SET status='review', claimed_by=NULL, claimed_at=NULL, position=(SELECT COALESCE(MAX(position),0)+1 FROM issues WHERE status='review'), updated_at=? WHERE status='in_progress' AND claimed_by = ?",
+            Date.now(), who,
+          );
+          if (Number(moved.changes) > 0) console.log("[session] advanced claimed in_progress item(s) to review for " + who);
+        }
+      }
     }
     return c.json({ ok: true });
   });
@@ -527,36 +579,41 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // repo of the FIRST dispatchable item (from its project) so the dispatcher can
   // launch the worker into the right workspace. Falls back to a static per-identity
   // repo map in the dispatcher when no item has a project repo.
-  function dispatchableWork(identityEmail: string, role: string): { work: number; repo: string | null } {
+  function dispatchableWork(identityEmail: string, role: string): { work: number; repo: string | null; issueId: number | null } {
     const user = db.get<{ id: number }>("SELECT id FROM users WHERE email = ?", identityEmail);
-    if (!user) return { work: 0, repo: null };
-    const firstRepo = (sql: string, ...params: (string | number)[]): string | null => {
-      const row = db.get<{ git_repo: string | null }>(sql, ...params);
-      return row?.git_repo ?? null;
-    };
+    if (!user) return { work: 0, repo: null, issueId: null };
+    const candidate = (sql: string, ...params: (string | number)[]): { id: number; git_repo: string | null } | null =>
+      db.get<{ id: number; git_repo: string | null }>(sql, ...params) ?? null;
     switch (role) {
       // Architect is a scheduler-driven review/spec role (see COORDINATION_ROLES),
       // never an execution worker — it must not be launched into a repo workspace
       // where it could do implementation work instead of reviewing.
       case "architect":
-        return { work: 0, repo: null };
+        return { work: 0, repo: null, issueId: null };
       case "developer":
       case "marketing":
       case "documentation":
-      case "junior":
+      case "junior": {
+        // The deterministic pick: continue an in_progress item first (assignment
+        // = ownership, so it can only be this persona's), else the highest-
+        // priority todo. Pure SQL — no LLM judgment.
+        const c = candidate(
+          "SELECT i.id, p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.assignee_id = ? AND i.status IN ('todo','in_progress') AND p.git_repo IS NOT NULL ORDER BY CASE i.status WHEN 'in_progress' THEN 0 ELSE 1 END, CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
+          user.id,
+        );
         return {
           work: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE assignee_id = ? AND status IN ('todo','in_progress')", user.id)?.n ?? 0,
-          repo: firstRepo(
-            "SELECT p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.assignee_id = ? AND i.status IN ('todo','in_progress') AND p.git_repo IS NOT NULL ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
-            user.id,
-          ),
+          repo: c?.git_repo ?? null,
+          issueId: c?.id ?? null,
         };
+      }
       case "devops":
         return {
           work: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE status IN ('deploy','in_progress','review')")?.n ?? 0,
-          repo: firstRepo(
-            "SELECT p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.status IN ('deploy','in_progress','review') AND p.git_repo IS NOT NULL ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
-          ),
+          repo: candidate(
+            "SELECT i.id, p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.status IN ('deploy','in_progress','review') AND p.git_repo IS NOT NULL ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
+          )?.git_repo ?? null,
+          issueId: null,
         };
       case "support":
         // Only unhandled reports count as dispatchable work: exclude the support
@@ -566,12 +623,32 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
             "SELECT COUNT(*) AS n FROM messages m JOIN channels c ON c.id = m.channel_id JOIN users u ON u.id = m.author_id WHERE c.name = 'support' AND m.thread_root_id IS NULL AND u.role != 'support' AND NOT EXISTS (SELECT 1 FROM messages r WHERE r.thread_root_id = m.id)",
           )?.n ?? 0,
           repo: null,
+          issueId: null,
         };
       default:
-        return { work: 0, repo: null };
+        return { work: 0, repo: null, issueId: null };
+    }
+  }
+
+  // Deterministic crash recovery (no LLM): an issue left in_progress by a persona
+  // that is no longer working (stale claim — session dead, no heartbeat) is moved
+  // back to todo so it can be re-claimed. Runs on every dispatch poll.
+  function recoverStuckClaims(now = Date.now()): void {
+    const claims = db.query<{ id: number; claimed_by: string }>(
+      "SELECT id, claimed_by FROM issues WHERE status='in_progress' AND claimed_by IS NOT NULL",
+    );
+    for (const cl of claims) {
+      const persistedAlive = (db.get<{ last_seen_at: number | null }>(
+        "SELECT last_seen_at FROM sessions WHERE identity = ? AND status='active' ORDER BY id DESC LIMIT 1", cl.claimed_by,
+      )?.last_seen_at ?? 0) >= now - maxAgentIdleMs;
+      const memAlive = [...SESSIONS.values()].some((s) => (s.email === cl.claimed_by || s.name === cl.claimed_by) && now - s.lastSeen < maxAgentIdleMs);
+      if (persistedAlive || memAlive) continue;
+      db.run("UPDATE issues SET status='todo', claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=?", now, cl.id);
+      console.log("[recover] issue " + cl.id + " claimed by " + cl.claimed_by + " returned to todo (claim stale, persona not working)");
     }
   }
   app.get("/api/dispatch/pending", (c) => {
+    recoverStuckClaims(Date.now());
     const out = AGENT_USERS
       .filter((u) => !COORDINATION_ROLES.has(u.role))
       .map((u) => {
@@ -580,9 +657,15 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         // endpoint at the per-endpoint cap — the dispatcher should skip it
         // rather than launch a worker that will 409 immediately.
         const busy = [...SESSIONS.values()].filter((s) => s.endpoint === resolved.base_url && s.endpoint).length >= maxActivePerEndpoint;
-        // Identity busy: THE SAME agent already has a live session — one individual
-        // runs one task at a time, so skip it too (per-identity gate).
-        const identityBusy = [...SESSIONS.values()].some((s) => s.email === u.email || s.name === u.name);
+        // Identity busy: THE SAME persona already has a live session — one
+        // individual runs one task at a time. Consulted from persisted state too,
+        // so the answer survives an API restart (a live worker under a restarted
+        // API must not be double-launched).
+        const identityBusy =
+          [...SESSIONS.values()].some((s) => (s.email === u.email || s.name === u.name) && Date.now() - s.lastSeen < maxAgentIdleMs) ||
+          (db.get<{ last_seen_at: number | null }>(
+            "SELECT last_seen_at FROM sessions WHERE identity = ? AND status='active' ORDER BY id DESC LIMIT 1", u.email,
+          )?.last_seen_at ?? 0) >= Date.now() - maxAgentIdleMs;
         return { identity: u.email, role: u.role, endpoint: resolved.base_url, endpointBusy: busy, identityBusy, ...dispatchableWork(u.email, u.role) };
       });
     // Review backlog: while anything sits in the review column the dispatcher
@@ -591,6 +674,32 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // merge) instead of being starved by back-to-back devon runs.
     const reviewBacklog = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE status = 'review'")?.n ?? 0;
     return c.json({ reviewBacklog, pending: out });
+  });
+
+  // Deterministic claim: the dispatcher calls this immediately BEFORE launching a
+  // worker. Atomically moves the candidate todo -> in_progress and records who
+  // claimed it (or refreshes the claim on a continued in_progress item). Returns
+  // 409 if the issue is no longer claimable.
+  app.post("/api/dispatch/claim", zValidator("json", z.object({ identity: z.string().min(1), issueId: z.number() })), (c) => {
+    const { identity, issueId } = c.req.valid("json");
+    const user = db.get<{ id: number; email: string | null; role: string }>("SELECT id, email, role FROM users WHERE email = ? OR name = ?", identity, identity);
+    if (!user) return c.json({ error: "unknown identity: " + identity }, 404);
+    const issue = db.get<{ id: number; assignee_id: number | null; status: string; claimed_by: string | null }>(
+      "SELECT id, assignee_id, status, claimed_by FROM issues WHERE id = ?", issueId,
+    );
+    if (!issue) return c.json({ error: "issue not found" }, 404);
+    if (issue.assignee_id !== user.id) return c.json({ error: "not assigned to this identity" }, 409);
+    const now = Date.now();
+    if (issue.status === "todo") {
+      const nextPos = db.get<{ m: number | null }>("SELECT MAX(position) AS m FROM issues WHERE status='in_progress'")?.m ?? 0;
+      db.run("UPDATE issues SET status='in_progress', position=?, claimed_by=?, claimed_at=?, updated_at=? WHERE id=?", nextPos + 1, identity, now, now, issueId);
+      console.log("[dispatch] claimed issue " + issueId + " for " + identity);
+    } else if (issue.status === "in_progress" && issue.claimed_by === identity) {
+      db.run("UPDATE issues SET claimed_at=?, updated_at=? WHERE id=?", now, now, issueId);
+    } else {
+      return c.json({ error: "issue not claimable in state " + issue.status }, 409);
+    }
+    return c.json({ ok: true, issueId, status: "in_progress" });
   });
 
   // ---------- Dashboard / observability ----------

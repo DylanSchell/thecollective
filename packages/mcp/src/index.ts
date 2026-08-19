@@ -316,7 +316,7 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "open_pr",
-    description: "Open a pull request for an already-pushed branch (agent works in its own clone; no server checkout needed).",
+    description: "Open a pull request for an already-pushed branch (agent works in its own clone; no server checkout needed). Pass issueId so the board auto-advances the issue to review (deterministic work-cycle).",
     inputSchema: {
       type: "object",
       properties: {
@@ -325,6 +325,7 @@ export const TOOLS: CollectiveTool[] = [
         title: { type: "string", description: "PR title" },
         body: { type: "string", description: "PR description" },
         repo: { type: "string", description: "Repo name, or \"owner/name\" (defaults to the git host default owner)" },
+        issueId: { type: "number", description: "Collective issue this PR implements — the board moves it todo/in_progress -> review automatically" },
       },
       required: ["head", "title"],
       additionalProperties: false,
@@ -344,7 +345,19 @@ export const TOOLS: CollectiveTool[] = [
         owner,
         repo: name,
       });
-      return text({ prNumber: pr.number, prTitle: pr.title, prUrl: pr.url, state: pr.state });
+      // Deterministic advance: a PR opened for a claimed issue is the "done"
+      // signal — move it to review (archi arbitrates) and clear the claim.
+      let moved = false;
+      if (args.issueId !== undefined) {
+        const iid = Number(args.issueId);
+        const issue = ctx.db.get<{ status: string }>("SELECT status FROM issues WHERE id = ?", iid);
+        if (issue && (issue.status === "todo" || issue.status === "in_progress")) {
+          issues.updateIssueStatus(ctx.db, iid, "review");
+          ctx.db.run("UPDATE issues SET claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=?", Date.now(), iid);
+          moved = true;
+        }
+      }
+      return text({ prNumber: pr.number, prTitle: pr.title, prUrl: pr.url, state: pr.state, issueAdvancedToReview: moved });
     },
   },
   {
