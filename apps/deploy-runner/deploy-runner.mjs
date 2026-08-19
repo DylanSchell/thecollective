@@ -218,9 +218,9 @@ async function deployPlatform() {
     await gsh(["fetch", "origin", "main"], workDir);
     await gsh(["reset", "--hard", "origin/main"], workDir);
     // 2. Rebuild the api image (bundles web + all service code).
-    await sh(["compose", "-f", workDir + "/docker-compose.yml", "build", "api"], workDir);
+    await sh(["compose", "-p", "thecollective", "-f", workDir + "/docker-compose.yml", "build", "api"], workDir);
     // 3. Recreate platform services. Profiles include dispatcher + deploy-runner.
-    await sh(["compose", "-f", workDir + "/docker-compose.yml", "--profile", "deploy-runner", "up", "-d", "api", "agents", "dispatcher", "deploy-runner"], workDir);
+    await sh(["compose", "-p", "thecollective", "-f", workDir + "/docker-compose.yml", "--profile", "deploy-runner", "up", "-d", "api", "agents", "dispatcher", "deploy-runner"], workDir);
     // 4. Verify the API comes up (retry — fresh container).
     let ok = false;
     for (let attempt = 0; attempt < 15; attempt++) {
