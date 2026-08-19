@@ -96,12 +96,16 @@ describe("getPendingWork role-matched queue", () => {
     expect(w[0].hint.toLowerCase()).toContain("deploy");
   });
   it("manager sees review-status issues as dispatch work", () => {
-    db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-review','','review','high',1,1)");
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at, pr_number, pr_repo) VALUES (1,'issue-review','','review','high',1,1,77,'dylan/thecollective')");
     const w = getPendingWork(db, "manager");
     const review = w.filter((i) => i.kind === "review");
     expect(review).toHaveLength(1);
     expect(review[0].title).toContain("issue-review");
-    expect(review[0].hint.toLowerCase()).toContain("dispatch");
+    // Deterministic PR identity: the hint must name the exact PR from the
+    // back-link (no guessing among every open PR) and forbid manual lane moves.
+    expect(review[0].hint).toContain("PR #77 (dylan/thecollective)");
+    expect(review[0].hint).toContain("issueId " + review[0].id);
+    expect(review[0].hint.toLowerCase()).toContain("auto-routes");
   });
   it("architect sees review-status issues ahead of spec work", () => {
     db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-review','','review','high',1,1)");
