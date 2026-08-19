@@ -44,6 +44,8 @@ export const SCHEMA_SQL = [
     release_id INTEGER,
     claimed_by TEXT,
     claimed_at INTEGER,
+    pr_number INTEGER,
+    pr_repo TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
@@ -116,4 +118,6 @@ export const MIGRATION_SQL = [
   `ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER`,
   `ALTER TABLE issues ADD COLUMN claimed_by TEXT`,
   `ALTER TABLE issues ADD COLUMN claimed_at INTEGER`,
+  `ALTER TABLE issues ADD COLUMN pr_number INTEGER`,
+  `ALTER TABLE issues ADD COLUMN pr_repo TEXT`,
 ];

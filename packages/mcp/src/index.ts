@@ -356,6 +356,16 @@ export const TOOLS: CollectiveTool[] = [
           ctx.db.run("UPDATE issues SET claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=?", Date.now(), iid);
           moved = true;
         }
+        // Deterministic pr_number back-link (no LLM dependency): merge_pr can
+        // later resolve this issue from the PR number alone, even when the
+        // manager forgets to pass issueId. The repo is the issue's project repo.
+        const repoRow = ctx.db.get<{ git_repo: string | null }>(
+          "SELECT p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.id = ? AND p.git_repo IS NOT NULL",
+          iid,
+        );
+        if (repoRow?.git_repo) {
+          ctx.db.run("UPDATE issues SET pr_number=?, pr_repo=?, updated_at=? WHERE id=?", pr.number, repoRow.git_repo, Date.now(), iid);
+        }
       }
       return text({ prNumber: pr.number, prTitle: pr.title, prUrl: pr.url, state: pr.state, issueAdvancedToReview: moved });
     },
@@ -424,9 +434,23 @@ export const TOOLS: CollectiveTool[] = [
       // the ONLY event that may move an issue into the deploy lane. Route the
       // issue purely from board state — deployable project -> deploy (auto-owned
       // by devops), otherwise -> done. No agent judgment call.
+      //
+      // Deterministic issue resolution: when the manager merges a PR without
+      // passing issueId, resolve the issue from the pr_number back-link that
+      // open_pr recorded — the LLM must not be the gatekeeper of this transition.
+      const repoHint = r2 ?? (repo ? String(repo) : null);
+      const resolvedId =
+        args.issueId !== undefined
+          ? Number(args.issueId)
+          : (ctx.db.get<{ id: number }>(
+              "SELECT id FROM issues WHERE pr_number = ? AND status != 'done' AND (pr_repo IS NULL OR pr_repo = '' OR ? IS NULL OR pr_repo = ?) ORDER BY id DESC LIMIT 1",
+              Number(args.prNumber),
+              repoHint,
+              repoHint,
+            )?.id ?? undefined);
       let routed: { status: string; assigneeId: number | null } | null = null;
-      if (args.issueId && pr.state === "merged") {
-        const iid = Number(args.issueId);
+      if (resolvedId !== undefined && pr.state === "merged") {
+        const iid = resolvedId;
         const proj = ctx.db.get<{ deployable: number }>(
           "SELECT p.deployable FROM projects p JOIN issues i ON i.project_id = p.id WHERE i.id = ?",
           iid,
@@ -438,7 +462,7 @@ export const TOOLS: CollectiveTool[] = [
         });
         if (out) routed = { status: out.status, assigneeId: out.assignee_id };
       }
-      return text({ prNumber: pr.number, prTitle: pr.title, state: pr.state, url: pr.url, routed });
+      return text({ prNumber: pr.number, prTitle: pr.title, state: pr.state, url: pr.url, routed, resolvedIssueId: resolvedId ?? null });
     },
   },
   {

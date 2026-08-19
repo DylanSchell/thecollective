@@ -108,3 +108,52 @@ describe("deterministic deploy lane (issue #47)", () => {
     expect(out).toMatch(/deploy is a deterministic lane/);
   });
 });
+
+describe("deterministic pr_number back-link + merge resolution", () => {
+  function seed(overrides: { deployable?: number; prNumber?: number; status?: string } = {}) {
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    db.run("INSERT INTO projects (name, git_repo, deployable, created_at, updated_at) VALUES ('The Collective', 'dylan/thecollective', ?, ?, ?)",
+      overrides.deployable ?? 1, Date.now(), Date.now());
+    const proj = db.get<{ id: number }>("SELECT id FROM projects ORDER BY id DESC LIMIT 1")!.id;
+    const issue = createIssue(db, { title: "Some work", projectId: proj });
+    db.run("UPDATE issues SET status=?, pr_number=?, pr_repo=? WHERE id=?",
+      overrides.status ?? "in_progress", overrides.prNumber ?? 42, "dylan/thecollective", issue.id);
+    return { db, issue };
+  }
+
+  const fakeGit = {
+    openPr: async () => ({ number: 42, state: "open", title: "PR", url: "u", head: "feat/x" }),
+    mergePr: async () => ({ number: 42, state: "merged", title: "PR", url: "u" }),
+  };
+  const mgrCtx = (db: any) => ({ db, actorId: 1, actorRole: "manager" as const, git: fakeGit as any });
+
+  it("open_pr records pr_number + pr_repo and advances to review", async () => {
+    const { db, issue } = seed();
+    db.run("UPDATE issues SET status='todo', pr_number=NULL, pr_repo=NULL WHERE id=?", issue.id);
+    const out = JSON.parse(await callTool("open_pr", { head: "feat/x", title: "PR", issueId: issue.id }, mgrCtx(db)));
+    expect(out.issueAdvancedToReview).toBe(true);
+    const row = db.get<{ status: string; pr_number: number; pr_repo: string }>("SELECT status, pr_number, pr_repo FROM issues WHERE id=?", issue.id)!;
+    expect(row.status).toBe("review");
+    expect(row.pr_number).toBe(42);
+    expect(row.pr_repo).toBe("dylan/thecollective");
+  });
+
+  it("merge_pr without issueId resolves the issue from pr_number and routes to deploy", async () => {
+    const { db, issue } = seed({ deployable: 1, status: "review", prNumber: 42 });
+    const out = JSON.parse(await callTool("merge_pr", { prNumber: 42 }, mgrCtx(db)));
+    expect(out.resolvedIssueId).toBe(issue.id);
+    expect(out.routed?.status).toBe("deploy");
+    const row = db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!;
+    expect(row.status).toBe("deploy");
+  });
+
+  it("merge_pr without issueId and without a back-link does not route", async () => {
+    const { db, issue } = seed({ status: "review" });
+    db.run("UPDATE issues SET pr_number=NULL, pr_repo=NULL WHERE id=?", issue.id);
+    const out = JSON.parse(await callTool("merge_pr", { prNumber: 42 }, mgrCtx(db)));
+    expect(out.resolvedIssueId).toBeNull();
+    const row = db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!;
+    expect(row.status).toBe("review");
+  });
+});
