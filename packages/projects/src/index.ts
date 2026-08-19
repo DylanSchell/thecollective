@@ -23,7 +23,8 @@ interface ProjectRow {
   id: number; name: string; description: string; status: string;
   owner_id: number | null; idea_id: number | null;
   git_host: string | null; git_repo: string | null;
-  deployable: number; created_at: number; updated_at: number;
+  deployable: number; deploy_port: number | null;
+  created_at: number; updated_at: number;
 }
 
 function rowToProject(row: ProjectRow): Project {
@@ -32,6 +33,7 @@ function rowToProject(row: ProjectRow): Project {
     owner_id: row.owner_id, idea_id: row.idea_id,
     git_host: row.git_host, git_repo: row.git_repo,
     deployable: row.deployable === 1,
+    deploy_port: row.deploy_port ?? null,
     created_at: row.created_at, updated_at: row.updated_at,
   };
 }
@@ -47,13 +49,13 @@ export function getProject(db: Db, id: number): Project | undefined {
 
 export function createProject(
   db: Db,
-  opts: { name: string; description?: string; ownerId?: number; ideaId?: number; gitHost?: string; gitRepo?: string; deployable?: boolean },
+  opts: { name: string; description?: string; ownerId?: number; ideaId?: number; gitHost?: string; gitRepo?: string; deployable?: boolean; deployPort?: number },
 ): Project {
   const now = Date.now();
   const { lastInsertRowid } = db.run(
-    "INSERT INTO projects (name, description, status, owner_id, idea_id, git_host, git_repo, deployable, created_at, updated_at) VALUES (?, ?, 'idea', ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO projects (name, description, status, owner_id, idea_id, git_host, git_repo, deployable, deploy_port, created_at, updated_at) VALUES (?, ?, 'idea', ?, ?, ?, ?, ?, ?, ?, ?)",
     opts.name, opts.description ?? "", opts.ownerId ?? null, opts.ideaId ?? null,
-    opts.gitHost ?? null, opts.gitRepo ?? null, opts.deployable ? 1 : 0, now, now,
+    opts.gitHost ?? null, opts.gitRepo ?? null, opts.deployable ? 1 : 0, opts.deployPort ?? null, now, now,
   );
   // Seeding an idea into a project consumes it: an idea that is already turned
   // into a project must not stay in the manager's pending queue ("open") forever.
@@ -67,7 +69,7 @@ export function createProject(
 export function updateProject(
   db: Db,
   id: number,
-  patch: { name?: string; description?: string; ownerId?: number | null; ideaId?: number | null; gitHost?: string | null; gitRepo?: string | null; deployable?: boolean },
+  patch: { name?: string; description?: string; ownerId?: number | null; ideaId?: number | null; gitHost?: string | null; gitRepo?: string | null; deployable?: boolean; deployPort?: number | null },
 ): Project | undefined {
   const sets: string[] = [];
   const params: unknown[] = [];
@@ -78,6 +80,7 @@ export function updateProject(
   if (patch.gitHost !== undefined) { sets.push("git_host = ?"); params.push(patch.gitHost); }
   if (patch.gitRepo !== undefined) { sets.push("git_repo = ?"); params.push(patch.gitRepo); }
   if (patch.deployable !== undefined) { sets.push("deployable = ?"); params.push(patch.deployable ? 1 : 0); }
+  if (patch.deployPort !== undefined) { sets.push("deploy_port = ?"); params.push(patch.deployPort); }
   if (sets.length === 0) return getProject(db, id);
   sets.push("updated_at = ?");
   params.push(Date.now(), id);
@@ -87,7 +90,8 @@ export function updateProject(
 
 export function updateProjectStatus(db: Db, id: number, status: ProjectStatus): Project | undefined {
   db.run("UPDATE projects SET status = ?, updated_at = ? WHERE id = ?", status, Date.now(), id);
-  return db.get<Project>("SELECT * FROM projects WHERE id = ?", id);
+  const row = db.get<ProjectRow>("SELECT * FROM projects WHERE id = ?", id);
+  return row ? rowToProject(row) : undefined;
 }
 
 export function assignProjectOwner(db: Db, id: number, ownerId: number): Project | undefined {

@@ -17,6 +17,7 @@ export interface Project {
   owner_id: number | null; idea_id: number | null;
   git_host: string | null; git_repo: string | null;
   deployable: boolean;
+  deploy_port: number | null;
   created_at: number; updated_at: number;
 }
 export interface Issue {

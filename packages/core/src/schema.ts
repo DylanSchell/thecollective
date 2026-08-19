@@ -55,6 +55,7 @@ export const SCHEMA_SQL = [
     git_host TEXT,
     git_repo TEXT,
     deployable INTEGER NOT NULL DEFAULT 0,
+    deploy_port INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
@@ -106,6 +107,7 @@ export const MIGRATION_SQL = [
   `ALTER TABLE issues ADD COLUMN due_date INTEGER`,
   `ALTER TABLE issues ADD COLUMN position INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE projects ADD COLUMN deployable INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE projects ADD COLUMN deploy_port INTEGER`,
   `ALTER TABLE messages ADD COLUMN mentions TEXT NOT NULL DEFAULT '[]'`,
   `ALTER TABLE issues ADD COLUMN release_id INTEGER`,
 ];
