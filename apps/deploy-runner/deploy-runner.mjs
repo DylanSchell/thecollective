@@ -76,7 +76,9 @@ async function deployLaneIssue(issue) {
     return;
   }
   if (!info.repo || !info.port) {
-    console.error("[deploy-runner] issue #" + issue.id + " missing repo/port — leaving in deploy (project: " + info.name + ")");
+    // No deploy_port => not a single-container site (e.g. the platform itself).
+    // Leave in deploy: the platform self-deploy path (issue #52) owns it.
+    console.log("[deploy-runner] issue #" + issue.id + " project has no deploy_port (" + info.name + ") — leaving for self-deploy");
     return;
   }
   const [owner, name] = info.repo.split("/", 2);
@@ -97,8 +99,13 @@ async function deployLaneIssue(issue) {
     guard(name);
     await sh(["rm", "-f", name]).catch(() => undefined);
     await sh(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", info.port + ":80", image]);
-    // Verify: HTTP 200 on the host port.
-    const code = await fetch("http://127.0.0.1:" + info.port + "/").then((r) => r.status).catch(() => 0);
+    // Verify with retry: the container may still be starting.
+    let code = 0;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      code = await fetch("http://127.0.0.1:" + info.port + "/").then((r) => r.status).catch(() => 0);
+      if (code === 200) break;
+      await sleep(2000);
+    }
     if (code !== 200) throw new Error("verify failed: HTTP " + code + " on :" + info.port);
     await patch("/api/issues/" + issue.id, { status: "done" });
     console.log("[deploy-runner] issue #" + issue.id + " -> done (HTTP " + code + ")");
@@ -155,7 +162,14 @@ async function deployRelease(release) {
     guard(name);
     await sh(["rm", "-f", name]).catch(() => undefined);
     await sh(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", port + ":80", image]);
-    const code = await fetch("http://127.0.0.1:" + port + "/").then((r) => r.status).catch(() => 0);
+    // Verify with retry: the container may still be starting (nginx healthcheck
+    // takes a moment) — poll up to ~20s before declaring failure.
+    let code = 0;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      code = await fetch("http://127.0.0.1:" + port + "/").then((r) => r.status).catch(() => 0);
+      if (code === 200) break;
+      await sleep(2000);
+    }
     if (code !== 200) throw new Error("verify failed: HTTP " + code + " on :" + port);
     await patch("/api/releases/" + release.id, { status: "deployed" });
     // Ship complete: close the release's issues (deploy-lane -> done).
