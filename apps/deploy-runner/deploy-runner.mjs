@@ -147,6 +147,14 @@ async function deployRelease(release) {
       guard(line);
     }
     await patch("/api/releases/" + release.id, { status: "deployed" });
+    // Ship complete: close the release's issues (deploy-lane -> done).
+    const shipped = await j("/api/releases/" + release.id);
+    for (const iss of shipped.issues) {
+      if (iss.status === "deploy" || iss.status === "in_progress") {
+        await patch("/api/issues/" + iss.id, { status: "done" });
+        console.log("[deploy-runner] release #" + release.id + " issue #" + iss.id + " -> done");
+      }
+    }
     console.log("[deploy-runner] release #" + release.id + " -> deployed");
   } catch (e) {
     console.error("[deploy-runner] deploy of #" + release.id + " FAILED: " + (e.message || e));
@@ -154,14 +162,102 @@ async function deployRelease(release) {
   }
 }
 
+/**
+ * Release scheduler (deterministic, no LLM): group deploy-lane issues into
+ * releases automatically so shipping is fully automated. Every tick:
+ *   1. For each project with deploy-lane issues, find-or-create a draft release.
+ *   2. Assign each deploy-lane issue to its project's release (respecting issues
+ *      a human already placed in a different release — UI is the escape hatch).
+ *   3. Promote a release to 'ready' when all its issues are merged (readiness
+ *      counts 'deploy' as ready) + CI green.
+ *   4. Auto trigger_deploy -> 'deploying' -> deployRelease ships it.
+ */
+async function scheduleReleases() {
+  const deployIssues = await j("/api/issues?status=deploy");
+  const projects = await j("/api/projects");
+  let releases = await j("/api/releases");
+  const issues = await j("/api/issues");
+  const projectOf = new Map(projects.map((p) => [p.id, p]));
+
+  // Group deploy-lane issues by project.
+  const byProject = new Map();
+  for (const i of deployIssues) {
+    if (i.project_id == null) continue;
+    if (!byProject.has(i.project_id)) byProject.set(i.project_id, []);
+    byProject.get(i.project_id).push(i);
+  }
+
+  for (const [projectId, laneIssues] of byProject) {
+    const project = projectOf.get(projectId);
+    if (!project || project.deployable !== true) {
+      // Non-deployable project: no release needed — mark lane items done.
+      for (const i of laneIssues) {
+        console.log("[deploy-runner] issue #" + i.id + " on non-deployable project — done");
+        await patch("/api/issues/" + i.id, { status: "done" });
+      }
+      continue;
+    }
+    // Find-or-create the project's open (draft/ready) release.
+    let rel = releases.find((r) => r.project_id === projectId && (r.status === "draft" || r.status === "ready"));
+    if (!rel) {
+      const name = project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + new Date().toISOString().slice(0, 10);
+      console.log("[deploy-runner] auto-creating release \"" + name + "\" for " + project.name);
+      const created = await fetch(API + "/api/releases", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, projectId }),
+      });
+      if (!created.ok) throw new Error("create release -> " + created.status + " " + (await created.text()));
+      rel = await created.json();
+      releases = await j("/api/releases");
+    }
+    // Assign each deploy-lane issue to this release (unless a human moved it elsewhere).
+    for (const i of laneIssues) {
+      const placed = issues.find((x) => x.id === i.id);
+      if (placed && placed.release_id != null && placed.release_id !== rel.id) {
+        console.log("[deploy-runner] issue #" + i.id + " already in release #" + placed.release_id + " — leaving (human override)");
+        continue;
+      }
+      if (placed && placed.release_id !== rel.id) {
+        await patch("/api/issues/" + i.id, { releaseId: rel.id });
+        console.log("[deploy-runner] issue #" + i.id + " -> release #" + rel.id);
+      }
+    }
+    // Promote when ready (all merged + CI green assumed) and auto-trigger deploy.
+    const detail = await j("/api/releases/" + rel.id);
+    let relFresh = rel;
+    if (detail.readiness.ready && relFresh.status === "draft") {
+      console.log("[deploy-runner] release #" + rel.id + " ready — promoting + deploying");
+      await patch("/api/releases/" + rel.id, { status: "ready" });
+      relFresh = await j("/api/releases/" + rel.id);
+    }
+    if (relFresh.status === "ready") {
+      try {
+        const resp = await fetch(API + "/api/releases/" + rel.id + "/deploy", { method: "POST" });
+        if (!resp.ok) throw new Error("trigger deploy -> " + resp.status + " " + (await resp.text()));
+        console.log("[deploy-runner] release #" + rel.id + " deploy triggered");
+      } catch (e) {
+        console.error("[deploy-runner] trigger deploy #" + rel.id + " failed: " + (e.message || e));
+      }
+    }
+  }
+}
+
 async function tick() {
   try {
+    // Queue 0: auto-schedule releases from the deploy lane (deterministic).
+    await scheduleReleases();
     // Queue 1: releases in 'deploying'
     const releases = await j("/api/releases?status=deploying");
     for (const r of releases) await deployRelease(r);
-    // Queue 2: deploy-lane issues (every-merge-ships bridge)
+    // Queue 2: deploy-lane issues NOT in a release (every-merge-ships fallback)
     const deployIssues = await j("/api/issues?status=deploy");
-    for (const i of deployIssues) await deployLaneIssue(i);
+    const issues = await j("/api/issues");
+    for (const i of deployIssues) {
+      const placed = issues.find((x) => x.id === i.id);
+      if (placed && placed.release_id != null) continue; // handled via its release
+      await deployLaneIssue(i);
+    }
   } catch (e) {
     console.error("[deploy-runner] tick error: " + (e.message || e));
   }
