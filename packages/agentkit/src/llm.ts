@@ -53,9 +53,16 @@ export class OpenAICompatibleProvider implements LLMProvider {
       ?? "gpt-4o-mini";
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (apiKey) headers["Authorization"] = "Bearer " + apiKey;
+    // Bounded LLM calls: a hung endpoint (e.g. a llama-swap backend wedged behind
+    // an evicted model) must surface as an error, not wedge the agent's turn
+    // forever — an unresolved chat() leaves the session never-ended and locks the
+    // identity out via supersede-or-wait (409) until the stale TTL. Timeout is
+    // generous (reasoning models are slow) and configurable via LLM_TIMEOUT_MS.
+    const timeoutMs = Number(process.env.LLM_TIMEOUT_MS ?? 240_000);
     const res = await fetch(baseUrl + "/chat/completions", {
       method: "POST",
       headers,
+      signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         model,
         messages,
