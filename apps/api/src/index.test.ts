@@ -479,3 +479,83 @@ describe("releases API (Spec 06)", () => {
     expect((await ok.json()).status).toBe("deploying");
   });
 });
+
+describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
+  it("connect supersedes a stale persisted session but 409s a working one", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db, { git: null, maxActiveAgents: 0 });
+    // stale zombie: a persisted active row from a crashed worker, old last_seen
+    db.run("INSERT INTO sessions (identity, role, token, status, started_at, last_seen_at) VALUES (?,?,?,?,?,?)",
+      "devon@thecollective.com", "developer", "dead-token", "active", Date.now() - 1_200_000, Date.now() - 1_200_000);
+    // fresh connect must SUPERSEDE the stale row (latest wins per persona), not 409
+    const ok = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    expect(ok.status).toBe(200);
+    const zombie = db.get<{ status: string }>("SELECT status FROM sessions WHERE token = 'dead-token'")!;
+    expect(zombie.status).toBe("ended");
+    // while the persona is working (live session, fresh last_seen) a second connect 409s
+    const again = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    expect(again.status).toBe(409);
+    expect((await again.json()).error).toContain("identity busy");
+  });
+
+  it("heartbeat keeps a long turn alive and refreshes persisted last_seen", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db, { git: null, maxAgentIdleMs: 60_000 });
+    const sess = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    const before = db.get<{ last_seen_at: number }>("SELECT last_seen_at FROM sessions WHERE token = ?", sess.token)!.last_seen_at;
+    await new Promise((r) => setTimeout(r, 5));
+    const hb = await req(app, "/api/agent/heartbeat", { method: "POST", token: sess.token });
+    expect(hb.status).toBe(200);
+    const after = db.get<{ last_seen_at: number }>("SELECT last_seen_at FROM sessions WHERE token = ?", sess.token)!.last_seen_at;
+    expect(after).toBeGreaterThan(before);
+    // unauthorized heartbeat rejected
+    expect((await req(app, "/api/agent/heartbeat", { method: "POST" })).status).toBe(401);
+  });
+
+  it("dispatch/claim deterministically moves the picked item todo -> in_progress", async () => {
+    const { db, devon } = seedDb();
+    const { app } = createApp(db, { git: null });
+    const proj = db.run("INSERT INTO projects (name, status, git_host, git_repo, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+      "Platform", "in_progress", "forgejo", "dylan/thecollective", Date.now(), Date.now());
+    const issue = createIssue(db, { title: "Scoped work", priority: "high", assigneeId: devon, projectId: Number(proj.lastInsertRowid) });
+    const res = await req(app, "/api/dispatch/claim", { body: { identity: "devon@thecollective.com", issueId: issue.id } });
+    expect(res.status).toBe(200);
+    const row = db.get<{ status: string; claimed_by: string | null }>("SELECT status, claimed_by FROM issues WHERE id = ?", issue.id)!;
+    expect(row.status).toBe("in_progress");
+    expect(row.claimed_by).toBe("devon@thecollective.com");
+    // re-claim by the same identity refreshes; by another identity -> 409
+    const again = await req(app, "/api/dispatch/claim", { body: { identity: "devon@thecollective.com", issueId: issue.id } });
+    expect(again.status).toBe(200);
+    // pending now exposes the deterministic candidate (issueId + repo-less pick)
+    const pending = await (await req(app, "/api/dispatch/pending")).json();
+    const devonRow = pending.pending.find((r: any) => r.identity === "devon@thecollective.com");
+    expect(devonRow.issueId).toBe(issue.id);
+  });
+
+  it("recovery sweep returns a stale claim to todo for reprocessing", async () => {
+    const { db, devon } = seedDb();
+    const { app } = createApp(db, { git: null });
+    const issue = createIssue(db, { title: "Crashed work", assigneeId: devon });
+    // claim it, then leave NO live session (simulates a worker crash with no heartbeat)
+    await req(app, "/api/dispatch/claim", { body: { identity: "devon@thecollective.com", issueId: issue.id } });
+    let row = db.get<{ status: string; claimed_by: string | null }>("SELECT status, claimed_by FROM issues WHERE id = ?", issue.id)!;
+    expect(row.status).toBe("in_progress");
+    // dispatch poll triggers the sweep: persona not working (no session at all) -> back to todo
+    await req(app, "/api/dispatch/pending");
+    row = db.get<{ status: string; claimed_by: string | null }>("SELECT status, claimed_by FROM issues WHERE id = ?", issue.id)!;
+    expect(row.status).toBe("todo");
+    expect(row.claimed_by).toBeNull();
+  });
+
+  it("clean session end advances a claimed in_progress item to review (archi arbitrates)", async () => {
+    const { db, devon } = seedDb();
+    const { app } = createApp(db, { git: null });
+    const issue = createIssue(db, { title: "Done-but-no-PR", assigneeId: devon });
+    await req(app, "/api/dispatch/claim", { body: { identity: "devon@thecollective.com", issueId: issue.id } });
+    const sess = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    await req(app, "/api/agent/session/end", { method: "POST", token: sess.token });
+    const row = db.get<{ status: string; claimed_by: string | null }>("SELECT status, claimed_by FROM issues WHERE id = ?", issue.id)!;
+    expect(row.status).toBe("review");
+    expect(row.claimed_by).toBeNull();
+  });
+});

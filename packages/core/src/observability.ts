@@ -16,10 +16,20 @@ export function listActivity(db: Db, limit = 50): Activity[] {
 
 export function startSession(db: Db, s: { identity: string; role: string; token: string }): SessionRow {
   const r = db.run(
-    "INSERT INTO sessions (identity, role, token, status, started_at) VALUES (?,?,?,'active',?)",
-    s.identity, s.role, s.token, now(),
+    "INSERT INTO sessions (identity, role, token, status, started_at, last_seen_at) VALUES (?,?,?,'active',?,?)",
+    s.identity, s.role, s.token, now(), now(),
   );
   return db.get<SessionRow>("SELECT * FROM sessions WHERE id = ?", r.lastInsertRowid)!;
+}
+
+/** Refresh a session's persisted last-seen (heartbeats + any authenticated call). */
+export function touchSession(db: Db, token: string, at: number = Date.now()): void {
+  db.run("UPDATE sessions SET last_seen_at = ? WHERE token = ? AND status = 'active'", at, token);
+}
+
+/** End every active session row for an identity (supersede on reconnect). */
+export function endSessionsForIdentity(db: Db, identity: string, at: number = Date.now()): void {
+  db.run("UPDATE sessions SET status='ended', ended_at=? WHERE identity = ? AND status='active'", at, identity);
 }
 
 export function endSessionByToken(db: Db, token: string): void {
