@@ -28,6 +28,10 @@ export interface SchedulerOptions {
   forceCheckMs?: number;
   /** Max tool-call turns per run. Default 8. */
   maxTurns?: number;
+  /** Liveness heartbeat interval while a cycle is running. Default 30s — keeps
+   *  the session's persisted last_seen fresh so slow-but-healthy turns are never
+   *  superseded. */
+  heartbeatMs?: number;
   /** Called each tick for observability; errors are non-fatal. */
   onTick?: (report: TickReport) => void;
 }
@@ -107,32 +111,42 @@ export class ContinuousAgentScheduler {
       ". Pending work: " + JSON.stringify(work) +
       ". Take the most useful permitted action(s) on this work, then summarize what you did.";
 
-    if (this.opts.llm.stub) {
-      // Deterministic demo path: report the pending work to the first channel.
-      let firstId = 1;
-      try {
-        const chans = await client.executeTool(session.token, "list_channels", {});
-        const arr = JSON.parse(chans.result);
-        if (Array.isArray(arr) && arr.length > 0) firstId = arr[0].id;
-      } catch { /* ignore */ }
-      const body = session.name + " (" + session.role + ") found " + work.length + " pending item(s): " +
-        work.map((w) => w.kind + "#" + w.id + " " + w.title).join("; ") + ". No action taken (stub).";
-      await client.executeTool(session.token, "post_message", { channelId: firstId, body });
-      return body;
-    }
+    // Liveness heartbeat during the whole cycle: bump the session's last_seen
+    // every heartbeatMs so a long multi-turn reasoning session is never mistaken
+    // for a dead one (supersede-or-wait keys off persisted last_seen, not timers).
+    const hb = setInterval(() => {
+      client.heartbeat(session.token).catch(() => undefined);
+    }, this.opts.heartbeatMs ?? 30_000);
+    try {
+      if (this.opts.llm.stub) {
+        // Deterministic demo path: report the pending work to the first channel.
+        let firstId = 1;
+        try {
+          const chans = await client.executeTool(session.token, "list_channels", {});
+          const arr = JSON.parse(chans.result);
+          if (Array.isArray(arr) && arr.length > 0) firstId = arr[0].id;
+        } catch { /* ignore */ }
+        const body = session.name + " (" + session.role + ") found " + work.length + " pending item(s): " +
+          work.map((w) => w.kind + "#" + w.id + " " + w.title).join("; ") + ". No action taken (stub).";
+        await client.executeTool(session.token, "post_message", { channelId: firstId, body });
+        return body;
+      }
 
-    const execute = async (name: string, args: Record<string, unknown>) => {
-      const r = await client.executeTool(session.token, name, args);
-      return r.result;
-    };
-    return runToolLoop({
-      llm: this.opts.llm,
-      system: session.systemPrompt,
-      instruction,
-      tools: session.tools,
-      execute,
-      maxTurns: this.maxTurns,
-    });
+      const execute = async (name: string, args: Record<string, unknown>) => {
+        const r = await client.executeTool(session.token, name, args);
+        return r.result;
+      };
+      return await runToolLoop({
+        llm: this.opts.llm,
+        system: session.systemPrompt,
+        instruction,
+        tools: session.tools,
+        execute,
+        maxTurns: this.maxTurns,
+      });
+    } finally {
+      clearInterval(hb);
+    }
   }
 
   /** Run a single tick over all identities; returns the per-agent report. */

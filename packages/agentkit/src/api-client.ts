@@ -37,6 +37,9 @@ export class ApiClient {
 
   inbox(token: string): Promise<InboxItem[]> { return this.authed<InboxItem[]>(token, "/api/agent/inbox"); }
   work(token: string): Promise<WorkItem[]> { return this.authed<WorkItem[]>(token, "/api/agent/work"); }
+  /** Keep the session's persisted last_seen fresh during long LLM turns, so
+   *  supersede-or-wait never mistakes a healthy-but-slow turn for a dead one. */
+  heartbeat(token: string): Promise<{ ok: boolean }> { return this.authed<{ ok: boolean }>(token, "/api/agent/heartbeat", { method: "POST" }); }
   /** Deterministic pre-check: pending work for an identity WITHOUT opening a session. */
   async peekWork(identity: string): Promise<PeekResult> {
     const res = await fetch(this.base.replace(/\/$/, "") + "/api/agent/work/peek", {
