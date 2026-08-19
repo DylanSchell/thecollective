@@ -127,7 +127,8 @@ async function deployRelease(release) {
     return;
   }
   const [owner, name] = repo.split("/", 2);
-  const workDir = DEPLOY_DIR + "/" + name;
+  // The project checkout lives under the deploy mount's workspace dir.
+  const workDir = DEPLOY_DIR + "/data/workspace/" + name;
   console.log("[deploy-runner] repo=" + repo + " workDir=" + workDir);
 
   if (RUN_DRY) {
@@ -138,14 +139,24 @@ async function deployRelease(release) {
   }
 
   try {
-    const composeFile = workDir + "/docker-compose.yml";
-    await sh(["compose", "-f", composeFile, "build"], workDir);
-    await sh(["compose", "-f", composeFile, "up", "-d"], workDir);
-    const containers = await sh(["compose", "-f", composeFile, "ps", "-q"], workDir).catch(() => "");
-    if (!containers.trim()) throw new Error("no containers running after deploy of " + repo);
-    for (const line of containers.split("\n").filter(Boolean)) {
-      guard(line);
+    // Single-container site convention (aircade/marketing/...): image
+    // thecollective/<repo>:local, container <repo>, port from the project.
+    const projectsAll = await j("/api/projects");
+    const projOfIssue = new Map();
+    for (const p of projectsAll) {
+      const owned = issues.filter((i) => i.project_id === p.id);
+      for (const i of owned) projOfIssue.set(i.id, p);
     }
+    const project = ids.map((id) => projOfIssue.get(id)).find((p) => p && p.deployable === true);
+    const port = project?.deploy_port ?? null;
+    if (!port) throw new Error("release #" + release.id + " project has no deploy_port");
+    const image = "thecollective/" + name + ":local";
+    await sh(["build", "-t", image, workDir]);
+    guard(name);
+    await sh(["rm", "-f", name]).catch(() => undefined);
+    await sh(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", port + ":80", image]);
+    const code = await fetch("http://127.0.0.1:" + port + "/").then((r) => r.status).catch(() => 0);
+    if (code !== 200) throw new Error("verify failed: HTTP " + code + " on :" + port);
     await patch("/api/releases/" + release.id, { status: "deployed" });
     // Ship complete: close the release's issues (deploy-lane -> done).
     const shipped = await j("/api/releases/" + release.id);
