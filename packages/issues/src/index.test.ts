@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
-import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues } from "./index.js";
+import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues, routeMergedIssue, canEditStatus } from "./index.js";
 
 function seed(): Db {
   const db = openDb(":memory:");
@@ -109,5 +109,49 @@ describe("issues", () => {
     const n = reorderIssues(db, "todo", [b.id, moved.id, a.id]);
     expect(n).toBe(2); // only the two todo issues touched
     expect(listIssues(db, { status: "todo" }).map((i) => i.id)).toEqual([b.id, a.id]);
+  });
+
+  it("routeMergedIssue routes a deployable project's merged issue to deploy owned by devops", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "Ship" });
+    const out = routeMergedIssue(db, i.id, { deployable: true, devopsUserId: 6 });
+    expect(out?.status).toBe("deploy");
+    expect(out?.assignee_id).toBe(6);
+    expect(getIssue(db, i.id)?.status).toBe("deploy");
+  });
+
+  it("routeMergedIssue routes a non-deployable project's merged issue straight to done", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "CLI" });
+    const out = routeMergedIssue(db, i.id, { deployable: false, devopsUserId: 6 });
+    expect(out?.status).toBe("done");
+  });
+
+  it("routeMergedIssue returns undefined for a missing issue", () => {
+    const db = seed();
+    expect(routeMergedIssue(db, 999, { deployable: true, devopsUserId: 6 })).toBeUndefined();
+  });
+
+  it("canEditStatus rejects any hand-written move INTO deploy", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "X" });
+    expect(canEditStatus(db, i.id, "deploy")).toBe(false);
+  });
+
+  it("canEditStatus rejects pulling a merged deploy item back out by hand", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "Y" });
+    routeMergedIssue(db, i.id, { deployable: true, devopsUserId: 6 });
+    expect(getIssue(db, i.id)?.status).toBe("deploy");
+    expect(canEditStatus(db, i.id, "done")).toBe(false);
+    expect(canEditStatus(db, i.id, "todo")).toBe(false);
+    expect(canEditStatus(db, i.id, "review")).toBe(false);
+  });
+
+  it("canEditStatus allows ordinary lane moves for non-deploy issues", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "Z" });
+    expect(canEditStatus(db, i.id, "in_progress")).toBe(true);
+    expect(canEditStatus(db, i.id, "done")).toBe(true);
   });
 });

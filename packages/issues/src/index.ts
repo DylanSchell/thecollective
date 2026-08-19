@@ -142,6 +142,42 @@ export function assignIssue(db: Db, id: number, assigneeId: number): Issue | und
   return updateIssue(db, id, { assigneeId });
 }
 
+/**
+ * Deterministically route a merged issue's lane (issue #47). The deploy lane is
+ * a state transition that ONLY a successful, verified merge may cause: a
+ * deployable project's merged issue lands in 'deploy' (auto-owned by devops so
+ * it can't sit unassigned), otherwise it goes straight to 'done'. Agents never
+ * judge the lane by hand.
+ */
+export function routeMergedIssue(
+  db: Db,
+  id: number,
+  opts: { deployable: boolean; devopsUserId: number },
+): Issue | undefined {
+  const issue = getIssue(db, id);
+  if (!issue) return undefined;
+  if (opts.deployable) {
+    return updateIssue(db, id, { status: "deploy", assigneeId: opts.devopsUserId });
+  }
+  return updateIssue(db, id, { status: "done" });
+}
+
+/**
+ * A merged issue may not be manually swept OUT of its deterministic lane by a
+ * later status edit, and no hand-written transition may enter 'deploy' (only a
+ * verified merge may). If the issue currently sits in 'deploy' (only reachable
+ * via merge), reject any agent-driven transition to another column.
+ */
+export function canEditStatus(db: Db, id: number, next: IssueStatus): boolean {
+  if (next === "deploy") return false; // only a verified merge enters deploy
+  const cur = getIssue(db, id);
+  if (!cur) return true;
+  // A merged, deployable issue is owned by devops until shipped+verified; don't
+  // let it be pulled back into todo/review by hand.
+  if (cur.status === "deploy") return false;
+  return true;
+}
+
 export interface BoardColumn { status: IssueStatus; title: string; issues: Issue[]; }
 export interface Board {
   projectId: number | null;

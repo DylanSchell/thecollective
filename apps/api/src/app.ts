@@ -274,7 +274,14 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   });
   app.patch("/api/issues/:id", zValidator("json", UpdateIssueInput), (c) => {
     const patch = c.req.valid("json");
-    const out = issues.updateIssue(db, Number(c.req.param("id")), patch);
+    const id = Number(c.req.param("id"));
+    // Deterministic deploy lane (issue #47): only a verified merge_pr may move
+    // an issue to deploy, and a merged deploy item stays owned by devops until
+    // shipped. Reject agent/UI edits that would violate this.
+    if (patch.status !== undefined && !issues.canEditStatus(db, id, patch.status)) {
+      return c.json({ error: "deploy is a deterministic lane: only a verified merge_pr may move an issue to deploy" }, 409);
+    }
+    const out = issues.updateIssue(db, id, patch);
     return out ? c.json(out) : c.json({ error: "not found" }, 404);
   });
 
