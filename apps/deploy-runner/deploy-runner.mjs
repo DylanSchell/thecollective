@@ -200,33 +200,75 @@ async function deployRelease(release) {
 /**
  * Platform self-deploy (issue #52): the platform repo (dylan/thecollective) is
  * the one thing the site convention cannot ship (no deploy_port, protected
- * containers). This is the guarded runbook: git pull main -> compose build api
- * -> up -d the platform services (incl. the deploy-runner itself — safe because
- * a host launchd agent re-runs compose up periodically, so a self-recreated
- * deploy-runner comes back with the new image).
+ * containers). The guarded runbook:
+ *   1. update the COLLECTIVE'S OWN workspace checkout (data/workspace/
+ *      thecollective — its regular dev workspace; NEVER the operator's checkout
+ *      mounted at /deploy) to main via safe fast-forward only,
+ *   2. build the api image into the HOST docker daemon (DOCKER_HOST socket
+ *      mount — this is how the built image appears on the host),
+ *   3. optionally push the image to a registry (Forgejo container registry —
+ *      REGISTRY_PUSH=1) as a durable artifact outside the Collective,
+ *   4. NO up here: the host launchd agent (com.thecollective.deploy) runs
+ *      foreground "compose up" and recreates services when the image changes,
+ *      restarting even the deploy-runner itself (avoids the self-recreate race).
  */
 async function deployPlatform() {
-  const workDir = DEPLOY_DIR;
+  // The Collective's own workspace checkout of the platform repo. The operator
+  // checkout (the /deploy mount root) is the human's working tree and is never
+  // used as a build source for self-improvement.
+  const workDir = DEPLOY_DIR + "/data/workspace/thecollective";
   console.log("[deploy-runner] platform self-deploy triggered (workDir=" + workDir + ")");
   if (RUN_DRY) {
-    console.log("[deploy-runner] (dry) would git pull + compose build api + up -d platform");
+    console.log("[deploy-runner] (dry) would git fetch/ff-merge main + compose build api + optional registry push in " + workDir);
     return true;
   }
   try {
-    // Safe fast-forward of the deploy checkout (never reset --hard: the deploy
-    // mount IS the shared working tree; a hard reset would discard developer work).
+    // Safe fast-forward of the Collective's workspace checkout (never reset
+    // --hard: the workspace is a real dev workspace and may hold agent work;
+    // an ff-only merge preserves it, and diverged local commits fail loudly).
     await gsh(["fetch", "origin", "main"], workDir);
-    await gsh(["checkout", "deploy-main"], workDir);
+    await gsh(["checkout", "main"], workDir);
     await gsh(["merge", "--ff-only", "origin/main"], workDir);
+    // Build into the HOST daemon (DOCKER_HOST socket mount) so the image
+    // appears directly on the host; the launchd agent's foreground "compose up"
+    // then recreates api/agents/dispatcher/deploy-runner from the new image.
     await sh(["compose", "-p", "thecollective", "-f", workDir + "/docker-compose.yml", "build", "api"], workDir);
-    // NO up -d here: the host launchd agent (com.thecollective.deploy) runs
-    // foreground "compose up" and recreates services when the image changes,
-    // restarting even the deploy-runner itself. This avoids the self-recreate race.
+    await pushToRegistry(workDir);
     console.log("[deploy-runner] platform image rebuilt — launchd will apply it");
     return true;
   } catch (e) {
     console.error("[deploy-runner] platform self-deploy FAILED: " + (e.message || e));
     return false;
+  }
+}
+
+/**
+ * Best-effort push of the freshly built platform image to a registry — Forgejo
+ * acts as a plain Docker registry (verified /v2/ with basic auth). NOT required
+ * for same-host self-deploy (the DOCKER_HOST socket mount already puts the
+ * image in the host daemon); it is the durable artifact store outside the
+ * Collective for off-host / multi-host rebuilds. Enable with REGISTRY_PUSH=1
+ * plus REGISTRY_HOST / REGISTRY_USER / REGISTRY_TOKEN. Never fails the deploy:
+ * a registry outage only skips the push.
+ */
+async function pushToRegistry(workDir) {
+  if (process.env.REGISTRY_PUSH !== "1") return;
+  const host = process.env.REGISTRY_HOST;   // e.g. forgejo.schell.io:3001
+  const user = process.env.REGISTRY_USER;   // e.g. devon
+  const token = process.env.REGISTRY_TOKEN; // PAT with write:package
+  if (!host || !user || !token) {
+    console.warn("[deploy-runner] REGISTRY_PUSH=1 but REGISTRY_HOST/USER/TOKEN not all set — skipping push");
+    return;
+  }
+  try {
+    const sha = await gsh(["rev-parse", "--short", "HEAD"], workDir);
+    const image = host + "/" + user + "/thecollective:api-" + sha;
+    await sh(["tag", "thecollective:latest", image], workDir);
+    await sh(["login", host, "-u", user, "-p", token], workDir);
+    await sh(["push", image], workDir);
+    console.log("[deploy-runner] pushed " + image + " to registry");
+  } catch (e) {
+    console.error("[deploy-runner] registry push skipped (best-effort): " + (e.message || e));
   }
 }
 /**
