@@ -110,7 +110,10 @@ export interface ReadinessOpts {
 export function releaseReadiness(db: Db, id: number, opts: ReadinessOpts = {}): ReleaseReadiness {
   const release = getRelease(db, id);
   const issues = releaseIssues(db, id);
-  const done = issues.filter((i) => i.status === "done").length;
+  // 'done' OR 'deploy' counts as ready-to-ship: the deploy lane holds merged
+  // work awaiting deployment, so a release whose issues are all merged (or
+  // already done) is shippable.
+  const done = issues.filter((i) => i.status === "done" || i.status === "deploy").length;
   const total = issues.length;
   const allDone = total > 0 && done === total;
   const ciGreen = opts.ciGreen !== false;
@@ -144,7 +147,7 @@ function assertTransition(from: ReleaseStatus, to: ReleaseStatus): void {
 }
 
 /**
- * Mark a draft release ready (all issues done + CI green). No-op unless ready.
+ * Mark a draft release ready (all issues merged/done + CI green). No-op unless ready.
  * Returns the release, or undefined if it is not ready yet.
  */
 export function markReady(db: Db, id: number, opts: ReadinessOpts = {}): Release | undefined {
