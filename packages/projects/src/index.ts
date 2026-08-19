@@ -135,16 +135,33 @@ export function workFingerprint(db: Db, items: WorkItem[]): string {
 
 /** Issues sitting in the 'review' board column — the PR-review queue. */
 function reviewItems(db: Db): WorkItem[] {
-  return listIssues(db, { status: "review" }).map((i): WorkItem => ({
-    kind: "review", id: i.id,
-    title: "Review: " + i.title,
-    hint: "Issue #" + i.id + " is in review — a PR is awaiting review (find it via list_prs). " +
-      "Architect: submit a FORMAL review with review_pr, passing issueId " + i.id + " (APPROVED or " +
-      "REQUEST_CHANGES) — a chat message is not a review — then move the issue out of review. " +
-      "Manager: ensure the architect is dispatched; merge only when get_pr_status (pass issueId " +
-      i.id + ") shows state success AND reviewState approved, via merge_pr (pass issueId " + i.id +
-      "), then move the issue to the DEPLOY lane (status deploy) — done only after devops ships it.",
-  }));
+  return listIssues(db, { status: "review" }).map((i): WorkItem => {
+    // Deterministic PR identity: the open_pr tool records the pr_number/pr_repo
+    // back-link on the issue, so the review hint can name the EXACT PR instead of
+    // making the agent guess among every open PR (a wrong guess = a review on the
+    // wrong PR or a repo 404). No LLM judgment — read from board state.
+    const row = db.get<{ pr_number: number | null; pr_repo: string | null }>(
+      "SELECT pr_number, pr_repo FROM issues WHERE id = ?", i.id,
+    );
+    const prRef = row?.pr_number
+      ? "PR #" + row.pr_number + (row.pr_repo ? " (" + row.pr_repo + ")" : "")
+      : "the open PR for this issue (find it via list_prs)";
+    return {
+      kind: "review", id: i.id,
+      title: "Review: " + i.title,
+      hint: "Issue #" + i.id + " is in review — " + prRef + " is awaiting review. " +
+        "Architect: submit a FORMAL review with review_pr (prNumber " + (row?.pr_number ?? "<pr number>") +
+        ", issueId " + i.id + " — pass ONLY issueId for repo resolution, never owner/repo) — " +
+        "APPROVED or REQUEST_CHANGES; a chat message is not a review. " +
+        "review_pr auto-advances the issue out of review; do NOT call update_issue_status for " +
+        "review/deploy transitions (the deterministic lane wrapper handles them and update_issue_status " +
+        "to deploy is gated). " +
+        "Manager: merge only when get_pr_status (pass issueId " + i.id +
+        ") shows state success AND reviewState approved, via merge_pr (prNumber " +
+        (row?.pr_number ?? "<pr number>") + ", issueId " + i.id +
+        "). merge_pr auto-routes the issue to the deploy lane — do not move it manually.",
+    };
+  });
 }
 
 /** Role-matched work queue: what each persona should check when it connects. */

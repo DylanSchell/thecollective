@@ -429,7 +429,9 @@ export const TOOLS: CollectiveTool[] = [
       const owner = args.owner ? String(args.owner) : undefined;
       const repo = args.repo ? String(args.repo) : undefined;
       const { owner: o2, repo: r2 } = resolveRepoFromIssue(ctx.db, args.issueId ? Number(args.issueId) : undefined);
-      const pr = await ctx.git.mergePr({ prNumber: Number(args.prNumber), owner: owner ?? o2, repo: repo ?? r2 });
+      // Issue-derived repo is authoritative (see review_pr): the PR lives on the
+      // issue's project repo, so explicit args must not mis-route the merge.
+      const pr = await ctx.git.mergePr({ prNumber: Number(args.prNumber), owner: o2 ?? owner, repo: r2 ?? repo });
       // Deterministic deploy-lane transition (issue #47): a successful merge is
       // the ONLY event that may move an issue into the deploy lane. Route the
       // issue purely from board state — deployable project -> deploy (auto-owned
@@ -630,15 +632,17 @@ export const TOOLS: CollectiveTool[] = [
       const owner = args.owner ? String(args.owner) : undefined;
       const repo = args.repo ? String(args.repo) : undefined;
       const { owner: o2, repo: r2 } = resolveRepoFromIssue(ctx.db, args.issueId ? Number(args.issueId) : undefined);
-      const rv = await ctx.git.reviewPr({
+      // Issue-derived repo is authoritative: the PR was opened against the
+      // issue's project repo, so explicit owner/repo args must not be able to
+      // mis-route the review (e.g. passing the bare repo name as owner).
+      const pr = await ctx.git.reviewPr({
         prNumber: Number(args.prNumber),
         event: args.event as "APPROVED" | "REQUEST_CHANGES" | "COMMENT",
         body: args.body ? String(args.body) : undefined,
-        owner: owner ?? o2,
-        repo: repo ?? r2,
+        owner: o2 ?? owner,
+        repo: r2 ?? repo,
       });
-      return text({ prNumber: Number(args.prNumber), reviewId: rv.id, state: rv.state, user: rv.user });
-    },
+      return text({ prNumber: Number(args.prNumber), reviewId: pr.id, state: pr.state, user: pr.user });    },
   },
 ];
 
