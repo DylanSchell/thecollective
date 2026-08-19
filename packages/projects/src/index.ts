@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Db, Idea, Project, ProjectStatus, Role } from "@collective/core";
-import { listIssues } from "@collective/issues";
+import { listIssues, tickUnassigned } from "@collective/issues";
 import { listReleases, releaseIssues, releaseReadiness } from "@collective/releases";
 
 export function listIdeas(db: Db): Idea[] {
@@ -101,7 +101,7 @@ export function assignProjectOwner(db: Db, id: number, ownerId: number): Project
   return db.get<Project>("SELECT * FROM projects WHERE id = ?", id);
 }
 export interface WorkItem {
-  kind: "idea" | "project" | "issue" | "message" | "review";
+  kind: "idea" | "project" | "issue" | "message" | "review" | "escalation";
   id: number;
   title: string;
   hint: string;
@@ -118,7 +118,7 @@ export function workFingerprint(db: Db, items: WorkItem[]): string {
   const parts: string[] = [];
   for (const i of items) {
     let version = 0;
-    if (i.kind === "issue" || i.kind === "review") {
+    if (i.kind === "issue" || i.kind === "review" || i.kind === "escalation") {
       version = db.get<{ v: number }>("SELECT updated_at AS v FROM issues WHERE id = ?", i.id)?.v ?? 0;
     } else if (i.kind === "project") {
       version = db.get<{ v: number }>("SELECT updated_at AS v FROM projects WHERE id = ?", i.id)?.v ?? 0;
@@ -184,6 +184,24 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
         .map((i): WorkItem => ({
           kind: "issue", id: i.id, title: i.title, hint: "Unassigned task: assign it to a developer on the board (assign_issue).",
         }));
+      // Deterministic staleness escalation (issue #48): an implementation issue
+      // on a git-backed project that stays unassigned across N manager cycles is
+      // escalated to #management / the operator — a first-class escalation, not a
+      // passive queue entry. Review/spec items (no git repo, or non-todo lanes)
+      // are deliberately excluded: archi reviews by role, so they need no assignee.
+      const gitProjectIds = new Set(projects.filter((p) => p.git_repo).map((p) => p.id));
+      const openImpl = listIssues(db, { status: "todo" })
+        .filter((i) => i.project_id != null && gitProjectIds.has(i.project_id));
+      const escalated = tickUnassigned(db, openImpl).map((t): WorkItem => {
+        const issue = openImpl.find((i) => i.id === t.issue_id);
+        return {
+          kind: "escalation", id: t.issue_id, title: "Escalate unassigned: " + (issue?.title ?? "issue #" + t.issue_id),
+          hint: "Issue #" + t.issue_id + " has been unassigned across " + t.cycles + " manager cycles. " +
+            "Escalate it: post in #management (and to the operator) naming this issue and that it MUST be " +
+            "assigned this cycle — an unassigned implementation task is a first-class escalation, not a passive " +
+            "queue entry. Then assign_issue it to a developer so the streak clears.",
+        };
+      });
       // Tasks explicitly assigned to the manager itself (e.g. a human assigned a
       // chore to managerbot) are the manager's to run.
       const managerUser = db.get<{ id: number }>("SELECT id FROM users WHERE role='manager' AND kind='agent'");
@@ -193,7 +211,7 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
           }))
         : [];
       // Coordination job: detect work stuck in review and dispatch/merge it.
-      return [...seeds, ...unassigned, ...assigned, ...reviewItems(db)];
+      return [...seeds, ...unassigned, ...escalated, ...assigned, ...reviewItems(db)];
     }
     case "architect": {
       // Architect specs ideas that have NOT been seeded into a project yet

@@ -27,6 +27,46 @@ describe("getPendingWork role-matched queue", () => {
     expect(w.map((i) => i.kind + ":" + i.title).sort()).toEqual(["idea:idea-open", "issue:issue-todo"]);
   });
 
+  it("manager escalates an implementation issue unassigned across 2+ cycles (issue #48)", () => {
+    // A git-backed project + an unassigned todo implementation issue on it.
+    db.run("INSERT INTO projects (name, description, status, owner_id, git_repo, created_at, updated_at) VALUES ('gitproj','','building',1,'dylan/thecollective',1,1)");
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES ((SELECT id FROM projects WHERE name='gitproj'),'git-unassigned','','todo','high',1,1)");
+    // Cycle 1: below threshold -> only the ordinary assignment job, no escalation.
+    const first = getPendingWork(db, "manager");
+    expect(first.some((i) => i.kind === "escalation")).toBe(false);
+    // Cycle 2: crossed the threshold -> a first-class escalation work item appears.
+    const second = getPendingWork(db, "manager");
+    const esc = second.filter((i) => i.kind === "escalation");
+    expect(esc).toHaveLength(1);
+    expect(esc[0].title).toContain("git-unassigned");
+    expect(esc[0].hint.toLowerCase()).toContain("#management");
+    // Already escalated: the escalation is emitted once (not re-emitted every
+    // cycle -> no spam), while the ordinary assignment job stays in the queue.
+    const third = getPendingWork(db, "manager");
+    expect(third.filter((i) => i.kind === "escalation")).toHaveLength(0);
+    expect(third.some((i) => i.kind === "issue" && i.title === "git-unassigned")).toBe(true);
+  });
+
+  it("escalation clears once the issue is assigned (issue #48)", () => {
+    db.run("INSERT INTO projects (name, description, status, owner_id, git_repo, created_at, updated_at) VALUES ('gitproj','','building',1,'dylan/thecollective',1,1)");
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES ((SELECT id FROM projects WHERE name='gitproj'),'git-unassigned','','todo','high',1,1)");
+    getPendingWork(db, "manager");
+    const esc = getPendingWork(db, "manager").filter((i) => i.kind === "escalation");
+    expect(esc).toHaveLength(1);
+    // Assign it -> the streak clears and the escalation disappears from the queue.
+    db.run("UPDATE issues SET assignee_id = 1 WHERE title='git-unassigned'");
+    const after = getPendingWork(db, "manager");
+    expect(after.some((i) => i.kind === "escalation")).toBe(false);
+  });
+
+  it("does NOT escalate non-git (review/spec-style) items (issue #48)", () => {
+    // issue-todo is on a non-git project -> the staleness rule does not apply.
+    getPendingWork(db, "manager");
+    getPendingWork(db, "manager");
+    const w = getPendingWork(db, "manager");
+    expect(w.some((i) => i.kind === "escalation")).toBe(false);
+  });
+
   it("manager backs off when everything is assigned or seeded", () => {
     // seed idea-open -> consumed; assign issue-todo -> no unassigned tasks left
     createProject(db, { name: "from-idea", ideaId: db.get<{ id: number }>("SELECT id FROM ideas WHERE status='open'")!.id });
