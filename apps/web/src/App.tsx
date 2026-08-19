@@ -53,7 +53,10 @@ export function App() {
     ws.onmessage = (e) => {
       const ev = JSON.parse(e.data) as ChatEventDto;
       if (ev.type === "message.created") {
-        setMessages((m) => (m.some((x) => x.id === ev.message.id) ? m : [...m, { ...ev.message, author: ev.author }]));
+        // Only append messages that belong to the currently open channel.
+        if (ev.message.channel_id === active) {
+          setMessages((m) => (m.some((x) => x.id === ev.message.id) ? m : [...m, { ...ev.message, author: ev.author }]));
+        }
         // notifications: messages arriving outside the open channel are unread
         if (ev.message.channel_id !== active) {
           setUnread((u) => ({ ...u, [ev.message.channel_id]: (u[ev.message.channel_id] ?? 0) + 1 }));
