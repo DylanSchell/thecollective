@@ -152,6 +152,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   }
 
   app.get("/health", (c) => c.json({ ok: true, service: "thecollective" }));
+  app.get("/api/ping", (c) => c.json({ ok: true, service: "thecollective" }));
   app.get("/api/roles", (c) => c.json(ROLES));
 
   // ---------- Agent runtime configuration (Spec 03) ----------
