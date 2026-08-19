@@ -113,6 +113,29 @@ export const SCHEMA_SQL = [
     last_error TEXT,
     last_attempt_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS issues_mirror (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    forgejo_number INTEGER NOT NULL,
+    project_id INTEGER,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'open',
+    labels TEXT NOT NULL DEFAULT '[]',
+    assignees TEXT NOT NULL DEFAULT '[]',
+    due_date INTEGER,
+    milestone_id INTEGER,
+    milestone_title TEXT,
+    comments INTEGER NOT NULL DEFAULT 0,
+    html_url TEXT NOT NULL DEFAULT '',
+    forgejo_created_at INTEGER,
+    forgejo_updated_at INTEGER,
+    position INTEGER NOT NULL DEFAULT 0,
+    deploy_lane INTEGER NOT NULL DEFAULT 0,
+    synced_at INTEGER NOT NULL,
+    UNIQUE(owner, repo, forgejo_number)
+  )`,
 ];
 
 /**
@@ -141,5 +164,28 @@ export const MIGRATION_SQL = [
     attempts INTEGER NOT NULL DEFAULT 1,
     last_error TEXT,
     last_attempt_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS issues_mirror (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    forgejo_number INTEGER NOT NULL,
+    project_id INTEGER,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'open',
+    labels TEXT NOT NULL DEFAULT '[]',
+    assignees TEXT NOT NULL DEFAULT '[]',
+    due_date INTEGER,
+    milestone_id INTEGER,
+    milestone_title TEXT,
+    comments INTEGER NOT NULL DEFAULT 0,
+    html_url TEXT NOT NULL DEFAULT '',
+    forgejo_created_at INTEGER,
+    forgejo_updated_at INTEGER,
+    position INTEGER NOT NULL DEFAULT 0,
+    deploy_lane INTEGER NOT NULL DEFAULT 0,
+    synced_at INTEGER NOT NULL,
+    UNIQUE(owner, repo, forgejo_number)
   )`,
 ];

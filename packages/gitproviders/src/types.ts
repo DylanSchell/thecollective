@@ -35,6 +35,41 @@ export interface CommitStatus {
   approvedBy?: string[];
 }
 
+/** Canonical Forgejo/Gitea issue shape consumed by the Spec-07 mirror. */
+export interface ForgejoIssue {
+  /** Issue index (number) within the repo. */
+  number: number;
+  title: string;
+  body: string;
+  state: "open" | "closed";
+  /** Label names (priority/labels live here). */
+  labels: string[];
+  /** Assignee logins. */
+  assignees: string[];
+  /** Due date in ms since epoch, or null when unset. */
+  dueDate: number | null;
+  milestoneId: number | null;
+  milestoneTitle: string | null;
+  comments: number;
+  htmlUrl: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface IssueCreateOptions {
+  title: string;
+  body?: string;
+  labels?: string[];
+  assignees?: string[];
+  dueDate?: number | null;
+}
+
+export interface IssueEditOptions {
+  title?: string;
+  body?: string;
+  state?: "open" | "closed";
+}
+
 export interface OpenPrOptions {
   head: string;      // source branch
   base: string;      // target branch (e.g. "main")

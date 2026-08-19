@@ -226,6 +226,19 @@ importers:
         specifier: ^5.6.0
         version: 5.9.3
 
+  packages/forgejo-mirror:
+    dependencies:
+      '@collective/core':
+        specifier: workspace:*
+        version: link:../core
+      '@collective/gitproviders':
+        specifier: workspace:*
+        version: link:../gitproviders
+    devDependencies:
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
+
   packages/gitops:
     dependencies:
       '@collective/gitproviders':
