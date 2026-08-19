@@ -105,6 +105,14 @@ export const SCHEMA_SQL = [
     created_at INTEGER NOT NULL,
     deployed_at INTEGER
   )`,
+  `CREATE TABLE IF NOT EXISTS merge_attempts (
+    issue_id INTEGER PRIMARY KEY,
+    pr_number INTEGER NOT NULL,
+    head_sha TEXT,
+    attempts INTEGER NOT NULL DEFAULT 1,
+    last_error TEXT,
+    last_attempt_at INTEGER NOT NULL
+  )`,
 ];
 
 /**
@@ -126,4 +134,12 @@ export const MIGRATION_SQL = [
   `ALTER TABLE issues ADD COLUMN claimed_at INTEGER`,
   `ALTER TABLE issues ADD COLUMN pr_number INTEGER`,
   `ALTER TABLE issues ADD COLUMN pr_repo TEXT`,
+  `CREATE TABLE IF NOT EXISTS merge_attempts (
+    issue_id INTEGER PRIMARY KEY,
+    pr_number INTEGER NOT NULL,
+    head_sha TEXT,
+    attempts INTEGER NOT NULL DEFAULT 1,
+    last_error TEXT,
+    last_attempt_at INTEGER NOT NULL
+  )`,
 ];

@@ -180,6 +180,16 @@ export function canEditStatus(db: Db, id: number, next: IssueStatus): boolean {
   return true;
 }
 
+export {
+  STUCK_THRESHOLD,
+  getMergeAttempt,
+  recordMergeAttempt,
+  clearMergeAttempt,
+  isMergeStuck,
+  classifyMergeError,
+  type MergeAttemptRow,
+} from "./merge-tracking.js";
+
 export interface BoardColumn { status: IssueStatus; title: string; issues: Issue[]; }
 export interface Board {
   projectId: number | null;
