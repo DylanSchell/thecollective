@@ -20,7 +20,7 @@ const { app, injectWebSocket } = createApp(db);
 const port = Number(process.env.PORT || 3000);
 const server = serve({ fetch: app.fetch, port });
 injectWebSocket(server);
-console.log(`The Collective API on http://localhost:${port}`);
+console.log(`The Collective API on http://localhost:${port} [build: self-deploy-v2]`);
 
 // Housekeeping: expire stale agent sessions (persisted rows) every 15 minutes.
 const TTL = Number(process.env.SESSION_TTL_MS || 24 * 3600 * 1000);
