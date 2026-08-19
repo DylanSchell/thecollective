@@ -102,7 +102,7 @@ async function deployLaneIssue(issue) {
     // Verify with retry: the container may still be starting.
     let code = 0;
     for (let attempt = 0; attempt < 10; attempt++) {
-      code = await fetch("http://127.0.0.1:" + info.port + "/").then((r) => r.status).catch(() => 0);
+      code = await fetch("http://host.docker.internal:" + info.port + "/").then((r) => r.status).catch(() => 0);
       if (code === 200) break;
       await sleep(2000);
     }
@@ -166,7 +166,7 @@ async function deployRelease(release) {
     // takes a moment) — poll up to ~20s before declaring failure.
     let code = 0;
     for (let attempt = 0; attempt < 10; attempt++) {
-      code = await fetch("http://127.0.0.1:" + port + "/").then((r) => r.status).catch(() => 0);
+      code = await fetch("http://host.docker.internal:" + port + "/").then((r) => r.status).catch(() => 0);
       if (code === 200) break;
       await sleep(2000);
     }
