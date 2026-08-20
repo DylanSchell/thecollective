@@ -1050,8 +1050,20 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       const nextPos = db.get<{ m: number | null }>("SELECT MAX(position) AS m FROM issues WHERE status='in_progress'")?.m ?? 0;
       db.run("UPDATE issues SET status='in_progress', position=?, claimed_by=?, claimed_at=?, updated_at=? WHERE id=?", nextPos + 1, identity, now, now, issueId);
       console.log("[dispatch] claimed issue " + issueId + " for " + identity);
-    } else if (issue.status === "in_progress" && issue.claimed_by === identity) {
-      db.run("UPDATE issues SET claimed_at=?, updated_at=? WHERE id=?", now, now, issueId);
+    } else if (issue.status === "in_progress") {
+      if (issue.claimed_by === identity) {
+        // Continued work: refresh the claim.
+        db.run("UPDATE issues SET claimed_at=?, updated_at=? WHERE id=?", now, now, issueId);
+      } else if (issue.claimed_by == null) {
+        // Rework (REQUEST_CHANGES) or a recovered claim: the assignee fresh-claims
+        // the unclaimed in_progress item so rework dispatches to the SAME PR.
+        // advanceIssueAfterReview clears the claim exactly for this path — without
+        // it, a rejected rework can never be re-dispatched (409 forever).
+        db.run("UPDATE issues SET claimed_by=?, claimed_at=?, updated_at=? WHERE id=? AND claimed_by IS NULL", identity, now, now, issueId);
+        console.log("[dispatch] claimed rework issue " + issueId + " for " + identity);
+      } else {
+        return c.json({ error: "issue claimed by another identity" }, 409);
+      }
     } else {
       return c.json({ error: "issue not claimable in state " + issue.status }, 409);
     }
