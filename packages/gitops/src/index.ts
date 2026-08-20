@@ -66,6 +66,7 @@ export class GitWorkspace {
   constructor(
     private readonly workdir: string,
     private readonly provider: GitHostProvider,
+    private readonly defaultRepo?: string,
   ) {}
 
   /** Git host kind (forgejo | github). */
@@ -92,8 +93,14 @@ export class GitWorkspace {
     const remoteOwner = match?.[1] || undefined;
     const remoteRepo = match?.[2] || undefined;
     const defaultOwner = this.provider.defaultOwner;
-    const resolvedOwner = owner || remoteOwner || defaultOwner || "";
-    const resolvedRepo = repo || remoteRepo || "";
+    // Session-level default repo ("owner/name"): the API container has no git
+    // remote, so a per-session default derived from the agent's claimed issue or
+    // its review-lane item lets every PR tool resolve the right repo without the
+    // model guessing (observed: archi's list_prs failed with 'could not
+    // determine repo owner/name' because no owner/repo reached the provider).
+    const [defOwner, defRepo] = this.defaultRepo ? this.defaultRepo.split("/", 2) : [undefined, undefined];
+    const resolvedOwner = owner || remoteOwner || defOwner || defaultOwner || "";
+    const resolvedRepo = repo || remoteRepo || defRepo || "";
     return {
       // For the current repo the git remote is authoritative; defaultOwner is
       // only a fallback for repos that don't exist locally yet.
@@ -250,7 +257,7 @@ export function resolveRepoRoot(start: string = process.cwd()): string {
  * repository root (or COLLECTIVE_REPO_DIR when set). Returns null when no git
  * host is configured.
  */
-export function gitOpsFromEnv(env: NodeJS.ProcessEnv = process.env, opts: { token?: string } = {}): GitWorkspace | null {
+export function gitOpsFromEnv(env: NodeJS.ProcessEnv = process.env, opts: { token?: string; defaultRepo?: string } = {}): GitWorkspace | null {
   const kind = (env.GIT_HOST_KIND ?? "") as "forgejo" | "github";
   if (kind !== "forgejo" && kind !== "github") return null;
   const token = opts.token ?? env.GIT_HOST_TOKEN;
@@ -262,5 +269,5 @@ export function gitOpsFromEnv(env: NodeJS.ProcessEnv = process.env, opts: { toke
     defaultOwner: env.GIT_HOST_DEFAULT_OWNER,
   });
   const repoDir = env.COLLECTIVE_REPO_DIR ?? (() => { try { return resolveRepoRoot(); } catch { return process.cwd(); } })();
-  return new GitWorkspace(repoDir, provider);
+  return new GitWorkspace(repoDir, provider, opts.defaultRepo);
 }
