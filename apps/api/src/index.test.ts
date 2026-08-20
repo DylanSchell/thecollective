@@ -693,6 +693,31 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     expect(devonRow.issueId).toBe(issue.id);
   });
 
+  it("dispatch/claim lets the assignee fresh-claim an unclaimed in_progress item (rework dispatch)", async () => {
+    const { db, devon } = seedDb();
+    const now = Date.now();
+    const { lastInsertRowid: juniorId } = db.run(
+      "INSERT INTO users (name, email, role, kind, created_at) VALUES (?, ?, ?, ?, ?)",
+      "JuniorBot", "juniorbot@thecollective.com", "junior", "agent", now,
+    );
+    const junior = Number(juniorId);
+    const { app } = createApp(db, { git: null });
+    // REQUEST_CHANGES returned the issue to in_progress with the PR kept and the
+    // claim cleared (advanceIssueAfterReview); the rework must be dispatchable.
+    const issue = createIssue(db, { title: "rework me", assigneeId: devon });
+    db.run("UPDATE issues SET status='in_progress', pr_number=19, pr_repo='thecollective/aircade', claimed_by=NULL, claimed_at=NULL WHERE id=?", issue.id);
+    const res = await req(app, "/api/dispatch/claim", { body: { identity: "devon@thecollective.com", issueId: issue.id } });
+    expect(res.status).toBe(200);
+    const row = db.get<{ status: string; claimed_by: string | null; pr_number: number | null }>(
+      "SELECT status, claimed_by, pr_number FROM issues WHERE id = ?", issue.id)!;
+    expect(row.status).toBe("in_progress"); // rework stays in the lane
+    expect(row.claimed_by).toBe("devon@thecollective.com");
+    expect(row.pr_number).toBe(19); // SAME PR — open_pr refuses duplicates
+    // while claimed, another identity cannot take it
+    const again = await req(app, "/api/dispatch/claim", { body: { identity: "juniorbot@thecollective.com", issueId: issue.id } });
+    expect(again.status).toBe(409);
+  });
+
   it("dispatch/claim lets the architect claim a review item by role, not assignment", async () => {
     const { db, devon } = seedDb();
     const now = Date.now();
