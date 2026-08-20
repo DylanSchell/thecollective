@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Db, Idea, Project, ProjectStatus, Role } from "@collective/core";
-import { listIssues, tickUnassigned } from "@collective/issues";
+import { listIssues } from "@collective/issues";
 import { listReleases, releaseIssues, releaseReadiness } from "@collective/releases";
 
 export function listIdeas(db: Db): Idea[] {
@@ -143,38 +143,18 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
   const ideas = listIdeas(db);
   switch (role) {
     case "manager": {
-      // The manager only runs when there is MANAGER work: seeding unseeded ideas,
-      // assigning UNASSIGNED tasks, handling issues explicitly assigned to it, and
-      // dispatching/merging reviews. If everything is already assigned to other
-      // agents, the queue is empty and the deterministic scheduler backs off.
+      // The manager only runs when there is MANAGER work: seeding unseeded ideas
+      // and handling issues explicitly assigned to it. It NEVER assigns
+      // implementation work — assignment is deterministic (the spec's
+      // junior/senior rank routes the issue to junior (juniorbot) or senior
+      // (devon) in code, at spec-write and at dispatch). Unassigned todos are
+      // either spec-less (archi's one-item spec cycles) or spec'd-and-ranked
+      // (already assigned deterministically). If nothing is left, the queue is
+      // empty and the deterministic scheduler backs off.
       const seededIds = new Set(projects.filter((p) => p.idea_id != null).map((p) => p.idea_id as number));
       const seeds = ideas.filter((i) => i.status === "open" && !seededIds.has(i.id)).map((i): WorkItem => ({
         kind: "idea", id: i.id, title: i.title, hint: "Open idea: seed it into a project (create_project) and provision its git repo (create_repo on the new project).",
       }));
-      // Assignment job: todo issues with NO assignee need a developer assigned.
-      const unassigned = listIssues(db, { status: "todo" })
-        .filter((i) => i.assignee_id == null)
-        .map((i): WorkItem => ({
-          kind: "issue", id: i.id, title: i.title, hint: "Unassigned task: assign it to a developer on the board (assign_issue).",
-        }));
-      // Deterministic staleness escalation (issue #48): an implementation issue
-      // on a git-backed project that stays unassigned across N manager cycles is
-      // escalated to #management / the operator — a first-class escalation, not a
-      // passive queue entry. Review/spec items (no git repo, or non-todo lanes)
-      // are deliberately excluded: archi reviews by role, so they need no assignee.
-      const gitProjectIds = new Set(projects.filter((p) => p.git_repo).map((p) => p.id));
-      const openImpl = listIssues(db, { status: "todo" })
-        .filter((i) => i.project_id != null && gitProjectIds.has(i.project_id));
-      const escalated = tickUnassigned(db, openImpl).map((t): WorkItem => {
-        const issue = openImpl.find((i) => i.id === t.issue_id);
-        return {
-          kind: "escalation", id: t.issue_id, title: "Escalate unassigned: " + (issue?.title ?? "issue #" + t.issue_id),
-          hint: "Issue #" + t.issue_id + " has been unassigned across " + t.cycles + " manager cycles. " +
-            "Escalate it: post in #management (and to the operator) naming this issue and that it MUST be " +
-            "assigned this cycle — an unassigned implementation task is a first-class escalation, not a passive " +
-            "queue entry. Then assign_issue it to a developer so the streak clears.",
-        };
-      });
       // Tasks explicitly assigned to the manager itself (e.g. a human assigned a
       // chore to managerbot) are the manager's to run.
       const managerUser = db.get<{ id: number }>("SELECT id FROM users WHERE role='manager' AND kind='agent'");
@@ -187,7 +167,7 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
       // merges are deterministic (the API's merge sweep merges any open,
       // formally-approved PR and routes it to deploy/done). The manager never
       // decides a merge — there is no merge work in any queue.
-      return [...seeds, ...unassigned, ...escalated, ...assigned];
+      return [...seeds, ...assigned];
     }
     case "architect": {
       // ONE work item per cycle, deterministically picked — archi never decides
@@ -203,8 +183,9 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
           kind: "issue", id: i.id, title: i.title,
           hint: "Issue #" + i.id + " has NO SPEC. Write its spec and attach it via update_issue " +
             "(issueId " + i.id + ", spec=<full spec text>, specRank=junior|senior) — the spec is the gate: " +
-            "an issue without a spec cannot move to in_progress, and the classification tells the manager " +
-            "whether to assign it to junior or senior (devon). Do exactly this ONE item and nothing else.",
+            "an issue without a spec cannot move to in_progress, and the classification DETERMINISTICALLY " +
+            "routes the issue to junior (juniorbot) or senior (devon) in code — you never assign, the rank does. " +
+            "Do exactly this ONE item and nothing else.",
         }));
       return specTask;
     }

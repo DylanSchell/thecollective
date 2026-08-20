@@ -26,6 +26,7 @@ describe("auth RBAC", () => {
     expect(can("manager", "git.submit")).toBe(true); // merges reviewed, CI-green PRs
     expect(can("manager", "issues.create")).toBe(true); // manager tracks chat requests as issues
     expect(can("manager", "git.read")).toBe(true); // manager lists PRs / reads CI itself
+    expect(can("manager", "issues.assign")).toBe(false); // assignment is deterministic by spec rank — the manager never assigns
     expect(can("architect", "git.review")).toBe(true); // architect formally approves PRs
     expect(can("manager", "git.review")).toBe(false); // manager merges, does not review (separation)
     expect(can("architect", "issues.assign")).toBe(true); // architect reassigns a failed junior PR to devon

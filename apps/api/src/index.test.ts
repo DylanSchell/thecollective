@@ -371,13 +371,17 @@ describe("harness standard cycle (integration)", () => {
     expect(res.reviewBacklog).toBe(1);
   });
 
-  it("dispatch/pending respects the grace period for fresh review items", async () => {
+  it("dispatch/pending does not count PR-less review ghosts in the backlog (they can never merge, must not freeze execution)", async () => {
     const { db } = seedDb();
     const { app } = createApp(db);
     const fresh = createIssue(db, { title: "fresh review" });
     db.run("UPDATE issues SET status='review', pr_number=NULL, pr_repo=NULL, updated_at=? WHERE id=?", Date.now() - 60_000, fresh.id);
     const res = await (await req(app, "/api/dispatch/pending")).json();
-    expect(res.reviewBacklog).toBe(1); // under the 10-min grace: stays in review
+    expect(res.reviewBacklog).toBe(0); // PR-less ghost: not review work, must not hold off execution
+    // a PR-backed review item DOES count (the dispatcher must prioritize the review lane)
+    db.run("UPDATE issues SET pr_number=7, pr_repo='dylan/thecollective', updated_at=? WHERE id=?", Date.now() - 60_000, fresh.id);
+    const res2 = await (await req(app, "/api/dispatch/pending")).json();
+    expect(res2.reviewBacklog).toBe(1);
   });
 
   it("dispatch/pending reports execution-role work + review backlog for the dispatcher", async () => {
@@ -408,7 +412,7 @@ describe("harness standard cycle (integration)", () => {
     expect(archiRow.reviewPr).toBeNull();
   });
 
-  it("dispatch/claim refuses spec-less issues (spec is the in_progress gate)", async () => {
+  it("dispatch/claim refuses spec-less or rank-less issues (spec + rank are the in_progress gate)", async () => {
     const { db, devon } = seedDb();
     const { app } = createApp(db);
     // spec-less assigned todo -> claim 409
@@ -417,8 +421,13 @@ describe("harness standard cycle (integration)", () => {
     expect(r1.status).toBe(409);
     expect(await r1.text()).toContain("has no spec");
     expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", noSpec.id)!.status).toBe("todo");
-    // with a spec -> claim succeeds
+    // spec WITHOUT a rank -> still 409 (the rank is the deterministic routing input)
     db.run("UPDATE issues SET spec='written' WHERE id=?", noSpec.id);
+    const r1b = await req(app, "/api/dispatch/claim", { body: { identity: "devon@thecollective.com", issueId: noSpec.id } });
+    expect(r1b.status).toBe(409);
+    expect(await r1b.text()).toContain("specRank");
+    // spec + rank -> claim succeeds
+    db.run("UPDATE issues SET spec_rank='senior' WHERE id=?", noSpec.id);
     const r2 = await req(app, "/api/dispatch/claim", { body: { identity: "devon@thecollective.com", issueId: noSpec.id } });
     expect(r2.status).toBe(200);
     expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", noSpec.id)!.status).toBe("in_progress");
@@ -669,7 +678,7 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     const proj = db.run("INSERT INTO projects (name, status, git_host, git_repo, created_at, updated_at) VALUES (?,?,?,?,?,?)",
       "Platform", "in_progress", "forgejo", "dylan/thecollective", Date.now(), Date.now());
     const issue = createIssue(db, { title: "Scoped work", priority: "high", assigneeId: devon, projectId: Number(proj.lastInsertRowid) });
-    db.run("UPDATE issues SET spec='written' WHERE id=?", issue.id);
+    db.run("UPDATE issues SET spec='written', spec_rank='senior' WHERE id=?", issue.id);
     const res = await req(app, "/api/dispatch/claim", { body: { identity: "devon@thecollective.com", issueId: issue.id } });
     expect(res.status).toBe(200);
     const row = db.get<{ status: string; claimed_by: string | null }>("SELECT status, claimed_by FROM issues WHERE id = ?", issue.id)!;
@@ -775,7 +784,7 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     const { db, devon } = seedDb();
     const { app } = createApp(db, { git: null });
     const issue = createIssue(db, { title: "Crashed work", assigneeId: devon });
-    db.run("UPDATE issues SET spec='written' WHERE id=?", issue.id);
+    db.run("UPDATE issues SET spec='written', spec_rank='senior' WHERE id=?", issue.id);
     // claim it, then leave NO live session (simulates a worker crash with no heartbeat)
     await req(app, "/api/dispatch/claim", { body: { identity: "devon@thecollective.com", issueId: issue.id } });
     let row = db.get<{ status: string; claimed_by: string | null }>("SELECT status, claimed_by FROM issues WHERE id = ?", issue.id)!;
@@ -787,17 +796,35 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     expect(row.claimed_by).toBeNull();
   });
 
-  it("clean session end advances a claimed in_progress item to review (archi arbitrates)", async () => {
+  it("session end does NOT advance a claimed in_progress item (review is entered only by open_pr)", async () => {
     const { db, devon } = seedDb();
     const { app } = createApp(db, { git: null });
     const issue = createIssue(db, { title: "Done-but-no-PR", assigneeId: devon });
-    db.run("UPDATE issues SET spec='written' WHERE id=?", issue.id);
+    db.run("UPDATE issues SET spec='written', spec_rank='senior' WHERE id=?", issue.id);
     await req(app, "/api/dispatch/claim", { body: { identity: "devon@thecollective.com", issueId: issue.id } });
     const sess = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
     await req(app, "/api/agent/session/end", { method: "POST", token: sess.token });
     const row = db.get<{ status: string; claimed_by: string | null }>("SELECT status, claimed_by FROM issues WHERE id = ?", issue.id)!;
-    expect(row.status).toBe("review");
-    expect(row.claimed_by).toBeNull();
+    // A session ending is NOT a state transition: no PR was opened, so the item
+    // stays in_progress for claim recovery to re-dispatch the same dev — never a
+    // PR-less ghost in review (which froze the dispatcher's review hold-off).
+    expect(row.status).toBe("in_progress");
+    expect(row.claimed_by).toBe("devon@thecollective.com");
+  });
+
+  it("dispatch/pending deterministically reassigns a rank-mismatched todo (the manager-assigned-before-spec case)", async () => {
+    const { db } = seedDb();
+    const now = Date.now();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('JuniorBot','juniorbot@thecollective.com','junior','agent',?)", now);
+    const junior = db.get<{ id: number }>("SELECT id FROM users WHERE role='junior'")!.id;
+    const devon = db.get<{ id: number }>("SELECT id FROM users WHERE email='devon@thecollective.com'")!.id;
+    // #79-style: assigned to devon BEFORE the spec existed; archi then ranked it junior.
+    const issue = createIssue(db, { title: "Frogger key handling", assigneeId: devon });
+    db.run("UPDATE issues SET spec='## Spec', spec_rank='junior' WHERE id=?", issue.id);
+    const { app } = createApp(db, { git: null });
+    await req(app, "/api/dispatch/pending");
+    const row = db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id=?", issue.id)!;
+    expect(row.assignee_id).toBe(junior);
   });
 
   it("feature-request form creates a real todo issue on a public project (issue #63)", async () => {

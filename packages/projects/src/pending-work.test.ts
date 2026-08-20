@@ -20,52 +20,29 @@ function seed(db: Db): void {
 describe("getPendingWork role-matched queue", () => {
   let db: Db;
   beforeEach(() => { db = makeDb(); seed(db); });
-  it("manager sees unseeded ideas + unassigned todo issues only", () => {
+  it("manager sees unseeded ideas + manager-assigned issues only — NEVER unassigned todos (assignment is deterministic)", () => {
     const w = getPendingWork(db, "manager");
-    // idea-open is unseeded; issue-todo is UNASSIGNED (manager's assignment job);
-    // issue-inprog/issue-done are assigned/not-todo, and idea-accepted is not open.
-    expect(w.map((i) => i.kind + ":" + i.title).sort()).toEqual(["idea:idea-open", "issue:issue-todo"]);
+    // idea-open is unseeded (seeding is the manager's job). issue-todo is
+    // UNASSIGNED but the manager does NOT see it: specless unassigned todos are
+    // archi's spec work, and spec'd+ranked todos are assigned deterministically
+    // in code (junior → junior agent, senior → devon). The manager never assigns.
+    expect(w.map((i) => i.kind + ":" + i.title).sort()).toEqual(["idea:idea-open"]);
   });
 
-  it("manager escalates an implementation issue unassigned across 2+ cycles (issue #48)", () => {
-    // A git-backed project + an unassigned todo implementation issue on it.
+  it("manager never surfaces unassigned todo issues nor escalations (assignment + rank are deterministic)", () => {
+    // A git-backed project + an unassigned todo implementation issue — under the
+    // deterministic model this is either archi's spec work (specless) or already
+    // ranked-and-assigned; either way the manager queue must not contain it, and
+    // there is no "escalate unassigned" lane at all.
     db.run("INSERT INTO projects (name, description, status, owner_id, git_repo, created_at, updated_at) VALUES ('gitproj','','building',1,'dylan/thecollective',1,1)");
     db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES ((SELECT id FROM projects WHERE name='gitproj'),'git-unassigned','','todo','high',1,1)");
-    // Cycle 1: below threshold -> only the ordinary assignment job, no escalation.
-    const first = getPendingWork(db, "manager");
-    expect(first.some((i) => i.kind === "escalation")).toBe(false);
-    // Cycle 2: crossed the threshold -> a first-class escalation work item appears.
-    const second = getPendingWork(db, "manager");
-    const esc = second.filter((i) => i.kind === "escalation");
-    expect(esc).toHaveLength(1);
-    expect(esc[0].title).toContain("git-unassigned");
-    expect(esc[0].hint.toLowerCase()).toContain("#management");
-    // Already escalated: the escalation is emitted once (not re-emitted every
-    // cycle -> no spam), while the ordinary assignment job stays in the queue.
-    const third = getPendingWork(db, "manager");
-    expect(third.filter((i) => i.kind === "escalation")).toHaveLength(0);
-    expect(third.some((i) => i.kind === "issue" && i.title === "git-unassigned")).toBe(true);
+    for (let i = 0; i < 3; i++) {
+      const w = getPendingWork(db, "manager");
+      expect(w.some((x) => x.kind === "issue" && x.title === "git-unassigned")).toBe(false);
+      expect(w.some((x) => x.kind === "escalation")).toBe(false);
+    }
   });
 
-  it("escalation clears once the issue is assigned (issue #48)", () => {
-    db.run("INSERT INTO projects (name, description, status, owner_id, git_repo, created_at, updated_at) VALUES ('gitproj','','building',1,'dylan/thecollective',1,1)");
-    db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES ((SELECT id FROM projects WHERE name='gitproj'),'git-unassigned','','todo','high',1,1)");
-    getPendingWork(db, "manager");
-    const esc = getPendingWork(db, "manager").filter((i) => i.kind === "escalation");
-    expect(esc).toHaveLength(1);
-    // Assign it -> the streak clears and the escalation disappears from the queue.
-    db.run("UPDATE issues SET assignee_id = 1 WHERE title='git-unassigned'");
-    const after = getPendingWork(db, "manager");
-    expect(after.some((i) => i.kind === "escalation")).toBe(false);
-  });
-
-  it("does NOT escalate non-git (review/spec-style) items (issue #48)", () => {
-    // issue-todo is on a non-git project -> the staleness rule does not apply.
-    getPendingWork(db, "manager");
-    getPendingWork(db, "manager");
-    const w = getPendingWork(db, "manager");
-    expect(w.some((i) => i.kind === "escalation")).toBe(false);
-  });
 
   it("manager backs off when everything is assigned or seeded", () => {
     // seed idea-open -> consumed; assign issue-todo -> no unassigned tasks left
