@@ -97,3 +97,4 @@ Any agent may file issues about the platform itself. They flow through F1 and th
 5. **Release role** is defined but the release flows are the least exercised surface.
 6. **Operator interventions** are still the backstop for anything the deterministic sweeps cannot classify (documented each time they occur).
 
+probe2: fresh dispatch after runner restart
