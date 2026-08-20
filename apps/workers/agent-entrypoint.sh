@@ -85,6 +85,13 @@ fi
 if [ -n "${REVIEW_PR:-}" ] && [ -n "${WORKSPACE_DIR:-}" ] && [ -d "$WORKSPACE_DIR/.git" ]; then
   if git -C "$WORKSPACE_DIR" fetch -q origin "pull/${REVIEW_PR}/head:review-pr-${REVIEW_PR}" 2>/dev/null; then
     git -C "$WORKSPACE_DIR" checkout -q -f "review-pr-${REVIEW_PR}" 2>/dev/null && echo "[workspace] PR #${REVIEW_PR} head checked out for review" || true
+    # Deterministic review evidence: materialize the exact change under review
+    # (origin/main...HEAD) so the review instruction can embed it — the reviewer
+    # sees the diff before any verdict. Non-fatal; the git guidance in the
+    # instruction is the fallback.
+    git -C "$WORKSPACE_DIR" fetch -q origin main 2>/dev/null || true
+    git -C "$WORKSPACE_DIR" diff origin/main...HEAD --stat > "$WORKSPACE_DIR/pr.diff.stat" 2>/dev/null || true
+    git -C "$WORKSPACE_DIR" diff origin/main...HEAD > "$WORKSPACE_DIR/pr.diff" 2>/dev/null || true
   else
     echo "[workspace] could not fetch PR #${REVIEW_PR} head — reviewing on main"
   fi
