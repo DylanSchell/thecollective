@@ -884,13 +884,12 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         if (pr.headSha === it.reviewed_sha) continue; // nothing pushed since the verdict — rework not done
         db.run("UPDATE issues SET status='review', claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=? AND status='in_progress'", Date.now(), it.id);
         console.log("[rework] issue " + it.id + " PR #" + it.pr_number + " head changed (" + it.reviewed_sha.slice(0, 7) + " -> " + pr.headSha.slice(0, 7) + ") — rework complete, re-entered review");
-        // activity note (board truth): record WHY the lane moved
+        // activity note (board truth): record WHY the lane moved (issue ref in the summary)
         const ai = db.get<{ id: number }>("SELECT id FROM users WHERE email='admin@thecollective.com'");
-        db.run(
-          "INSERT INTO activity (actor_id, actor_email, action, issue_id, summary, created_at) VALUES (?,?,?,?,?,?)",
-          ai?.id ?? 1, ai?.email ?? "admin@thecollective.com", "update_issue", it.id,
-          "Rework complete (PR #" + it.pr_number + " head updated after review) — re-entered review", Date.now(),
-        );
+        logActivity(db, {
+          actorId: ai?.id ?? 1, actorEmail: ai?.email ?? "admin@thecollective.com", action: "update_issue",
+          summary: "Issue #" + it.id + " rework complete (PR #" + it.pr_number + " head updated after review) — re-entered review",
+        });
       } catch (e) {
         console.log("[rework] re-entry check failed for issue " + it.id + " (PR #" + it.pr_number + "): " + ((e as Error).message || e));
       }
