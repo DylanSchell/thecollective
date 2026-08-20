@@ -44,7 +44,8 @@ export function Settings() {
   const [globalProvider, setGlobalProvider] = useState("");
   const [globalModel, setGlobalModel] = useState("");
   const [globalBase, setGlobalBase] = useState("");
-  const [roleFields, setRoleFields] = useState<Record<string, { provider: string; model: string; base_url: string; enabled: boolean }>>({});
+  const [globalApiKey, setGlobalApiKey] = useState("");
+  const [roleFields, setRoleFields] = useState<Record<string, { provider: string; model: string; base_url: string; api_key: string; enabled: boolean }>>({});
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -56,10 +57,11 @@ export function Settings() {
       setGlobalProvider(g?.provider ?? "");
       setGlobalModel(g?.model ?? "");
       setGlobalBase(g?.base_url ?? "");
-      const rf: Record<string, { provider: string; model: string; base_url: string; enabled: boolean }> = {};
+      setGlobalApiKey(g?.api_key ?? "");
+      const rf: Record<string, { provider: string; model: string; base_url: string; api_key: string; enabled: boolean }> = {};
       for (const role of ROLES) {
         const row = d.rows.find((r) => r.role === role);
-        rf[role] = { provider: row?.provider ?? "", model: row?.model ?? "", base_url: row?.base_url ?? "", enabled: row ? row.enabled !== 0 : true };
+        rf[role] = { provider: row?.provider ?? "", model: row?.model ?? "", base_url: row?.base_url ?? "", api_key: row?.api_key ?? "", enabled: row ? row.enabled !== 0 : true };
       }
       setRoleFields(rf);
       setDirty(false);
@@ -81,7 +83,7 @@ export function Settings() {
     );
   }
 
-  const setRole = (role: string, patch: Partial<{ provider: string; model: string; base_url: string; enabled: boolean }>) => {
+  const setRole = (role: string, patch: Partial<{ provider: string; model: string; base_url: string; api_key: string; enabled: boolean }>) => {
     setRoleFields((rf) => ({ ...rf, [role]: { ...rf[role], ...patch } }));
     setDirty(true);
     setError(null);
@@ -90,7 +92,7 @@ export function Settings() {
 
   const buildRows = (): AgentConfigPatchRow[] => {
     const rows: AgentConfigPatchRow[] = [
-      { role: GLOBAL, provider: globalProvider || null, model: globalModel || null, base_url: globalBase || null },
+      { role: GLOBAL, provider: globalProvider || null, model: globalModel || null, base_url: globalBase || null, api_key: globalApiKey || null },
     ];
     for (const role of ROLES) {
       const f = roleFields[role];
@@ -100,6 +102,7 @@ export function Settings() {
         provider: f.provider || null,
         model: f.model || null,
         base_url: f.base_url || null,
+        api_key: f.api_key || null,
         enabled: f.enabled,
       });
     }
@@ -117,10 +120,11 @@ export function Settings() {
         setGlobalProvider(g?.provider ?? "");
         setGlobalModel(g?.model ?? "");
         setGlobalBase(g?.base_url ?? "");
-        const rf: Record<string, { provider: string; model: string; base_url: string; enabled: boolean }> = {};
+        setGlobalApiKey(g?.api_key ?? "");
+        const rf: Record<string, { provider: string; model: string; base_url: string; api_key: string; enabled: boolean }> = {};
         for (const role of ROLES) {
           const row = d.rows.find((r) => r.role === role);
-          rf[role] = { provider: row?.provider ?? "", model: row?.model ?? "", base_url: row?.base_url ?? "", enabled: row ? row.enabled !== 0 : true };
+          rf[role] = { provider: row?.provider ?? "", model: row?.model ?? "", base_url: row?.base_url ?? "", api_key: row?.api_key ?? "", enabled: row ? row.enabled !== 0 : true };
         }
         setRoleFields(rf);
       }).catch(console.error);
@@ -135,10 +139,11 @@ export function Settings() {
       return api.configAgents();
     }).then((d) => {
       setDto(d);
-      setRoleFields(Object.fromEntries(ROLES.map((role) => [role, { provider: "", model: "", base_url: "", enabled: true }])));
+      setRoleFields(Object.fromEntries(ROLES.map((role) => [role, { provider: "", model: "", base_url: "", api_key: "", enabled: true }])));
       setGlobalProvider(d.rows.find((r) => r.role === GLOBAL)?.provider ?? "");
       setGlobalModel(d.rows.find((r) => r.role === GLOBAL)?.model ?? "");
       setGlobalBase(d.rows.find((r) => r.role === GLOBAL)?.base_url ?? "");
+      setGlobalApiKey(d.rows.find((r) => r.role === GLOBAL)?.api_key ?? "");
     }).catch((e) => setError(String(e.message ?? e)));
   };
 
@@ -150,8 +155,9 @@ export function Settings() {
     <div style={{ padding: 24, overflowY: "auto", height: "100%", maxWidth: 900 }}>
       <h2 style={{ marginTop: 0 }}>Settings — Agent runtime</h2>
       <p style={{ fontSize: 13, color: "#666", marginTop: -8 }}>
-        Configure each role's provider/model/base URL and the global default. Empty fields inherit
-        down the chain: <strong>role → global → env → built-in</strong>. API keys stay env-only.
+        Configure each role's provider/model/base URL/API key and the global default. Empty fields inherit
+        down the chain: <strong>role → global → env → built-in</strong>. An empty API key means <em>no key</em>
+        is sent for that endpoint.
       </p>
 
       {error && <div style={{ background: "#fef2f2", color: "#b91c1c", border: "1px solid #fecaca", borderRadius: 8, padding: 10, marginBottom: 12 }}>{error}</div>}
@@ -164,6 +170,7 @@ export function Settings() {
           <Field labelText="Provider" value={globalProvider} onChange={(v) => { setGlobalProvider(v); setDirty(true); setSaved(false); setError(null); }} placeholder="llama-swap" />
           <Field labelText="Model" value={globalModel} onChange={(v) => { setGlobalModel(v); setDirty(true); setSaved(false); setError(null); }} placeholder="deepseek-v4-flash-0731" />
           <Field labelText="Base URL" value={globalBase} onChange={(v) => { setGlobalBase(v); setDirty(true); setSaved(false); setError(null); }} placeholder="http://host.docker.internal:8080" />
+          <Field labelText="API Key (optional)" value={globalApiKey} onChange={(v) => { setGlobalApiKey(v); setDirty(true); setSaved(false); setError(null); }} placeholder="sk-…" />
         </div>
         <div style={{ marginTop: 12 }}>
           <div style={label}>Fallback chain (effective for a role with no override)</div>
@@ -183,6 +190,11 @@ export function Settings() {
               <Chain parts={["role", "global", "env", "builtin"]} win={globalEff?.source.base_url ?? "builtin"} />
               <span style={readonlyRow}>(global: {globalBase || "—"} · env: {env.base_url || "—"} · builtin: {builtin.base_url})</span>
             </div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <span style={{ width: 70, fontSize: 12, color: "#888" }}>api key</span>
+              <Chain parts={["role", "global", "env", "builtin"]} win={globalEff?.source.api_key ?? "builtin"} />
+              <span style={readonlyRow}>(global: {globalApiKey ? "••••••" : "—"} · env: {env.api_key ? "••••••" : "—"} · builtin: —)</span>
+            </div>
           </div>
         </div>
       </div>
@@ -197,6 +209,7 @@ export function Settings() {
               <th style={{ padding: "6px 8px" }}>Provider</th>
               <th style={{ padding: "6px 8px" }}>Model</th>
               <th style={{ padding: "6px 8px" }}>Base URL</th>
+              <th style={{ padding: "6px 8px" }}>API Key</th>
               <th style={{ padding: "6px 8px" }}>Enabled</th>
               <th style={{ padding: "6px 8px" }}>Effective</th>
             </tr>
@@ -212,6 +225,7 @@ export function Settings() {
                   <td style={{ padding: "4px 8px" }}><input value={f.provider} onChange={(e) => setRole(role, { provider: e.target.value })} style={{ ...input, width: 110 }} placeholder="inherit" /></td>
                   <td style={{ padding: "4px 8px" }}><input value={f.model} onChange={(e) => setRole(role, { model: e.target.value })} style={{ ...input, width: 150 }} placeholder="inherit" /></td>
                   <td style={{ padding: "4px 8px" }}><input value={f.base_url} onChange={(e) => setRole(role, { base_url: e.target.value })} style={{ ...input, width: 150 }} placeholder="inherit" /></td>
+                  <td style={{ padding: "4px 8px" }}><input type="password" value={f.api_key} onChange={(e) => setRole(role, { api_key: e.target.value })} style={{ ...input, width: 150 }} placeholder="inherit" /></td>
                   <td style={{ padding: "8px 8px" }}><input type="checkbox" checked={f.enabled} onChange={(e) => setRole(role, { enabled: e.target.checked })} /></td>
                   <td style={{ padding: "8px 8px", fontSize: 12, color: "#555" }}>
                     {inherit ? <span style={{ color: "#888" }}>inherit</span>

@@ -9,7 +9,9 @@ import type { Db } from "@collective/core";
  *
  *   role row -> global ('*') row -> env (PI_PROVIDER/LLM_MODEL/LLM_BASE_URL) -> built-in
  *
- * API keys are intentionally never stored — they stay env-only.
+ * API keys resolve through a shorter chain (role -> global -> env) with no
+ * built-in fallback: an empty/missing field means "no API key" so the client
+ * never sends a bearer header (or an empty key) for that endpoint.
  */
 
 export const GLOBAL_ROLE = "*";
@@ -32,6 +34,7 @@ export interface AgentConfigRow {
   provider: string | null;
   model: string | null;
   base_url: string | null;
+  api_key: string | null;
   enabled: number;
   updated_at: number;
 }
@@ -44,11 +47,13 @@ export interface EffectiveAgentConfig {
   provider: string;
   model: string;
   base_url: string;
+  api_key: string | null;
   enabled: boolean;
   source: {
     provider: FieldSource;
     model: FieldSource;
     base_url: FieldSource;
+    api_key: FieldSource;
     enabled: EnabledSource;
   };
 }
@@ -57,6 +62,7 @@ export interface EnvConfig {
   provider?: string;
   model?: string;
   base_url?: string;
+  api_key?: string;
 }
 
 // ---------- Store ----------
@@ -77,25 +83,34 @@ export interface AgentConfigPatch {
   provider?: string | null;
   model?: string | null;
   base_url?: string | null;
+  api_key?: string | null;
   enabled?: number;
+}
+
+/** Normalize a stored key: empty/whitespace means "no API key", stored as NULL. */
+function normalizeApiKey(key: string | null | undefined): string | null {
+  const trimmed = key?.trim();
+  return trimmed ? trimmed : null;
 }
 
 /** Upsert a single row (role or `'*'` global). Returns the stored row. */
 export function upsertAgentConfig(db: Db, cfg: AgentConfigPatch): AgentConfigRow {
   const now = Date.now();
   db.run(
-    `INSERT INTO agent_config (role, provider, model, base_url, enabled, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO agent_config (role, provider, model, base_url, api_key, enabled, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(role) DO UPDATE SET
        provider = excluded.provider,
        model = excluded.model,
        base_url = excluded.base_url,
+       api_key = excluded.api_key,
        enabled = excluded.enabled,
        updated_at = excluded.updated_at`,
     cfg.role,
     cfg.provider ?? null,
     cfg.model ?? null,
     cfg.base_url ?? null,
+    normalizeApiKey(cfg.api_key),
     cfg.enabled ?? 1,
     now,
   );
@@ -145,6 +160,7 @@ export function envConfig(env: NodeJS.ProcessEnv = process.env): EnvConfig {
     provider: env.PI_PROVIDER || undefined,
     model: env.LLM_MODEL || undefined,
     base_url: env.LLM_BASE_URL || undefined,
+    api_key: env.LLM_API_KEY || env.OPENAI_API_KEY || undefined,
   };
 }
 
@@ -176,6 +192,13 @@ export function resolveAgentConfig(
   const provider = pick(roleRow?.provider, globalRow?.provider, envCfg.provider, BUILTIN_PROVIDER);
   const model = pick(roleRow?.model, globalRow?.model, envCfg.model, BUILTIN_MODEL);
   const baseUrl = pick(roleRow?.base_url, globalRow?.base_url, envCfg.base_url, BUILTIN_BASE_URL);
+  // API key resolves role -> global -> env with no built-in: null means no key.
+  const apiKey = pick<string | null>(
+    normalizeApiKey(roleRow?.api_key),
+    normalizeApiKey(globalRow?.api_key),
+    envCfg.api_key ?? null,
+    null,
+  );
 
   let enabled: boolean;
   let enabledSource: EnabledSource;
@@ -195,8 +218,9 @@ export function resolveAgentConfig(
     provider: provider.value,
     model: model.value,
     base_url: baseUrl.value,
+    api_key: apiKey.value,
     enabled,
-    source: { provider: provider.source, model: model.source, base_url: baseUrl.source, enabled: enabledSource },
+    source: { provider: provider.source, model: model.source, base_url: baseUrl.source, api_key: apiKey.source, enabled: enabledSource },
   };
 }
 

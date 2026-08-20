@@ -195,6 +195,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     provider: z.string().min(1).nullable().optional(),
     model: z.string().min(1).nullable().optional(),
     base_url: z.string().min(1).nullable().optional(),
+    api_key: z.string().nullable().optional(),
     enabled: z.union([z.boolean(), z.number()]).optional(),
   });
   const ConfigPatchInput = z.object({
@@ -212,6 +213,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         provider: configStore.BUILTIN_PROVIDER,
         model: configStore.BUILTIN_MODEL,
         base_url: configStore.BUILTIN_BASE_URL,
+        api_key: null,
       },
       effective: configStore.resolveAll(db, ROLES as string[]),
     });
@@ -238,6 +240,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         provider: row.provider ?? null,
         model: row.model ?? null,
         base_url: row.base_url ?? null,
+        api_key: row.api_key ?? null,
         enabled: row.enabled === undefined ? undefined : (row.enabled ? 1 : 0),
       }),
     );
