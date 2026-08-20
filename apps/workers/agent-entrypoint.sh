@@ -91,5 +91,9 @@ if [ -n "${REVIEW_PR:-}" ] && [ -n "${WORKSPACE_DIR:-}" ] && [ -d "$WORKSPACE_DI
 fi
 
 # 2. Standard pi cycle (the pi bridge wires the session + Collective tools).
+# Mark this as an in-stack worker so the bridge writes pi's provider config
+# (models.json/settings.json) — the image no longer ships the llama-swap
+# provider extension. The host wrapper must NOT do this (it has its own ~/.pi).
+export PI_STACK_CONFIG=1
 cd /app
 exec pnpm agent:pi "$IDENTITY"

@@ -66,6 +66,7 @@ services:
       # in-process agentkit tool-loop (no traces).
       PI_EXECUTOR: ${PI_EXECUTOR:-1}
       PI_PROVIDER: llama-swap
+      PI_STACK_CONFIG: "1"
       LLAMA_SWAP_URL: ${LLAMA_SWAP_URL:-http://host.docker.internal:8080}
       PI_MODEL: ${LLM_MODEL:-deepseek-v4-flash-0731}
       COLLECTIVE_TRACES_DIR: /collective-traces
@@ -108,6 +109,9 @@ services:
       LLM_MODEL: ${LLM_MODEL:-deepseek-v4-flash-0731}
       PI_PROVIDER: llama-swap
       PI_MODEL: ${LLM_MODEL:-deepseek-v4-flash-0731}
+      # in-stack marker: bridge writes pi's provider config (models/settings)
+      # since the image no longer installs the llama-swap provider extension
+      PI_STACK_CONFIG: "1"
       # per-identity Forgejo credentials (mounted file, read-only)
       FORGEJO_TOKENS_FILE: /run/secrets/forgejo-tokens.json
       GIT_HOST_KIND: ${GIT_HOST_KIND:-}
@@ -144,6 +148,7 @@ services:
       LLM_MODEL: ${LLM_MODEL:-deepseek-v4-flash-0731}
       PI_PROVIDER: llama-swap
       PI_MODEL: ${LLM_MODEL:-deepseek-v4-flash-0731}
+      PI_STACK_CONFIG: "1"
       FORGEJO_TOKENS_FILE: /run/secrets/forgejo-tokens.json
       GIT_HOST_KIND: ${GIT_HOST_KIND:-}
       GIT_HOST_BASE_URL: ${GIT_HOST_BASE_URL:-}

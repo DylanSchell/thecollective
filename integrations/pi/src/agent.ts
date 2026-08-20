@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectSession, removeSession, writeSession } from "./session.js";
 import { endpointEnvOverrides, type ResolvedConfigLike } from "./endpoint.js";
+import { buildLlamaSwapModelsJson, buildSettingsJson, normalizeEndpointUrl, resolveLlamaSwapBaseUrl, REASONING_BUDGET_TOKENS } from "./models-config.js";
 import { tracePlan, latestSessionFile, htmlPathFor, type TracePlan } from "./trace.js";
 import {
   matchProject, boardIssues, scopedIssues, workSummary,
@@ -242,6 +244,16 @@ const instruction = reviewPr && scopedIssue
 // NOTE: do not override PI_CODING_AGENT_DIR here. pi's local-model / provider config
 // lives in its config dir (default ~/.pi/agent); redirecting it would discard the
 // user's model setup and make pi fall back to its default (credit-based) provider.
+//
+// The provider config ITSELF is now written by the bridge in in-stack worker
+// containers (PI_STACK_CONFIG=1): the image no longer installs the third-party
+// llama-swap provider extension (it declared every model `reasoning: false`, so pi
+// clamped thinking to off and never sent a reasoning budget). llama-swap speaks the
+// OpenAI API, so the bridge registers it in pi's models.json as a plain
+// OpenAI-compatible provider whose models are reasoning-capable with a per-request
+// 4k reasoning budget (reasoning_budget_tokens + budget-exceeded message) — a
+// deterministic loop guard at the sampling layer, via pi config alone. The gate
+// ensures the host wrapper (user's own ~/.pi) is never touched.
 console.log("--- invoking pi ---");
 // Every pi agent run leaves a trace: pi's session JSONL (--session-dir/--session-id)
 // plus an HTML export rendered after the run, stored on the host under
@@ -293,6 +305,18 @@ if (Object.keys(endpointOverrides).length > 0) {
   console.log("endpoint (from role/global config):", config?.base_url);
 } else if (config) {
   console.log("endpoint: inherited from host env (", config.base_url, ")");
+}
+// In-stack worker containers only: write pi's provider config so the run talks to
+// the resolved llama-swap endpoint with a reasoning-capable model + the per-request
+// reasoning budget. Skipped on the host (PI_STACK_CONFIG unset) and for non-
+// llama-swap provider overrides (their env-based providers stay untouched).
+if (process.env.PI_STACK_CONFIG === "1" && (!effProvider || effProvider.toLowerCase().includes("llama-swap"))) {
+  const baseUrl = resolveLlamaSwapBaseUrl(config, process.env);
+  const piConfigDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+  mkdirSync(piConfigDir, { recursive: true });
+  writeFileSync(join(piConfigDir, "models.json"), buildLlamaSwapModelsJson(baseUrl));
+  writeFileSync(join(piConfigDir, "settings.json"), buildSettingsJson());
+  console.log("pi provider config:", normalizeEndpointUrl(baseUrl), "| reasoning budget:", REASONING_BUDGET_TOKENS, "tokens/turn");
 }
 if (piArgs.some((x) => x.startsWith("--provider") || x.startsWith("--model"))) {
   console.log("pi provider:", effProvider ?? "(pi default)", "| model:", effModel ?? "(pi default)", "| builtin tools:", coordinationOnly ? "off (coordination role)" : "on");

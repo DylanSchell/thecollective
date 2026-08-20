@@ -122,38 +122,32 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/*            # ensure outbound TLS to forgejo/LLM
 ```
 
-The **same llama-swap extension the host uses** —
-`@danielmeneses/pi-llama-swap` (in the host's `~/.pi/agent/settings.json` packages
-list) — **must be pre-installed in the image**, because it is what registers the
-`llama-swap` provider in pi. No other extensions are required for the standard cycle.
+The provider config is **not baked into the image and no extension is needed**:
+llama-swap speaks the OpenAI API, so the pi bridge writes pi's provider config
+(`~/.pi/agent/models.json` + `settings.json`) in every in-stack worker run
+(gated by `PI_STACK_CONFIG=1`; see `integrations/pi/src/models-config.ts`),
+registering `llama-swap` as a plain OpenAI-compatible provider whose models are
+declared **reasoning-capable with a per-request 4k reasoning budget**
+(`reasoning_budget_tokens` + budget-exceeded message, honored by llama.cpp at the
+sampling layer). The old third-party provider extension is no longer installed.
 
 ```dockerfile
-# pre-install the llama-swap provider extension (matches the host's extension set)
-RUN pi extensions install npm:@danielmeneses/pi-llama-swap@0.1.2
+# pi CLI + its extension manager (pin to the version the host runs, e.g. 0.84.x)
+RUN npm i -g @earendil-works/pi-coding-agent@0.84.2
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*            # ensure outbound TLS to forgejo/LLM
 ```
 
-(Exact subcommand to verify against the installed pi version: `pi extension(s)
-install <pkg>`. Pinning the extension version keeps behavior identical to the host.)
+### Container pi configuration — bridge-written provider config
 
-### Container pi configuration — env vars only
-
-The llama-swap extension reads its endpoint from **environment variables with the
-highest precedence** (documented load order: defaults → `~/.pi/agent/pi-llama-swap.json`
-→ env):
-
-| variable | purpose | container value |
-| -------- | ------- | --------------- |
-| `LLAMA_SWAP_URL` | origin URL (scheme + host, optional port/path) | `http://host.docker.internal:8080` (derived from `LLM_BASE_URL`) |
-| `LLAMA_SWAP_PORT` | port override | `8080` (usually unnecessary with `LLAMA_SWAP_URL`) |
-| `LLAMA_SWAP_API_KEY` | bearer key when llama-swap requires one | from `LLM_API_KEY` if set |
-
-So **no seeded `settings.json` and no `pi-config` volume are needed** for the
-llama-swap path: set the three envs on the worker, pre-install the extension in the
-image, and pi talks to the host model. The only place the container differs from the
-host is the endpoint host — `host.docker.internal` instead of `127.0.0.1` — which the
-env vars express directly. Provider/model come from the resolution chain
-(`PI_PROVIDER=llama-swap`, `PI_MODEL` per role or default); a host-copied
-`~/.pi` volume remains a fallback only if a future extension needs it.
+Endpoint resolution stays env-var driven (`LLAMA_SWAP_URL`, with role/global DB
+`base_url` overrides applied by `endpointEnvOverrides`), and the bridge writes the
+concrete endpoint (normalized with `/v1`) into the run's `models.json`. The model
+resolution chain is unchanged (`PI_PROVIDER=llama-swap`, `PI_MODEL` per role or
+default). `settings.json` sets `defaultThinkingLevel: low` so every run sends
+`reasoning_effort: low` + the 4k `reasoning_budget_tokens` cap without a
+`--thinking` flag. A host-copied `~/.pi` volume is never used (the host wrapper is
+gated out via `PI_STACK_CONFIG`).
 
 ### Entrypoint: `apps/workers/agent-entrypoint.sh`
 
