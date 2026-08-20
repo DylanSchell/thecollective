@@ -18,6 +18,7 @@ export function Releases() {
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [issues, setIssues] = useState<IssueDto[]>([]);
   const [addIssueId, setAddIssueId] = useState<string>("");
+  const [filterProjectId, setFilterProjectId] = useState<string>(""); // "" = all projects
 
   const load = async () => {
     try {
@@ -38,6 +39,17 @@ export function Releases() {
 
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const unassignedIssues = useMemo(() => issues.filter((i) => i.status !== "done" && i.release_id == null), [issues]);
+
+  const filteredList = useMemo(() => {
+    if (!filterProjectId) return list;
+    return list.filter(({ release }) => String(release.project_id) === filterProjectId);
+  }, [list, filterProjectId]);
+
+  const filterProjectName = useMemo(() => {
+    if (!filterProjectId) return "All projects";
+    const proj = projectById.get(Number(filterProjectId));
+    return proj ? proj.name : "Unknown";
+  }, [filterProjectId, projectById]);
 
   const create = async () => {
     if (!newName.trim()) return;
@@ -69,6 +81,11 @@ export function Releases() {
       <div style={{ flex: 1 }}>
         <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12, flexWrap: "wrap" }}>
           <h3 style={{ margin: 0 }}>Releases</h3>
+          <select value={filterProjectId} onChange={(e) => setFilterProjectId(e.target.value)} style={field}>
+            <option value="">All projects</option>
+            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          <span style={{ fontSize: 12, color: "#6b7280" }}>Showing {filteredList.length} of {list.length} releases</span>
           <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="v1.1" style={field} />
           <select value={newProjectId} onChange={(e) => setNewProjectId(e.target.value)} style={field}>
             <option value="">project…</option>
@@ -76,8 +93,8 @@ export function Releases() {
           </select>
           <button onClick={create} style={btn}>New release</button>
         </div>
-        {list.length === 0 && <p style={{ color: "#6b7280" }}>No releases yet.</p>}
-        {list.map(({ release, readiness }) => {
+        {filteredList.length === 0 && <p style={{ color: "#6b7280" }}>{list.length === 0 ? "No releases yet." : `No releases for ${filterProjectName}.`}</p>}
+        {filteredList.map(({ release, readiness }) => {
           const proj = release.project_id != null ? projectById.get(release.project_id) : undefined;
           return (
           <div key={release.id} style={box} onClick={() => open(release.id)}>
