@@ -11,6 +11,7 @@ import {
   matchProject, boardIssues, scopedIssues, workSummary,
   type CollectiveProject, type CollectiveIssue, type BoardResponse,
 } from "./workspace-scope.js";
+import { reviewDiffText } from "./review-diff.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EXTENSION = join(HERE, "extension.ts");
@@ -173,12 +174,19 @@ function inboxDigest(raw: unknown[]): string {
 const inboxText = scopedIssue && !coordinationOnly
   ? ""
   : "Inbox: " + inboxDigest(inbox) + ". ";
+// Deterministic review evidence: the entrypoint materialized the exact change
+// (origin/main...HEAD) into pr.diff(.stat) — embed it so the reviewer has SEEN
+// the diff before any verdict.
+const embeddedReviewDiff = reviewPr ? reviewDiffText(workspaceDir) : "";
 const instruction = reviewPr && scopedIssue
   ? "You are the architect of The Collective, formally reviewing pull request #" + reviewPr + " for issue #" + scopedIssue.id + " (" + scopedIssue.title + ").\n" +
     "The repository is checked out at " + workspaceDir + ". The PR head is checked out for you " +
     "(branch review-pr-" + reviewPr + "), with origin/main available for comparison — use git to inspect the actual change: " +
     "git diff origin/main...HEAD, git log origin/main..HEAD, and read the changed files. " +
-    "Your review must be based on the real code, not the description.\n" +
+    "Your review must be based on the real code, not the description. " +
+    (embeddedReviewDiff
+      ? "The exact change under review (origin/main...HEAD) is embedded below — read it BEFORE deciding:\n" + embeddedReviewDiff + "\n"
+      : "") +
     "Issue spec under review: " + JSON.stringify(scopedIssue) + "\n" +
     "Your ONLY task is the formal review, and the ONLY possible outcome is a review comment. " +
     "Invoke review_pr EXACTLY as a tool call when your decision is made:\n" +
