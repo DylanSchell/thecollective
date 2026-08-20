@@ -179,6 +179,7 @@ services:
       FORGEJO_TOKENS_HOST_FILE: ${FORGEJO_TOKENS_HOST_FILE:-/Users/dylan/.collective/forgejo-agent-tokens.json}
       WORKSPACE_HOST_DIR: ${WORKSPACE_HOST_DIR:-/Users/dylan/Developer/thecollective/data/workspace}
       COLLECTIVE_DEPLOY_HOST_DIR: ${COLLECTIVE_DEPLOY_HOST_DIR:-/Users/dylan/Developer/thecollective}
+      COLLECTIVE_TRACES_HOST_DIR: ${COLLECTIVE_TRACES_HOST_DIR:-/Users/dylan/.collective/traces}
     volumes:
       - /var/run/docker.sock:/var/run/docker-host.sock
       - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy/thecollective:ro
