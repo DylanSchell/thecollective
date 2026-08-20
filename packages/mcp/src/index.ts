@@ -677,7 +677,20 @@ export const TOOLS: CollectiveTool[] = [
         repo: r2 ?? repo,
       });
       const issueId = args.issueId ? Number(args.issueId) : undefined;
+      // Deterministic rework baseline: capture the PR's head SHA as-of this
+      // review (before the verdict lands, so a concurrent dev push cannot blur
+      // it). REQUEST_CHANGES stores it on the issue; the rework re-entry sweep
+      // re-enters review the moment the PR head changes — the dev's pushed fix
+      // is the completion signal, no LLM involvement.
+      let reviewedSha: string | null = null;
+      if (issueId && args.event === "REQUEST_CHANGES") {
+        try {
+          const p = await ctx.git.getPr({ owner: o2 ?? owner, repo: r2 ?? repo, prNumber: Number(args.prNumber) });
+          reviewedSha = p?.headSha ?? null;
+        } catch { /* best-effort — the sweep skips issues without a baseline */ }
+      }
       const advance = advanceIssueAfterReview(ctx.db, issueId, args.event ? String(args.event) : undefined, reviewBody, Number(args.prNumber));
+      if (reviewedSha) ctx.db.run("UPDATE issues SET reviewed_sha=? WHERE id=?", reviewedSha, issueId);
       // Immediate deterministic merge (no LLM): an APPROVED verdict IS the
       // approval gate — the moment it lands, the PR may be merged by pure
       // board+git state (open + approved + CI not failing). Best-effort with

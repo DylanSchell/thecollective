@@ -864,6 +864,39 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // reviewer must never race a merge); recoverStuckClaims runs first and
   // releases claims of finished workers, so an APPROVED review merges on the
   // next tick. Failed merges are logged and retried — never escalated to an LLM.
+  // Deterministic rework re-entry (no LLM): a rework (REQUEST_CHANGES returned
+  // the issue to in_progress with the PR back-link kept) is COMPLETE the moment
+  // its PR head changes from the SHA reviewed at the verdict — the dev pushed
+  // fixes to the same PR. The sweep re-enters review (same PR, claim cleared)
+  // so archi re-reviews. An unchanged head stays in_progress (the rework is
+  // genuinely not done — truthful board). No reviewed_sha baseline = skipped
+  // (only the explicit open_pr path covers those).
+  async function sweepReworkReentry(): Promise<void> {
+    if (!gitWorkspace) return;
+    const items = db.query<{ id: number; pr_number: number; pr_repo: string; reviewed_sha: string }>(
+      "SELECT id, pr_number, pr_repo, reviewed_sha FROM issues WHERE status='in_progress' AND pr_number IS NOT NULL AND pr_repo IS NOT NULL AND reviewed_sha IS NOT NULL",
+    );
+    for (const it of items) {
+      try {
+        const [o, repo] = it.pr_repo.split("/", 2);
+        const pr = await gitWorkspace.getPr({ owner: o, repo, prNumber: it.pr_number });
+        if (!pr || pr.merged === true || pr.state !== "open" || !pr.headSha) continue;
+        if (pr.headSha === it.reviewed_sha) continue; // nothing pushed since the verdict — rework not done
+        db.run("UPDATE issues SET status='review', claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=? AND status='in_progress'", Date.now(), it.id);
+        console.log("[rework] issue " + it.id + " PR #" + it.pr_number + " head changed (" + it.reviewed_sha.slice(0, 7) + " -> " + pr.headSha.slice(0, 7) + ") — rework complete, re-entered review");
+        // activity note (board truth): record WHY the lane moved
+        const ai = db.get<{ id: number }>("SELECT id FROM users WHERE email='admin@thecollective.com'");
+        db.run(
+          "INSERT INTO activity (actor_id, actor_email, action, issue_id, summary, created_at) VALUES (?,?,?,?,?,?)",
+          ai?.id ?? 1, ai?.email ?? "admin@thecollective.com", "update_issue", it.id,
+          "Rework complete (PR #" + it.pr_number + " head updated after review) — re-entered review", Date.now(),
+        );
+      } catch (e) {
+        console.log("[rework] re-entry check failed for issue " + it.id + " (PR #" + it.pr_number + "): " + ((e as Error).message || e));
+      }
+    }
+  }
+
   async function sweepMergeableReviewItems(): Promise<void> {
     if (!gitWorkspace) return;
     const items = db.query<{ id: number; pr_number: number; pr_repo: string | null }>(
@@ -988,6 +1021,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     recoverStuckClaims(Date.now());
     enforceRankAssignments(Date.now());
     await sweepMergeableReviewItems();
+    await sweepReworkReentry();
     await reconcileMergedReviewItems();
     sweepPrlessReview(Date.now());
     const out = await Promise.all(AGENT_USERS

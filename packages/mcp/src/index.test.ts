@@ -238,6 +238,40 @@ describe("deterministic pr_number back-link + merge resolution", () => {
     expect(out).toMatch(/issueId=<N>/);
   });
 
+  it("review_pr REQUEST_CHANGES records the reviewed head SHA (rework baseline)", async () => {
+    const { db } = seed();
+    const issue = createIssue(db, { title: "baseline capture" });
+    db.run("UPDATE issues SET status='review', pr_number=45, pr_repo='dylan/thecollective' WHERE id=?", issue.id);
+    const git = {
+      ...fakeGit,
+      getPr: async () => ({ number: 45, state: "open", merged: false, title: "PR", url: "u", head: "feat/x", base: "main", headSha: "abc123def456" }),
+      reviewPr: async () => ({ id: 7, state: "changes_requested", user: "archi" }),
+    };
+    await callTool(
+      "review_pr", { prNumber: 45, issueId: issue.id, event: "REQUEST_CHANGES", body: "please fix" },
+      { db, actorId: 2, actorRole: "architect" as const, git: git as any },
+    );
+    const row = db.get<{ reviewed_sha: string | null }>("SELECT reviewed_sha FROM issues WHERE id=?", issue.id)!;
+    expect(row.reviewed_sha).toBe("abc123def456");
+  });
+
+  it("review_pr APPROVED does NOT record a reviewed_sha baseline", async () => {
+    const { db } = seed();
+    const issue = createIssue(db, { title: "approve no baseline" });
+    db.run("UPDATE issues SET status='review', pr_number=46, pr_repo='dylan/thecollective' WHERE id=?", issue.id);
+    const git = {
+      ...fakeGit,
+      getPr: async () => ({ number: 46, state: "open", merged: false, title: "PR", url: "u", head: "feat/x", base: "main", headSha: "abc123def456" }),
+      reviewPr: async () => ({ id: 8, state: "approved", user: "archi" }),
+    };
+    await callTool(
+      "review_pr", { prNumber: 46, issueId: issue.id, event: "APPROVED", body: "looks good" },
+      { db, actorId: 2, actorRole: "architect" as const, git: git as any },
+    );
+    const row = db.get<{ reviewed_sha: string | null }>("SELECT reviewed_sha FROM issues WHERE id=?", issue.id)!;
+    expect(row.reviewed_sha).toBeNull();
+  });
+
   it("review_pr REQUEST_CHANGES on junior-written work deterministically re-assigns to the senior developer", async () => {
     const { db } = seed();
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@t','developer','agent',0)");

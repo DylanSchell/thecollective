@@ -774,6 +774,35 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     expect(again.status).toBe(409);
   });
 
+  it("rework re-entry sweep re-enters review when the PR head changed since the verdict (dev pushed fixes)", async () => {
+    const { db, devon } = seedDb();
+    const issue = createIssue(db, { title: "rework me", assigneeId: devon });
+    db.run(
+      "UPDATE issues SET status='in_progress', pr_number=91, pr_repo='dylan/thecollective', reviewed_sha='aaaa1111aaaa', claimed_by='devon@t' WHERE id=?",
+      issue.id,
+    );
+    const fakeGit = { getPr: async () => ({ number: 91, state: "open", merged: false, title: "x", url: "u", head: "b", base: "main", headSha: "bbbb2222bbbb" }) };
+    const { app } = createApp(db, { git: fakeGit as any });
+    await req(app, "/api/dispatch/pending");
+    const row = db.get<{ status: string; claimed_by: string | null }>("SELECT status, claimed_by FROM issues WHERE id=?", issue.id)!;
+    expect(row.status).toBe("review");
+    expect(row.claimed_by).toBeNull();
+  });
+
+  it("rework re-entry sweep keeps the item in_progress when the PR head is unchanged (rework not done)", async () => {
+    const { db, devon } = seedDb();
+    const issue = createIssue(db, { title: "rework still pending", assigneeId: devon });
+    db.run(
+      "UPDATE issues SET status='in_progress', pr_number=92, pr_repo='dylan/thecollective', reviewed_sha='cccc3333cccc', claimed_by='devon@t' WHERE id=?",
+      issue.id,
+    );
+    const fakeGit = { getPr: async () => ({ number: 92, state: "open", merged: false, title: "x", url: "u", head: "b", base: "main", headSha: "cccc3333cccc" }) };
+    const { app } = createApp(db, { git: fakeGit as any });
+    await req(app, "/api/dispatch/pending");
+    const row = db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!;
+    expect(row.status).toBe("in_progress");
+  });
+
   it("merge sweep deterministically merges an open+approved PR and routes deployable work to deploy", async () => {
     const { db, devon } = seedDb();
     db.run("INSERT INTO projects (name, git_repo, deployable, created_at, updated_at) VALUES ('Aircade','thecollective/aircade',1,?,?)", Date.now(), Date.now());
