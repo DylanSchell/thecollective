@@ -292,6 +292,18 @@ describe("harness standard cycle (integration)", () => {
     expect(again.status).toBe(200);
   });
 
+  it("heartbeat persists last_seen_at so a slow-but-healthy run survives an API restart", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db, { git: null });
+    const sess = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    const before = db.get<{ last_seen_at: number }>("SELECT last_seen_at FROM sessions WHERE token = ?", sess.token)!.last_seen_at;
+    await new Promise((r) => setTimeout(r, 5));
+    const hb = await req(app, "/api/agent/heartbeat", { method: "POST", token: sess.token });
+    expect(hb.status).toBe(200);
+    const after = db.get<{ last_seen_at: number }>("SELECT last_seen_at FROM sessions WHERE token = ?", sess.token)!.last_seen_at;
+    expect(after).toBeGreaterThan(before);
+  });
+
   it("boot sweep only ends stale 'active' rows, never fresh liveness (restart resilience)", async () => {
     const { db } = seedDb();
     const now = Date.now();

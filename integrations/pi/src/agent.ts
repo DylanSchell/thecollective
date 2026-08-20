@@ -25,6 +25,21 @@ async function authed<T>(token: string, path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+// Fatal-error safety net: ANY uncaught failure between connect and the pi
+// spawn (e.g. an API restart mid-run makes the inbox/work fetch throw) must
+// end the session before exiting — otherwise a zombie 'active' row locks the
+// identity for up to the API's idle expiry. cleanup() is hoisted and guards
+// on whether the session was ever established.
+let gotSession = false;
+process.on("uncaughtException", (err) => {
+  console.error("fatal:", err instanceof Error ? err.message : err);
+  void (gotSession ? cleanup() : Promise.resolve()).then(() => process.exit(1));
+});
+process.on("unhandledRejection", (err) => {
+  console.error("fatal rejection:", err instanceof Error ? err.message : err);
+  void (gotSession ? cleanup() : Promise.resolve()).then(() => process.exit(1));
+});
+
 const session = await connectSession(BASE, identity).catch((err) => {
   const msg = err instanceof Error ? err.message : String(err);
   console.error("failed to connect to " + BASE + ": " + msg);
@@ -33,6 +48,7 @@ const session = await connectSession(BASE, identity).catch((err) => {
   }
   process.exit(1);
 });
+gotSession = true;
 const inbox = await authed<unknown[]>(session.token, "/api/agent/inbox");
 const work = await authed<unknown[]>(session.token, "/api/agent/work");
 
