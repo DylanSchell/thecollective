@@ -825,10 +825,15 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         };
       }
       case "devops":
+        // The DEPLOY lane is devops's queue (status 'deploy' -> done via the
+        // runbook). NOT in_progress/review — those belong to the dev + architect;
+        // counting them made a devops worker launch on unrelated state (e.g. a
+        // rework sitting in in_progress) and squat the single-worker slot while
+        // the deploy lane was empty.
         return {
-          work: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE status IN ('deploy','in_progress','review')")?.n ?? 0,
+          work: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE status='deploy'")?.n ?? 0,
           repo: candidate(
-            "SELECT i.id, p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.status IN ('deploy','in_progress','review') AND p.git_repo IS NOT NULL ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
+            "SELECT i.id, p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.status='deploy' AND p.git_repo IS NOT NULL ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
           )?.git_repo ?? null,
           issueId: null,
           reviewPr: null,
