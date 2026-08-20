@@ -18,6 +18,7 @@ function rowToIssue(row: IssueRow): Issue {
     release_id: row.release_id ?? null,
     spec: row.spec ?? null,
     spec_rank: (row.spec_rank as "junior" | "senior" | null) ?? null,
+    claimed_by: row.claimed_by ?? null,
     created_at: row.created_at, updated_at: row.updated_at,
   };
 }

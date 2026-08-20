@@ -70,6 +70,19 @@ describe("issues", () => {
     expect(getIssue(db, i.id)?.description).toBe("use port 8084");
   });
 
+  it("board issues carry claimed_by (the live worker identity) for the avatar indicator", () => {
+    const db = seed();
+    const issue = createIssue(db, { title: "Claimed work" });
+    db.run("UPDATE issues SET claimed_by='devon@thecollective.com' WHERE id=?", issue.id);
+    const board = listBoard(db);
+    const row = board.columns.flatMap((c) => c.issues).find((i) => i.id === issue.id)!;
+    expect(row.claimed_by).toBe("devon@thecollective.com");
+    // an unclaimed item is null, not undefined
+    const other = createIssue(db, { title: "Unclaimed" });
+    const otherRow = listIssues(db).find((i) => i.id === other.id)!;
+    expect(otherRow.claimed_by).toBeNull();
+  });
+
   it("board filters propagate to columns", () => {
     const db = seed();
     createIssue(db, { title: "H1", priority: "high" });
