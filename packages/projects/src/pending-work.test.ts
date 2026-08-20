@@ -135,23 +135,15 @@ describe("getPendingWork role-matched queue", () => {
     expect(w[0].title).toBe("issue-deploy");
     expect(w[0].hint.toLowerCase()).toContain("deploy");
   });
-  it("manager sees review-status issues as dispatch work", () => {
+  it("manager queue has NO review items (review dispatch + merges are deterministic)", () => {
     db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at, pr_number, pr_repo) VALUES (1,'issue-review','','review','high',1,1,77,'dylan/thecollective')");
     const w = getPendingWork(db, "manager");
-    const review = w.filter((i) => i.kind === "review");
-    expect(review).toHaveLength(1);
-    expect(review[0].title).toContain("issue-review");
-    // Deterministic PR identity: the hint must name the exact PR from the
-    // back-link (no guessing among every open PR) and forbid manual lane moves.
-    expect(review[0].hint).toContain("PR #77 (dylan/thecollective)");
-    expect(review[0].hint).toContain("issueId " + review[0].id);
-    expect(review[0].hint.toLowerCase()).toContain("auto-routes");
-    // The hint embeds the EXACT tool invocation so the model never describes
-    // the call in prose instead of executing it (observed: archi wrote
-    // {"name":"review_pr",...} as text and never submitted the review).
-    expect(review[0].hint).toContain('<invoke name="review_pr">');
-    expect(review[0].hint).toContain('<parameter name="prNumber">77</parameter>');
-    expect(review[0].hint).toContain('<parameter name="issueId">' + review[0].id + "</parameter>");
+    // Review dispatch is the dispatcher's job (unreviewed PR -> archi worker),
+    // and merges are a pure deterministic function (open + approved = merge) —
+    // there is no manager work in the review lane at all.
+    expect(w.filter((i) => i.kind === "review")).toHaveLength(0);
+    // the manager still owns seeding + assignment
+    expect(w.some((i) => i.kind === "idea" || i.kind === "issue" || i.kind === "escalation")).toBe(true);
   });
   it("architect scheduler peek no longer lists reviews (review lane is dispatched to a worker)", () => {
     db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-review','','review','high',1,1)");

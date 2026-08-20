@@ -30,7 +30,6 @@ const DEFAULT_TOOLS: PiSessionTool[] = [
   { name: "list_prs", description: "List pull requests (optionally filtered by state).", inputSchema: { type: "object", properties: { state: { enum: ["open", "closed", "all"] } } } },
   { name: "get_pr_status", description: "Read the combined CI status AND formal review state of a pull request. Pass issueId to resolve the repo from the issue's project.", inputSchema: { type: "object", properties: { prNumber: { type: "number" }, issueId: { type: "number" } }, required: ["prNumber"] } },
   { name: "review_pr", description: "Submit a formal review on a pull request (APPROVED / REQUEST_CHANGES / COMMENT). Pass issueId to resolve the repo from the issue's project.", inputSchema: { type: "object", properties: { prNumber: { type: "number" }, issueId: { type: "number" }, event: { type: "string", enum: ["APPROVED", "REQUEST_CHANGES", "COMMENT"] }, body: { type: "string" } }, required: ["prNumber", "event"] } },
-  { name: "merge_pr", description: "Merge an open pull request. Pass issueId to resolve the repo from the issue's project.", inputSchema: { type: "object", properties: { prNumber: { type: "number" }, issueId: { type: "number" } }, required: ["prNumber"] } },
 ];
 
 /** Call one Collective tool over the identity-scoped HTTP interface. */

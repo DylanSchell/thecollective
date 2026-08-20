@@ -137,42 +137,6 @@ export function workFingerprint(db: Db, items: WorkItem[]): string {
 
 const priorityOrder = (p: string | undefined): number => (p === "urgent" ? 0 : p === "high" ? 1 : p === "medium" ? 2 : 3);
 
-/** Issues sitting in the 'review' board column — the PR-review queue. */
-function reviewItems(db: Db): WorkItem[] {
-  return listIssues(db, { status: "review" }).map((i): WorkItem => {
-    // Deterministic PR identity: the open_pr tool records the pr_number/pr_repo
-    // back-link on the issue, so the review hint can name the EXACT PR instead of
-    // making the agent guess among every open PR (a wrong guess = a review on the
-    // wrong PR or a repo 404). No LLM judgment — read from board state.
-    const row = db.get<{ pr_number: number | null; pr_repo: string | null }>(
-      "SELECT pr_number, pr_repo FROM issues WHERE id = ?", i.id,
-    );
-    const prRef = row?.pr_number
-      ? "PR #" + row.pr_number + (row.pr_repo ? " (" + row.pr_repo + ")" : "")
-      : "the open PR for this issue (find it via list_prs)";
-    return {
-      kind: "review", id: i.id,
-      repo: row?.pr_repo ?? undefined,
-      title: "Review: " + i.title,
-      hint: "Issue #" + i.id + " is in review — " + prRef + " is awaiting review. " +
-        "Architect: submit a FORMAL review with review_pr (prNumber " + (row?.pr_number ?? "<pr number>") +
-        ", issueId " + i.id + " — pass ONLY issueId for repo resolution, never owner/repo) — " +
-        "APPROVED or REQUEST_CHANGES; a chat message is not a review. " +
-        "Invoke the tool EXACTLY as a tool call, e.g. <invoke name=\"review_pr\">" +
-        "<parameter name=\"prNumber\">" + (row?.pr_number ?? "<pr number>") + "</parameter>" +
-        "<parameter name=\"issueId\">" + i.id + "</parameter>" +
-        "<parameter name=\"event\">APPROVED</parameter></invoke> — do not describe or quote the call in prose, just invoke it. " +
-        "review_pr auto-advances the issue out of review; do NOT call update_issue_status for " +
-        "review/deploy transitions (the deterministic lane wrapper handles them and update_issue_status " +
-        "to deploy is gated). " +
-        "Manager: merge only when get_pr_status (pass issueId " + i.id +
-        ") shows state success AND reviewState approved, via merge_pr (prNumber " +
-        (row?.pr_number ?? "<pr number>") + ", issueId " + i.id +
-        "). merge_pr auto-routes the issue to the deploy lane — do not move it manually.",
-    };
-  });
-}
-
 /** Role-matched work queue: what each persona should check when it connects. */
 export function getPendingWork(db: Db, role: Role): WorkItem[] {
   const projects = listProjects(db);
@@ -219,8 +183,11 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
             kind: "issue", id: i.id, title: i.title, hint: "Issue assigned to you (manager): handle it directly.",
           }))
         : [];
-      // Coordination job: detect work stuck in review and dispatch/merge it.
-      return [...seeds, ...unassigned, ...escalated, ...assigned, ...reviewItems(db)];
+      // NO review lane here: reviews are dispatched to archi as workers, and
+      // merges are deterministic (the API's merge sweep merges any open,
+      // formally-approved PR and routes it to deploy/done). The manager never
+      // decides a merge — there is no merge work in any queue.
+      return [...seeds, ...unassigned, ...escalated, ...assigned];
     }
     case "architect": {
       // ONE work item per cycle, deterministically picked — archi never decides

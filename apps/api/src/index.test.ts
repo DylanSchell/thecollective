@@ -684,6 +684,78 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     expect(devonRow.issueId).toBe(issue.id);
   });
 
+  it("merge sweep deterministically merges an open+approved PR and routes deployable work to deploy", async () => {
+    const { db, devon } = seedDb();
+    db.run("INSERT INTO projects (name, git_repo, deployable, created_at, updated_at) VALUES ('Aircade','thecollective/aircade',1,?,?)", Date.now(), Date.now());
+    const proj = db.get<{ id: number }>("SELECT id FROM projects ORDER BY id DESC LIMIT 1")!.id;
+    const issue = createIssue(db, { title: "approved work", projectId: proj, assigneeId: devon });
+    db.run("UPDATE issues SET status='review', pr_number=88, pr_repo='thecollective/aircade' WHERE id=?", issue.id);
+    const fakeGit = {
+      getPr: async () => ({ number: 88, state: "open", merged: false, title: "x", url: "u", head: "b", base: "main" }),
+      getPrStatus: async () => ({ state: "success", statuses: [], reviewState: "approved", approvedBy: ["archi"] }),
+      mergePr: async () => ({ number: 88, state: "closed", merged: true, title: "x", url: "u" }),
+    };
+    const { app } = createApp(db, { git: fakeGit as any });
+    await req(app, "/api/dispatch/pending");
+    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("deploy");
+  });
+
+  it("merge sweep does NOT merge a review item whose PR has no formal approval yet", async () => {
+    const { db, devon } = seedDb();
+    const issue = createIssue(db, { title: "awaiting review", assigneeId: devon });
+    db.run("UPDATE issues SET status='review', pr_number=89, pr_repo='dylan/thecollective' WHERE id=?", issue.id);
+    let merged = false;
+    const fakeGit = {
+      getPr: async () => ({ number: 89, state: "open", merged: false, title: "x", url: "u", head: "b", base: "main" }),
+      getPrStatus: async () => ({ state: "success", statuses: [], reviewState: "none", approvedBy: [] }),
+      mergePr: async () => { merged = true; return { number: 89, state: "closed", merged: true }; },
+    };
+    const { app } = createApp(db, { git: fakeGit as any });
+    await req(app, "/api/dispatch/pending");
+    expect(merged).toBe(false);
+    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("review");
+  });
+
+  it("merge sweep skips items under a LIVE review claim (never race a reviewer)", async () => {
+    const { db, devon } = seedDb();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Archi','archi@thecollective.com','architect','agent',?)", Date.now());
+    const issue = createIssue(db, { title: "under review", assigneeId: devon });
+    db.run("UPDATE issues SET status='review', pr_number=90, pr_repo='dylan/thecollective', claimed_by='archi@thecollective.com' WHERE id=?", issue.id);
+    let merged = false;
+    const fakeGit = {
+      getPr: async () => ({ number: 90, state: "open", merged: false, title: "x", url: "u", head: "b", base: "main" }),
+      getPrStatus: async () => ({ state: "success", statuses: [], reviewState: "approved", approvedBy: ["archi"] }),
+      mergePr: async () => { merged = true; return { number: 90, state: "closed", merged: true }; },
+    };
+    const { app } = createApp(db, { git: fakeGit as any });
+    // archi is ACTIVELY reviewing (live session, fresh heartbeat) — the sweep
+    // must skip: a reviewer must never race a merge.
+    await req(app, "/api/agent/session", { body: { identity: "archi@thecollective.com" } });
+    await req(app, "/api/dispatch/pending");
+    expect(merged).toBe(false);
+    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("review");
+  });
+
+  it("session end does NOT advance a rework item (in_progress WITH an open PR) to review", async () => {
+    const { db, devon } = seedDb();
+    const issue = createIssue(db, { title: "rework", assigneeId: devon });
+    db.run("UPDATE issues SET status='in_progress', pr_number=91, pr_repo='dylan/thecollective' WHERE id=?", issue.id);
+    const { app } = createApp(db, { git: null });
+    const sess = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    await req(app, "/api/agent/session/end", { method: "POST", token: sess.token });
+    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("in_progress");
+  });
+
+  it("/api/agent/issue exposes the open-PR back-link (rework detection)", async () => {
+    const { db, devon } = seedDb();
+    const issue = createIssue(db, { title: "linked", assigneeId: devon });
+    db.run("UPDATE issues SET pr_number=92, pr_repo='dylan/thecollective' WHERE id=?", issue.id);
+    const { app } = createApp(db, { git: null });
+    const sess = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    const body = await (await req(app, "/api/agent/issue/" + issue.id, { token: sess.token })).json();
+    expect(body.prNumber).toBe(92);
+  });
+
   it("reconciliation routes a review item whose PR is already merged (missed routing window)", async () => {
     const { db, devon } = seedDb();
     db.run("INSERT INTO projects (name, git_repo, deployable, created_at, updated_at) VALUES ('The Collective','dylan/thecollective',1,?,?)", Date.now(), Date.now());

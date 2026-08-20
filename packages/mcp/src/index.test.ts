@@ -28,7 +28,8 @@ describe("callTool dispatch + role checks", () => {
     expect(names).toContain("list_board");
     expect(names).toContain("update_issue_status");
     expect(names).toContain("assign_issue");
-    expect(names).toContain("merge_pr");
+    // merges are deterministic — no merge tool exists for agents
+    expect(names).not.toContain("merge_pr");
   });
   it("denies create_repo to a developer (projects.create gate)", async () => {
     const out = await callTool("create_repo", { projectId: 1 }, ctx);
@@ -37,15 +38,6 @@ describe("callTool dispatch + role checks", () => {
   it("create_repo requires a configured git host", async () => {
     const mgr = { ...ctx, actorRole: "manager" as const };
     const out = await callTool("create_repo", { projectId: 1 }, mgr);
-    expect(out).toMatch(/git host not configured/);
-  });
-  it("denies merge_pr to a role without git.submit (e.g. support)", async () => {
-    const out = await callTool("merge_pr", { prNumber: 1 }, { ...ctx, actorRole: "support" as const });
-    expect(out).toMatch(/not permitted to "git.submit"/);
-  });
-  it("merge_pr requires a configured git host", async () => {
-    const mgr = { ...ctx, actorRole: "manager" as const };
-    const out = await callTool("merge_pr", { prNumber: 1 }, mgr);
     expect(out).toMatch(/git host not configured/);
   });
 });
@@ -67,7 +59,7 @@ describe("deterministic role guards", () => {
     const out = await callTool("assign_issue", { issueId: i.id, assigneeId: 1 }, ctx); // 1 = archi
     expect(out).toMatch(/refused/);
     expect(out).toMatch(/architect/);
-    expect(db.get("SELECT assignee_id FROM issues WHERE id = ?", i.id).assignee_id).toBeNull();
+    expect(db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id = ?", i.id)!.assignee_id).toBeNull();
   });
 
   it("assign_issue refuses assigning implementation work to devops (its dispatch lane only deploys)", async () => {
@@ -77,7 +69,7 @@ describe("deterministic role guards", () => {
     const out = await callTool("assign_issue", { issueId: i.id, assigneeId: devops }, ctx);
     expect(out).toMatch(/refused/);
     expect(out).toMatch(/devops/);
-    expect(db.get("SELECT assignee_id FROM issues WHERE id = ?", i.id).assignee_id).toBeNull();
+    expect(db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id = ?", i.id)!.assignee_id).toBeNull();
   });
 
   it("assign_issue still allows assigning to a developer", async () => {
@@ -85,7 +77,7 @@ describe("deterministic role guards", () => {
     const i = createIssue(db, { title: "Implement X" });
     const out = await callTool("assign_issue", { issueId: i.id, assigneeId: 2 }, ctx); // 2 = devon
     expect(out).not.toMatch(/refused/);
-    expect(db.get("SELECT assignee_id FROM issues WHERE id = ?", i.id).assignee_id).toBe(2);
+    expect(db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id = ?", i.id)!.assignee_id).toBe(2);
   });
 
   it("create_issue consumes an idea (marks seeded) when ideaId is passed", async () => {
@@ -200,16 +192,60 @@ describe("deterministic pr_number back-link + merge resolution", () => {
     expect(out).toMatch(/issueId=<N>/);
   });
 
-  it("review_pr REQUEST_CHANGES returns the issue to todo; APPROVED keeps it in review", async () => {
+  it("review_pr REQUEST_CHANGES returns the issue to in_progress with the PR back-link + a feedback note", async () => {
     const { db, issue } = seed({ status: "review" });
-    const git = { ...fakeGit, reviewPr: async () => ({ id: 7, state: "approved", user: "archi" }) };
+    const git = { ...fakeGit, reviewPr: async () => ({ id: 7, state: "changes_requested", user: "archi" }) };
     const archiCtx = (d: any) => ({ db: d, actorId: 2, actorRole: "architect" as const, git: git as any });
-    const out1 = JSON.parse(await callTool("review_pr", { prNumber: 42, issueId: issue.id, event: "REQUEST_CHANGES" }, archiCtx(db)));
-    expect(out1.issue).toContain("returned to todo");
-    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("todo");
-    expect(db.get<{ claimed_by: string | null }>("SELECT claimed_by FROM issues WHERE id=?", issue.id)!.claimed_by).toBeNull();
-    const out2 = JSON.parse(await callTool("review_pr", { prNumber: 42, issueId: issue.id, event: "APPROVED" }, archiCtx(db)));
-    expect(out2.issue).toContain("review APPROVED");
+    const out = JSON.parse(await callTool(
+      "review_pr", { prNumber: 42, issueId: issue.id, event: "REQUEST_CHANGES", body: "The movement is inverted." },
+      archiCtx(db),
+    ));
+    expect(out.issue).toContain("returned to in_progress for rework");
+    const row = db.get<{ status: string; claimed_by: string | null; pr_number: number | null; description: string }>(
+      "SELECT status, claimed_by, pr_number, description FROM issues WHERE id=?", issue.id,
+    )!;
+    expect(row.status).toBe("in_progress");
+    expect(row.claimed_by).toBeNull();
+    expect(row.pr_number).toBe(42); // the open PR stays — rework pushes to it
+    expect(row.description).toContain("## Review feedback (REQUEST_CHANGES — PR #42)");
+    expect(row.description).toContain("The movement is inverted.");
+  });
+
+  it("review_pr APPROVED immediately merges an open+approved PR deterministically and routes deploy|done", async () => {
+    const { db, issue } = seed({ status: "review", deployable: 1 });
+    const git = {
+      ...fakeGit,
+      reviewPr: async () => ({ id: 7, state: "approved", user: "archi" }),
+      getPr: async () => ({ number: 42, state: "open", merged: false, title: "PR", url: "u", head: "feat/x", base: "main" }),
+      getPrStatus: async () => ({ state: "success", statuses: [], reviewState: "approved", approvedBy: ["archi"] }),
+    };
+    const archiCtx = (d: any) => ({ db: d, actorId: 2, actorRole: "architect" as const, git: git as any });
+    const out = JSON.parse(await callTool("review_pr", { prNumber: 42, issueId: issue.id, event: "APPROVED" }, archiCtx(db)));
+    expect(out.autoMerged).toBe(true);
+    expect(out.routedTo).toBe("deploy"); // deployable project
+    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("deploy");
+  });
+
+  it("review_pr APPROVED does NOT merge when CI is FAILING (red build) — the sweep retries", async () => {
+    const { db, issue } = seed({ status: "review" });
+    const git = {
+      ...fakeGit,
+      reviewPr: async () => ({ id: 7, state: "approved", user: "archi" }),
+      getPr: async () => ({ number: 42, state: "open", merged: false, title: "PR", url: "u", head: "feat/x", base: "main" }),
+      getPrStatus: async () => ({ state: "failure", statuses: [], reviewState: "approved", approvedBy: ["archi"] }),
+    };
+    const archiCtx = (d: any) => ({ db: d, actorId: 2, actorRole: "architect" as const, git: git as any });
+    const out = JSON.parse(await callTool("review_pr", { prNumber: 42, issueId: issue.id, event: "APPROVED" }, archiCtx(db)));
+    expect(out.autoMerged).toBeUndefined();
+    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("review");
+  });
+
+  it("open_pr refuses to create a duplicate PR when the issue already has an open PR back-link (rework)", async () => {
+    const { db, issue } = seed({ status: "in_progress" }); // seed() sets the pr_number=42 back-link
+    const git = { ...fakeGit, getPr: async () => ({ number: 42, state: "open", merged: false, title: "PR", url: "u", head: "feat/x", base: "main" }) };
+    const out = await callTool("open_pr", { head: "feat/rework", title: "PR", issueId: issue.id }, { db, actorId: 1, actorRole: "developer" as const, git: git as any });
+    expect(out).toMatch(/already has an OPEN PR #42/);
+    expect(out).toMatch(/do NOT create a new PR/i);
   });
 
   it("open_pr records pr_number + pr_repo and advances to review", async () => {
@@ -221,23 +257,5 @@ describe("deterministic pr_number back-link + merge resolution", () => {
     expect(row.status).toBe("review");
     expect(row.pr_number).toBe(42);
     expect(row.pr_repo).toBe("dylan/thecollective");
-  });
-
-  it("merge_pr without issueId resolves the issue from pr_number and routes to deploy", async () => {
-    const { db, issue } = seed({ deployable: 1, status: "review", prNumber: 42 });
-    const out = JSON.parse(await callTool("merge_pr", { prNumber: 42 }, mgrCtx(db)));
-    expect(out.resolvedIssueId).toBe(issue.id);
-    expect(out.routed?.status).toBe("deploy");
-    const row = db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!;
-    expect(row.status).toBe("deploy");
-  });
-
-  it("merge_pr without issueId and without a back-link does not route", async () => {
-    const { db, issue } = seed({ status: "review" });
-    db.run("UPDATE issues SET pr_number=NULL, pr_repo=NULL WHERE id=?", issue.id);
-    const out = JSON.parse(await callTool("merge_pr", { prNumber: 42 }, mgrCtx(db)));
-    expect(out.resolvedIssueId).toBeNull();
-    const row = db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!;
-    expect(row.status).toBe("review");
   });
 });
