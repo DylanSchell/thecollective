@@ -97,6 +97,7 @@ export const SCHEMA_SQL = [
     provider TEXT,
     model TEXT,
     base_url TEXT,
+    api_key TEXT,
     enabled INTEGER NOT NULL DEFAULT 1,
     updated_at INTEGER NOT NULL
   )`,
@@ -164,6 +165,7 @@ export const MIGRATION_SQL = [
   `ALTER TABLE issues ADD COLUMN spec_rank TEXT`,
   `ALTER TABLE issues ADD COLUMN reviewed_sha TEXT`,
   `ALTER TABLE issues ADD COLUMN ci_error TEXT`,
+  `ALTER TABLE agent_config ADD COLUMN api_key TEXT`,
   `CREATE TABLE IF NOT EXISTS issues_mirror (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     owner TEXT NOT NULL,

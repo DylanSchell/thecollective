@@ -601,6 +601,42 @@ describe("agent runtime configuration (Spec 03)", () => {
     expect(again.rows.find((r: any) => r.role === "architect").base_url).toBe("http://arch:8080");
   });
 
+  it("API key: PATCH set/clear round-trip with masked read-back in the UI endpoint", async () => {
+    const { app } = managerApp();
+    // set a key on the global row
+    const set = await req(app, "/api/config/agents", {
+      method: "PATCH",
+      body: { rows: [{ role: "*", api_key: "sk-secret-123" }] },
+    });
+    expect(set.status).toBe(200);
+    // UI endpoint never reveals the raw secret
+    const ui = await (await req(app, "/api/config/agents")).json();
+    const g = ui.rows.find((r: any) => r.role === "*");
+    expect(g.api_key).toBe("\u2022\u2022\u2022\u2022"); // masked marker
+    expect(g.api_key).not.toContain("sk-secret");
+    const eff = ui.effective.find((e: any) => e.role === "architect");
+    expect(eff.api_key).toBe("\u2022\u2022\u2022\u2022");
+    expect(eff.source.api_key).toBe("global");
+    // resolution endpoint exposes the real value (pi bridge needs it)
+    const sess = await (await req(app, "/api/agent/session", { body: { identity: "ada@thecollective.com" } })).json();
+    const resolved = await (await req(app, "/api/agent/config", { token: sess.token })).json();
+    expect(resolved.api_key).toBe("sk-secret-123");
+    // absent api_key on a later patch keeps the stored key
+    await req(app, "/api/config/agents", {
+      method: "PATCH",
+      body: { rows: [{ role: "*", model: "kept-model" }] },
+    });
+    const after = await (await req(app, "/api/config/agents")).json();
+    expect(after.rows.find((r: any) => r.role === "*").api_key).toBe("\u2022\u2022\u2022\u2022"); // still set
+    // explicit empty/clear removes the stored key
+    await req(app, "/api/config/agents", {
+      method: "PATCH",
+      body: { rows: [{ role: "*", api_key: "" }] },
+    });
+    const cleared = await (await req(app, "/api/config/agents")).json();
+    expect(cleared.rows.find((r: any) => r.role === "*").api_key).toBeNull();
+  });
+
   it("PATCH rejects unknown roles", async () => {
     const { app } = managerApp();
     const res = await req(app, "/api/config/agents", {

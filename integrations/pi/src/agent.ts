@@ -298,7 +298,13 @@ const effModel = config && (config.source.model === "role" || config.source.mode
   : process.env.PI_MODEL;
 if (effProvider) { piArgs.push("--provider", effProvider); }
 if (effModel) { piArgs.push("--model", effModel); }
-if (process.env.PI_API_KEY) { piArgs.push("--api-key", process.env.PI_API_KEY); }
+// API key: a role/global DB override wins; otherwise fall back to the host env
+// key. Only forward a key when one actually exists — an empty field means "no
+// key" so we never pass --api-key with an empty value (local endpoints need none).
+const effApiKey = config && (config.source.api_key === "role" || config.source.api_key === "global")
+  ? (config.api_key ?? undefined)
+  : process.env.PI_API_KEY;
+if (effApiKey) { piArgs.push("--api-key", effApiKey); }
 
 // Endpoint (base_url) forwarding: the bridge previously ignored base_url, so the
 // pi child inherited LLAMA_SWAP_URL from the host env only. When the resolved
