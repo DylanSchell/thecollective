@@ -40,6 +40,21 @@ process.on("unhandledRejection", (err) => {
   void (gotSession ? cleanup() : Promise.resolve()).then(() => process.exit(1));
 });
 
+// Graceful shutdown: docker stop/restart sends SIGTERM (then SIGKILL after the
+// grace period). Without a handler the process dies immediately and CANNOT end
+// its session -> zombie active row. Handle SIGTERM/SIGINT by ending the session
+// cleanly (work is persisted on the board; the scheduler re-delivers it to the
+// next run). Container restart kills the pi child with the container anyway, so
+// there is nothing to save by waiting.
+process.on("SIGTERM", () => {
+  console.warn("SIGTERM received — ending session cleanly");
+  void (gotSession ? cleanup() : Promise.resolve()).then(() => process.exit(0));
+});
+process.on("SIGINT", () => {
+  console.warn("SIGINT received — ending session cleanly");
+  void (gotSession ? cleanup() : Promise.resolve()).then(() => process.exit(0));
+});
+
 const session = await connectSession(BASE, identity).catch((err) => {
   const msg = err instanceof Error ? err.message : String(err);
   console.error("failed to connect to " + BASE + ": " + msg);

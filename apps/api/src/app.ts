@@ -64,14 +64,28 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   interface Session { userId: number; role: Role; email: string | null; name: string; startedAt: number; lastSeen: number; endpoint: string; }
   const SESSIONS = new Map<string, Session>(); // token -> session
 
-  // Periodic stale-session sweep (self-heal): a hard-killed run (OOM/SIGKILL,
-  // or a bridge crash between connect and pi spawn) leaves a zombie 'active'
-  // row + in-memory entry. Without a timer the only recovery is the 15-min
-  // idle expiry on the next connect — a phantom lockout. Sweep every 60s so
-  // the identity re-arms in under a minute. Live runs are unaffected: the
-  // bridge heartbeats every 45s, so a healthy session's lastSeen is always
-  // fresh.
-  const staleSweep = setInterval(() => pruneSessions(), 60_000);
+  // Periodic dead-session sweep (self-heal). A run killed without cleanup
+  // (SIGKILL, OOM, docker restart before the bridge's SIGTERM handler ends its
+  // session) leaves a zombie 'active' row. The liveness window is tied to the
+  // heartbeat cadence (bridge heartbeats every 45s), NOT the 15-min idle gate:
+  // any row idle >2.5 min is dead by definition — a live bridge is never more
+  // than ~45s fresh. Without this, recovery waits out maxAgentIdleMs and a
+  // fresh-looking zombie (killed moments before an API restart) locks the
+  // identity for the full 15 min.
+  const sessionLivenessMs = Number(process.env.SESSION_LIVENESS_MS || 150_000);
+  const staleSweep = setInterval(() => {
+    const now = Date.now();
+    for (const [token, s] of [...SESSIONS]) {
+      if (now - s.lastSeen >= sessionLivenessMs) {
+        SESSIONS.delete(token);
+        endSessionByToken(db, token); // keep the persisted row consistent
+        console.log("[session] reaped dead session " + s.name + " (liveness expired)");
+      }
+    }
+    // Persisted-only rows (no in-memory entry — e.g. the API restarted while
+    // the run was mid-turn): sweep the table directly.
+    db.run("UPDATE sessions SET status='ended', ended_at=? WHERE status='active' AND last_seen_at < ?", now, now - sessionLivenessMs);
+  }, 60_000);
   staleSweep.unref?.();
 
   // Boot hygiene WITHOUT killing live work: sessions are persisted state, not
