@@ -861,6 +861,28 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     expect(row.status).toBe("deploy");
   });
 
+  it("recovery releases a stale REWORK claim but stays in_progress (escalation + PR kept)", async () => {
+    const { db, devon } = seedDb();
+    const now = Date.now();
+    const { lastInsertRowid: juniorId } = db.run(
+      "INSERT INTO users (name, email, role, kind, created_at) VALUES (?, ?, ?, ?, ?)",
+      "JuniorBot", "juniorbot@thecollective.com", "junior", "agent", now,
+    );
+    const junior = Number(juniorId);
+    const { app } = createApp(db, { git: null });
+    // REQUEST_CHANGES rework: in_progress, PR back-link kept, assignee ESCALATED junior -> devon
+    const issue = createIssue(db, { title: "flappy rework", assigneeId: devon });
+    db.run("UPDATE issues SET status='in_progress', pr_number=19, pr_repo='thecollective/aircade', claimed_by='devon@thecollective.com', claimed_at=? WHERE id=?", now, issue.id);
+    // persona dead (no live session): the sweep must NOT undo the rework state
+    await req(app, "/api/dispatch/pending");
+    const row = db.get<{ status: string; claimed_by: string | null; assignee_id: number | null; pr_number: number | null }>(
+      "SELECT status, claimed_by, assignee_id, pr_number FROM issues WHERE id = ?", issue.id)!;
+    expect(row.status).toBe("in_progress"); // stays in the lane
+    expect(row.claimed_by).toBeNull();       // claim released for re-dispatch
+    expect(row.assignee_id).toBe(devon);     // escalation NOT undone (rank sweep must not re-junior)
+    expect(row.pr_number).toBe(19);          // same PR
+  });
+
   it("recovery sweep returns a stale claim to todo for reprocessing", async () => {
     const { db, devon } = seedDb();
     const { app } = createApp(db, { git: null });
