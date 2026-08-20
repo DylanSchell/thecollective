@@ -57,6 +57,14 @@ describe("harness standard cycle (integration)", () => {
     db.run("INSERT INTO messages (channel_id, author_id, body, created_at, thread_root_id) VALUES (?,?,?,?,?)", channelId, ada, "reply in thread", t + 600, root);
     // completed-task chatter older than the 24h window — must NOT appear
     db.run("INSERT INTO messages (channel_id, author_id, body, created_at) VALUES (?,?,?,?)", channelId, archi, "@ManagerBot — done with old issue #44, merging", t - 25 * 60 * 60 * 1000);
+    // completed-task chatter INSIDE the window but about a DONE issue — must NOT appear
+    db.run("INSERT INTO issues (title, status, created_at, updated_at) VALUES (?,?,?,?)", "Old stuck-work", "done", t, t);
+    const doneIssue = db.get<{ id: number }>("SELECT id FROM issues WHERE title='Old stuck-work'")!.id;
+    db.run("INSERT INTO messages (channel_id, author_id, body, created_at) VALUES (?,?,?,?)", channelId, archi, "@ManagerBot — implemented issue #" + doneIssue + ", merged", t + 800);
+    // live-work chatter about an OPEN issue — must appear
+    db.run("INSERT INTO issues (title, status, created_at, updated_at) VALUES (?,?,?,?)", "Live bug", "todo", t, t);
+    const liveIssue = db.get<{ id: number }>("SELECT id FROM issues WHERE title='Live bug'")!.id;
+    db.run("INSERT INTO messages (channel_id, author_id, body, created_at) VALUES (?,?,?,?)", channelId, devon, "@ManagerBot — implemented issue #" + liveIssue + " WIP", t + 900);
     // long body — must be truncated to a digest
     db.run("INSERT INTO messages (channel_id, author_id, body, created_at) VALUES (?,?,?,?)", channelId, ada, "x".repeat(2000), t + 700);
     db.run("INSERT INTO sessions (identity, role, token, status, started_at, last_seen_at) VALUES ('managerbot@thecollective.com','manager','mbot-tok','active',?,?)", Date.now(), Date.now());
@@ -69,6 +77,8 @@ describe("harness standard cycle (integration)", () => {
     expect(bodies.some((b) => b.includes("committed something"))).toBe(false);
     expect(bodies.some((b) => b.includes("reply in thread"))).toBe(false);
     expect(bodies.some((b) => b.includes("old issue #44"))).toBe(false);
+    expect(bodies.some((b) => b.includes("implemented issue #" + doneIssue))).toBe(false);
+    expect(bodies.some((b) => b.includes("implemented issue #" + liveIssue))).toBe(true);
     expect(bodies.some((b) => b.includes("x".repeat(2000)))).toBe(false);
     expect((res as any[]).filter((m) => m.body === "x".repeat(240)).length).toBe(1);
   });
