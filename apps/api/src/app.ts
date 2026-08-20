@@ -557,8 +557,24 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.get("/api/agent/inbox", (c) => {
     const s = bearer(c);
     if (!s) return c.json({ error: "unauthorized" }, 401);
+    // Deterministic inbox — NOT the raw last-20 (that was the manager reading
+    // its OWN cycle reports back to itself every run: 20/20 self-messages,
+    // pure context pollution). Scope to the signal: top-level messages from
+    // humans (operator/user) always, and from agents only when they
+    // @-mention this agent by name. Never the agent's own messages; thread
+    // replies stay discoverable via list_messages.
+    const me = s.email ? db.get<{ id: number; name: string }>("SELECT id, name FROM users WHERE email = ?", s.email) : undefined;
+    const params: unknown[] = [];
+    let scope = "";
+    if (me) {
+      params.push(me.id, "@" + me.name, "@" + me.name.toLowerCase());
+      scope = " AND m.author_id != ? AND (u.kind = 'human' OR m.body LIKE '%' || ? || '%' OR m.body LIKE '%' || ? || '%')";
+    }
     const msgs = db.query<{ id: number; channel_id: number; channel: string; author: string; body: string; created_at: number }>(
-      "SELECT m.id, m.channel_id, ch.name AS channel, u.name AS author, m.body, m.created_at FROM messages m JOIN channels ch ON ch.id = m.channel_id JOIN users u ON u.id = m.author_id ORDER BY m.created_at DESC LIMIT 20",
+      "SELECT m.id, m.channel_id, ch.name AS channel, u.name AS author, m.body, m.created_at FROM messages m " +
+        "JOIN channels ch ON ch.id = m.channel_id JOIN users u ON u.id = m.author_id " +
+        "WHERE m.thread_root_id IS NULL" + scope + " ORDER BY m.created_at DESC LIMIT 20",
+      ...params,
     );
     return c.json(msgs);
   });
