@@ -1020,6 +1020,20 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       "SELECT id, assignee_id, status, claimed_by, spec, spec_rank FROM issues WHERE id = ?", issueId,
     );
     if (!issue) return c.json({ error: "issue not found" }, 404);
+    // Review lane: the architect's by ROLE, not by assignment — the issue stays
+    // assigned to the implementing dev (ownership for rework dispatch) when it
+    // moves to review, so an assignee-match check would deadlock the review
+    // worker. Any architect review worker may claim the oldest unreviewed PR;
+    // only one review run per item (claimed_by IS NULL), released by
+    // recoverStuckClaims if the review worker dies.
+    if (issue.status === "review") {
+      if (user.role !== "architect") return c.json({ error: "only the architect claims review items" }, 403);
+      if (issue.claimed_by != null) return c.json({ error: "review item already claimed" }, 409);
+      const now = Date.now();
+      db.run("UPDATE issues SET claimed_by=?, claimed_at=?, updated_at=? WHERE id=? AND claimed_by IS NULL", identity, now, now, issueId);
+      console.log("[dispatch] review claimed issue " + issueId + " for " + identity);
+      return c.json({ ok: true, issueId, status: "review" });
+    }
     if (issue.assignee_id !== user.id) return c.json({ error: "not assigned to this identity" }, 409);
     // Spec gate (deterministic): an issue WITHOUT a spec cannot move to
     // in_progress — the architect must write one first (its one-item spec
@@ -1038,17 +1052,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       console.log("[dispatch] claimed issue " + issueId + " for " + identity);
     } else if (issue.status === "in_progress" && issue.claimed_by === identity) {
       db.run("UPDATE issues SET claimed_at=?, updated_at=? WHERE id=?", now, now, issueId);
-    } else if (issue.status === "review" && issue.claimed_by == null) {
-      // Review task (architect review worker): stay in the review lane — the
-      // lane drives the dispatcher's review hold-off AND the manager's merge
-      // job — but record the claim so the item is scoped to one review run and
-      // not re-picked while the worker is in flight. Released by
-      // recoverStuckClaims if the review worker dies.
-      db.run("UPDATE issues SET claimed_by=?, claimed_at=?, updated_at=? WHERE id=? AND claimed_by IS NULL", identity, now, now, issueId);
     } else {
       return c.json({ error: "issue not claimable in state " + issue.status }, 409);
     }
-    return c.json({ ok: true, issueId, status: issue.status === "review" ? "review" : "in_progress" });
+    return c.json({ ok: true, issueId, status: "in_progress" });
   });
 
   // ---------- Dashboard / observability ----------
