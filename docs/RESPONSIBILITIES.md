@@ -6,6 +6,10 @@ the invariants; LLM actors (agents) operate inside the lanes those invariants
 carve out. Review this for gaps: if a flow or a rule is missing here, it is
 either not implemented or not enforced.
 
+> **Diagrams**: mermaid flow diagrams (feature request, bug report, new idea)
+> with the actor + decision entity for every transition live in
+> [FLOWS.md](./FLOWS.md).
+
 ---
 
 ## 1. Deterministic actors (code — the invariants)
