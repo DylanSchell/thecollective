@@ -384,6 +384,33 @@ describe("harness standard cycle (integration)", () => {
     expect(res2.reviewBacklog).toBe(1);
   });
 
+  it("dispatch/pending devops work counts ONLY the deploy lane (empty deploy lane = no devops dispatch)", async () => {
+    const { db, devon } = seedDb();
+    const now = Date.now();
+    // devopsbot is boot-seeded in production; the in-memory test DB needs the row
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('DevOpsBot','devopsbot@thecollective.com','devops','agent',?)", now);
+    // an in_progress item (e.g. a rework) and a review item must NOT make devops
+    // dispatchable — those lanes belong to the dev + architect
+    const ip = createIssue(db, { title: "rework in progress", assigneeId: devon });
+    db.run("UPDATE issues SET status='in_progress' WHERE id=?", ip.id);
+    const rv = createIssue(db, { title: "in review", assigneeId: devon });
+    db.run("UPDATE issues SET status='review', pr_number=9, pr_repo='thecollective/aircade' WHERE id=?", rv.id);
+    const { app } = createApp(db, { git: null });
+    let res = await (await req(app, "/api/dispatch/pending")).json();
+    let devopsRow = (res as any).pending.find((r: any) => r.identity === "devopsbot@thecollective.com");
+    expect(devopsRow.work).toBe(0); // deploy lane empty -> devops must NOT be dispatched
+
+    // a real deploy-lane item makes devops dispatchable (with the project repo)
+    db.run("INSERT INTO projects (name, git_repo, deployable, created_at, updated_at) VALUES ('Aircade','thecollective/aircade',1,?,?)", now, now);
+    const proj = db.get<{ id: number }>("SELECT id FROM projects ORDER BY id DESC LIMIT 1")!.id;
+    const dep = createIssue(db, { title: "ship it", projectId: proj });
+    db.run("UPDATE issues SET status='deploy' WHERE id=?", dep.id);
+    res = await (await req(app, "/api/dispatch/pending")).json();
+    devopsRow = (res as any).pending.find((r: any) => r.identity === "devopsbot@thecollective.com");
+    expect(devopsRow.work).toBe(1);
+    expect(devopsRow.repo).toBe("thecollective/aircade");
+  });
+
   it("dispatch/pending reports execution-role work + review backlog for the dispatcher", async () => {
     const { db, devon } = seedDb();
     const { app } = createApp(db);
