@@ -76,10 +76,10 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       DSH_LLM_KEY: ${DSH_LLM_KEY:-}
-    volumes:
-      - ${COLLECTIVE_TRACES_HOST_DIR:-~/.collective/traces}:/collective-traces
       DSH_LLM_MODEL: ${DSH_LLM_MODEL:-}
       STUB_LLM: ${STUB_LLM:-}
+    volumes:
+      - ${COLLECTIVE_TRACES_HOST_DIR:-~/.collective/traces}:/collective-traces
     command: ["pnpm", "--filter", "@collective/agents", "start"]
 
   # --- In-stack agents (Spec 01/02) -------------------------------------
