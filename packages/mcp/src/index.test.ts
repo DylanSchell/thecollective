@@ -167,6 +167,28 @@ describe("deterministic pr_number back-link + merge resolution", () => {
   };
   const mgrCtx = (db: any) => ({ db, actorId: 1, actorRole: "manager" as const, git: fakeGit as any });
 
+  it("open_pr resolves the repo from the claimed in_progress issue when repo/issueId are omitted", async () => {
+    const { db, issue } = seed();
+    db.run("UPDATE issues SET status='in_progress', claimed_by='devon@thecollective.com', pr_number=NULL, pr_repo=NULL WHERE id=?", issue.id);
+    let called: any = null;
+    const ctx = {
+      db, actorId: 1, actorRole: "manager" as const,
+      actorEmail: "devon@thecollective.com", actorName: "Devon",
+      git: { openPr: async (args: any) => { called = args; return { number: 42, state: "open", merged: false, title: "PR", url: "u", head: "feat/x" }; } } as any,
+    };
+    const out = await callTool("open_pr", { head: "feat/x", title: "PR" }, ctx);
+    expect(out).not.toMatch(/could not determine/);
+    expect(called.owner).toBe("dylan");
+    expect(called.repo).toBe("thecollective");
+  });
+
+  it("open_pr errors with explicit guidance when no repo is resolvable", async () => {
+    const { db } = seed();
+    const out = await callTool("open_pr", { head: "feat/x", title: "PR" }, mgrCtx(db));
+    expect(out).toMatch(/could not determine repo owner\/name/);
+    expect(out).toMatch(/issueId=<N>/);
+  });
+
   it("open_pr records pr_number + pr_repo and advances to review", async () => {
     const { db, issue } = seed();
     db.run("UPDATE issues SET status='todo', pr_number=NULL, pr_repo=NULL WHERE id=?", issue.id);
