@@ -323,12 +323,18 @@ describe("deterministic pr_number back-link + merge resolution", () => {
     expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("review");
   });
 
-  it("open_pr refuses to create a duplicate PR when the issue already has an open PR back-link (rework)", async () => {
+  it("open_pr on a rework re-enters review deterministically (same PR, no duplicate)", async () => {
     const { db, issue } = seed({ status: "in_progress" }); // seed() sets the pr_number=42 back-link
     const git = { ...fakeGit, getPr: async () => ({ number: 42, state: "open", merged: false, title: "PR", url: "u", head: "feat/x", base: "main" }) };
     const out = await callTool("open_pr", { head: "feat/rework", title: "PR", issueId: issue.id }, { db, actorId: 1, actorRole: "developer" as const, git: git as any });
-    expect(out).toMatch(/already has an OPEN PR #42/);
+    expect(out).toMatch(/returned to review \(PR #42 still open\)/);
     expect(out).toMatch(/do NOT create a new PR/i);
+    // the issue is back in the review lane with the SAME PR back-link + claim cleared
+    const row = db.get<{ status: string; pr_number: number; claimed_by: string | null }>(
+      "SELECT status, pr_number, claimed_by FROM issues WHERE id=?", issue.id)!;
+    expect(row.status).toBe("review");
+    expect(row.pr_number).toBe(42);
+    expect(row.claimed_by).toBeNull();
   });
 
   it("open_pr records pr_number + pr_repo and advances to review", async () => {
