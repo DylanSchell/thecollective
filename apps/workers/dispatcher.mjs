@@ -158,18 +158,17 @@ while (true) {
       const job = (others.length > 0 ? others : eligible)[0];
       lastIdentity = job.identity;
       // Per-endpoint launch gate (Spec 05): mirror the API's connect gate. A
-      // worker may launch only if (a) no RUNNING container is already on its
-      // endpoint (the launch-to-connect window the API cannot see yet) and
-      // (b) the global active cap is not reached. Different endpoints -> parallel.
+      // worker may launch only while fewer than maxPerEndpoint RUNNING containers
+      // are on its endpoint (the launch-to-connect window the API cannot see
+      // yet). There is no global cap — capacity is per endpoint; different
+      // endpoints always run in parallel.
       const running = await runningWorkers();
       const runningEndpoints = await endpointsOfRunning(running);
-      const maxActive = Number(res.maxActive ?? 2);
-      const endpointFree = !runningEndpoints.includes(job.endpoint);
-      const underCap = maxActive <= 0 || running.length < maxActive;
-      if (!endpointFree || !underCap) {
+      const maxPerEndpoint = Number(res.maxPerEndpoint ?? 2);
+      const onEndpoint = runningEndpoints.filter((e) => e === job.endpoint).length;
+      if (onEndpoint >= maxPerEndpoint) {
         console.log("[dispatcher] not launching " + job.identity + " (" + (job.endpoint ?? "?") + "): " +
-          (endpointFree ? "at active cap (" + maxActive + ")" : "endpoint in use (" + runningEndpoints.join(", ") + ")") +
-          " — waiting");
+          onEndpoint + " worker(s) already on this endpoint (cap " + maxPerEndpoint + ") — waiting");
         waitMs = RETRY_AFTER_FAILURE_MS;
       } else {
         // Claim the picked item BEFORE launching, so the board shows it in_progress

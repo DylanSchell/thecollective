@@ -25,9 +25,9 @@ services:
       PORT: "3000"
       DSH_DB: /data/thecollective.db
       WEB_DIST: /app/apps/web/dist
-      # Concurrent agent slots: 2 lets a dispatcher worker run alongside the
-      # manager/architect scheduler (review loop no longer starves).
-      MAX_ACTIVE_AGENTS: ${MAX_ACTIVE_AGENTS:-3}
+      # Concurrency: capacity is per LLM endpoint (Spec 05), not global —
+      # each persona runs one session; N personas share an endpoint up to its cap.
+      MAX_ACTIVE_PER_ENDPOINT: ${MAX_ACTIVE_PER_ENDPOINT:-2}
       # Git host config (from .env)
       GIT_HOST_KIND: ${GIT_HOST_KIND:-}
       GIT_HOST_BASE_URL: ${GIT_HOST_BASE_URL:-}
@@ -57,7 +57,7 @@ services:
       # Scheduler drives coordination + review roles only. Execution roles
       # (devon) run via the dispatcher, so they never starve the review loop
       # by competing for the single agent slot on every tick.
-      IDENTITIES: ${IDENTITIES:-managerbot@thecollective.com,archi@thecollective.com}
+      IDENTITIES: ${IDENTITIES:-managerbot@thecollective.com,archi@thecollective.com,vitruvius@thecollective.com}
       TICK_MS: ${TICK_MS:-60000}
       COOLDOWN_MS: ${COOLDOWN_MS:-120000}
       # Standard-agent execution: coordination cycles run through the pi bridge

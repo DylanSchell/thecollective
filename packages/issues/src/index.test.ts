@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
-import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues, routeMergedIssue, canEditStatus } from "./index.js";
+import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues, routeMergedIssue, canEditStatus, developerForRank, enforceRankAssignment } from "./index.js";
 
 function seed(): Db {
   const db = openDb(":memory:");
@@ -9,6 +9,46 @@ function seed(): Db {
 }
 
 describe("issues", () => {
+  it("developerForRank picks the least-loaded agent of the rank (multiple juniors/seniors spread the queue)", () => {
+    const db = seed();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('JuniorBot','juniorbot@thecollective.com','junior','agent',1)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Pebble','pebble@thecollective.com','junior','agent',2)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@thecollective.com','developer','agent',3)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Rex','rex@thecollective.com','developer','agent',4)");
+    const jb = db.get<{ id: number }>("SELECT id FROM users WHERE email='juniorbot@thecollective.com'")!.id;
+    const pb = db.get<{ id: number }>("SELECT id FROM users WHERE email='pebble@thecollective.com'")!.id;
+    const dv = db.get<{ id: number }>("SELECT id FROM users WHERE email='devon@thecollective.com'")!.id;
+    const rx = db.get<{ id: number }>("SELECT id FROM users WHERE email='rex@thecollective.com'")!.id;
+    // nobody loaded: lowest id wins the tie
+    expect(developerForRank(db, "junior")).toBe(jb);
+    expect(developerForRank(db, "senior")).toBe(dv);
+    // juniorbot picks up an item -> pebble (0 open) becomes the least-loaded junior
+    createIssue(db, { title: "junior task A", assigneeId: jb });
+    expect(developerForRank(db, "junior")).toBe(pb);
+    // devon loaded -> rex wins the senior slot; both loaded again -> lowest id
+    createIssue(db, { title: "senior task A", assigneeId: dv });
+    expect(developerForRank(db, "senior")).toBe(rx);
+    createIssue(db, { title: "junior task B", assigneeId: pb });
+    createIssue(db, { title: "senior task B", assigneeId: rx });
+    expect(developerForRank(db, "junior")).toBe(jb);
+    expect(developerForRank(db, "senior")).toBe(dv);
+  });
+
+  it("enforceRankAssignment routes a ranked todo to the least-loaded agent of its rank", () => {
+    const db = seed();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('JuniorBot','juniorbot@thecollective.com','junior','agent',1)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Pebble','pebble@thecollective.com','junior','agent',2)");
+    const jb = db.get<{ id: number }>("SELECT id FROM users WHERE email='juniorbot@thecollective.com'")!.id;
+    const pb = db.get<{ id: number }>("SELECT id FROM users WHERE email='pebble@thecollective.com'")!.id;
+    const i = createIssue(db, { title: "ranked" });
+    updateIssue(db, i.id, { spec: "do it", specRank: "junior" });
+    expect(getIssue(db, i.id)?.assignee_id).toBe(jb); // tie -> lowest id
+    createIssue(db, { title: "loads jb", assigneeId: jb });
+    const i2 = createIssue(db, { title: "ranked 2" });
+    updateIssue(db, i2.id, { spec: "do it too", specRank: "junior" });
+    expect(getIssue(db, i2.id)?.assignee_id).toBe(pb); // pebble is now least-loaded
+  });
+
   it("create/read round-trips labels and due date", () => {
     const db = seed();
     const i = createIssue(db, {

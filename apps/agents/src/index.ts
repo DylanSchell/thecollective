@@ -43,11 +43,13 @@ function chooseProvider() {
     : new OpenAICompatibleProvider();
 }
 
-// Default identities: the seeded agent accounts.
+// Default identities: the seeded agent accounts (coordination + review roles run
+// on the scheduler; execution roles — devon/rex/juniorbot/pebble — run via the
+// dispatcher).
 const DEFAULT_IDENTITIES = [
   "managerbot@thecollective.com",
   "archi@thecollective.com",
-  "devon@thecollective.com",
+  "vitruvius@thecollective.com",
 ];
 
 function parseIdentities(): string[] {

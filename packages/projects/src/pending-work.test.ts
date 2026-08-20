@@ -150,6 +150,27 @@ describe("getPendingWork role-matched queue", () => {
     db.run("UPDATE issues SET spec='written'");
     expect(getPendingWork(db, "architect")).toHaveLength(0);
   });
+
+  it("multiple architects split the spec queue deterministically (archi = oldest, vitruvius = second)", () => {
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Archi','archi@thecollective.com','architect','agent',1)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Vitruvius','vitruvius@thecollective.com','architect','agent',2)");
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'spec one','','todo','medium',2,2)");
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'spec two','','todo','medium',3,3)");
+    // the seed has three spec-less todos (issue-todo, spec one, spec two) —
+    // archi owns the OLDEST, vitruvius the SECOND-oldest; never the same task.
+    const archi = getPendingWork(db, "architect", "archi@thecollective.com");
+    const vitruvius = getPendingWork(db, "architect", "vitruvius@thecollective.com");
+    expect(archi).toHaveLength(1);
+    expect(vitruvius).toHaveLength(1);
+    expect(archi[0].id).not.toBe(vitruvius[0].id);
+    expect(archi[0].title).toBe("issue-todo");
+    expect(vitruvius[0].title).toBe("spec one");
+    // a third architect owns the third-oldest slice of the queue
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Third','third@thecollective.com','architect','agent',3)");
+    const third = getPendingWork(db, "architect", "third@thecollective.com");
+    expect(third).toHaveLength(1);
+    expect(third[0].title).toBe("spec two");
+  });
   it("createProject/updateProject manage the deployable flag", () => {
     const p = createProject(db, { name: "ship", deployable: true });
     expect(getProject(db, p.id)?.deployable).toBe(true);
