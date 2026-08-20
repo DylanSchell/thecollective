@@ -23,7 +23,7 @@ either not implemented or not enforced.
 | **Deploy-runner** | `apps/deploy-runner` | NO LLM. Watches releases in `deploying`, executes the guarded deploy runbook, marks `deployed`/`rolled_back`. |
 | **Worker entrypoint + pi bridge** | `apps/workers/agent-entrypoint.sh`, `integrations/pi` | Per-run container-local workspace: clones `WORKSPACE_REPO` clean at `/workspace/<repo>` (default branch), fetches the PR head for review runs, cwd inside the repo. Connects its own session, heartbeats, ends the session on every exit path (incl. SIGTERM/SIGINT from deploys), exports a trace per run. |
 | **Forgejo** | external | PRs, reviews, merges. Branch protection on `main`: PRs-only, `required_approvals = 1`, status check. |
-| **llama-swap** | external | Model endpoint routing per role (e.g. junior on its own endpoint). |
+| **llama-swap** | external | Model endpoint routing per role (e.g. junior on its own endpoint). Registered in pi as a plain OpenAI-compatible provider via the bridge-written `~/.pi/agent/models.json` (reasoning-capable models, per-request 4k reasoning budget) — no provider extension. |
 
 ### Gates & sweeps (all in the API)
 

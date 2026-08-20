@@ -25,13 +25,15 @@ RUN pnpm install --frozen-lockfile
 # Build the web UI (served same-origin by the API).
 RUN pnpm --filter @collective/web build
 
-# --- In-stack agent runtime (Spec 01/02): pi + llama-swap extension ---
+# --- In-stack agent runtime (Spec 01/02): pi ---
 # The pi CLI is the hands-on agent harness for the agent-worker / devops-worker
-# services. Pinned to the host version. The llama-swap provider extension must be
-# pre-installed (it registers the provider); endpoint config is env-var only
-# (LLAMA_SWAP_URL, read with highest precedence by the extension).
+# services. Pinned to the host version. The provider config is NOT baked here:
+# the bridge writes ~/.pi/agent/{models,settings}.json per run in worker
+# containers (PI_STACK_CONFIG=1), registering llama-swap as a plain
+# OpenAI-compatible provider with a reasoning-capable model + a per-request
+# 4k reasoning budget. The old third-party llama-swap provider extension
+# (which declared models reasoning:false) is no longer installed.
 RUN npm i -g @earendil-works/pi-coding-agent@0.84.2 \
- && pi install npm:@danielmeneses/pi-llama-swap@0.1.2 \
  && pi --version
 
 # docker CLI for the devops worker + dispatcher (talks to the HOST daemon through
