@@ -50,7 +50,7 @@ export interface AgentRun {
   /** True when the agent actually acted (had pending work and ran the loop). */
   acted: boolean;
   /** Reason for skipping when not acted. */
-  skipped?: "no-work" | "cooldown" | "no-change" | "error";
+  skipped?: "no-work" | "cooldown" | "no-change" | "endpoint-busy" | "error";
   error?: string;
   output?: string;
 }

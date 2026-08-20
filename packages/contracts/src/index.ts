@@ -37,6 +37,7 @@ export const IssueSchema = z.object({
   assignee_id: z.number().nullable(), labels: z.array(z.string()), due_date: z.number().nullable(),
   release_id: z.number().nullable(),
   claimed_by: z.string().nullable(),
+  ci_error: z.string().nullable(),
   created_at: z.number(), updated_at: z.number(),
 });
 export const CreateIssueInput = z.object({

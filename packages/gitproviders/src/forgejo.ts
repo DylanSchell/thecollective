@@ -133,6 +133,11 @@ export class ForgejoProvider implements GitHostProvider {
       for (const rv of Array.isArray(reviews) ? reviews : []) {
         const user = rv.user?.login ?? rv.user?.username;
         if (!user) continue;
+        // A review on an OLDER head is stale: the approval gate must reflect the
+        // CURRENT code. After a rework push the stale APPROVED must not count —
+        // the new head needs a fresh review (the reviewer re-verifies, then the
+        // merge gate re-checks). Forgejo reviews carry the commit they target.
+        if (rv.commit_id && rv.commit_id !== sha) continue;
         latest.set(user, rv); // keep the newest review per reviewer
       }
       for (const rv of latest.values()) {

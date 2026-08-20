@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { openDb, SCHEMA_SQL } from "@collective/core";
 import { createIssue } from "@collective/issues";
-import { callTool, TOOLS } from "./index.js";
+import { callTool, TOOLS, maybeMergeApprovedReview } from "./index.js";
 
 const ctx = { db: {} as any, actorId: 1, actorRole: "developer" as const };
 
@@ -343,18 +343,32 @@ describe("deterministic pr_number back-link + merge resolution", () => {
     expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("deploy");
   });
 
-  it("review_pr APPROVED does NOT merge when CI is FAILING (red build) — the sweep retries", async () => {
+  it("review_pr APPROVED does NOT merge when CI is FAILING (red build) — ci_error recorded for the rework prompt", async () => {
     const { db, issue } = seed({ status: "review" });
     const git = {
       ...fakeGit,
       reviewPr: async () => ({ id: 7, state: "approved", user: "archi" }),
       getPr: async () => ({ number: 42, state: "open", merged: false, title: "PR", url: "u", head: "feat/x", base: "main" }),
-      getPrStatus: async () => ({ state: "failure", statuses: [], reviewState: "approved", approvedBy: ["archi"] }),
+      getPrStatus: async () => ({ state: "failure", statuses: [{ context: "CI / build", state: "failure", description: "typecheck failed", targetUrl: "http://ci/1" }], reviewState: "approved", approvedBy: ["archi"] }),
     };
     const archiCtx = (d: any) => ({ db: d, actorId: 2, actorRole: "architect" as const, git: git as any });
     const out = JSON.parse(await callTool("review_pr", { prNumber: 42, issueId: issue.id, event: "APPROVED" }, archiCtx(db)));
     expect(out.autoMerged).toBeUndefined();
-    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("review");
+    const row = db.get<{ status: string; ci_error: string | null }>("SELECT status, ci_error FROM issues WHERE id=?", issue.id)!;
+    expect(row.status).toBe("review"); // the merge sweep flips it to rework
+    expect(row.ci_error).toContain("typecheck failed"); // CI log attached to the rework prompt
+  });
+
+  it("maybeMergeApprovedReview CLEARS ci_error once the PR's CI is green again", async () => {
+    const { db, issue } = seed({ status: "review" });
+    db.run("UPDATE issues SET ci_error='[failure] CI / build: typecheck failed' WHERE id=?", issue.id);
+    const git = {
+      ...fakeGit,
+      getPr: async () => ({ number: 42, state: "open", merged: false, title: "PR", url: "u", head: "feat/x", base: "main" }),
+      getPrStatus: async () => ({ state: "success", statuses: [{ context: "CI / build", state: "success" }], reviewState: "approved", approvedBy: ["archi"] }),
+    };
+    await maybeMergeApprovedReview(db, git as any, { issueId: issue.id });
+    expect(db.get<{ ci_error: string | null }>("SELECT ci_error FROM issues WHERE id=?", issue.id)!.ci_error).toBeNull();
   });
 
   it("open_pr REFUSES on a rework (an open back-linked PR already exists) — the sweep re-enters review", async () => {

@@ -728,11 +728,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.get("/api/agent/issue/:id", (c) => {
     const s = bearer(c);
     if (!s) return c.json({ error: "unauthorized" }, 401);
-    const row = db.get<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; git_repo: string | null; pr_number: number | null }>(
-      "SELECT i.id, i.title, i.description, i.status, i.priority, p.name AS project, p.git_repo, i.pr_number FROM issues i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = ?",
+    const row = db.get<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; git_repo: string | null; pr_number: number | null; ci_error: string | null }>(
+      "SELECT i.id, i.title, i.description, i.status, i.priority, p.name AS project, p.git_repo, i.pr_number, i.ci_error FROM issues i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = ?",
       Number(c.req.param("id")),
     );
-    return c.json(row ? { id: row.id, title: row.title, description: row.description, status: row.status, priority: row.priority, project: row.project, prNumber: row.pr_number } : { error: "not found" }, row ? 200 : 404);
+    return c.json(row ? { id: row.id, title: row.title, description: row.description, status: row.status, priority: row.priority, project: row.project, prNumber: row.pr_number, ciError: row.ci_error } : { error: "not found" }, row ? 200 : 404);
   });
 
   app.post("/api/agent/session/end", (c) => {
@@ -802,6 +802,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           repo: dispatchable?.git_repo ?? null,
           issueId: dispatchable?.id ?? null,
           reviewPr: dispatchable?.pr_number ?? null,
+          reworkPr: null,
         };
       }
       case "developer":
@@ -842,6 +843,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           )?.git_repo ?? null,
           issueId: null,
           reviewPr: null,
+          reworkPr: null,
         };
       case "support":
         // Only unhandled reports count as dispatchable work: exclude the support
@@ -853,9 +855,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           repo: null,
           issueId: null,
           reviewPr: null,
+          reworkPr: null,
         };
       default:
-        return { work: 0, repo: null, issueId: null, reviewPr: null };
+        return { work: 0, repo: null, issueId: null, reviewPr: null, reworkPr: null };
     }
   }
 
@@ -890,7 +893,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         db.run("UPDATE issues SET status='review', claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=? AND status='in_progress'", Date.now(), it.id);
         console.log("[rework] issue " + it.id + " PR #" + it.pr_number + " head changed (" + it.reviewed_sha.slice(0, 7) + " -> " + pr.headSha.slice(0, 7) + ") — rework complete, re-entered review");
         // activity note (board truth): record WHY the lane moved (issue ref in the summary)
-        const ai = db.get<{ id: number }>("SELECT id FROM users WHERE email='admin@thecollective.com'");
+        const ai = db.get<{ id: number; email: string }>("SELECT id, email FROM users WHERE email='admin@thecollective.com'");
         logActivity(db, {
           actorId: ai?.id ?? 1, actorEmail: ai?.email ?? "admin@thecollective.com", action: "update_issue",
           summary: "Issue #" + it.id + " rework complete (PR #" + it.pr_number + " head updated after review) — re-entered review",
@@ -911,6 +914,24 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         const out = await maybeMergeApprovedReview(db, gitWorkspace, { issueId: it.id });
         if (out.merged) {
           console.log("[merge] issue " + it.id + " (approved PR #" + it.pr_number + ") merged — routed to " + (out.routed?.status ?? "done"));
+        } else if (out.reason === "ci-failing") {
+          // Deterministic CI rejection (no LLM): an APPROVED PR with a RED build
+          // cannot merge — return the item to the implementer as REWORK, keeping
+          // the PR back-link (the REWORK_PR flow checks out the PR's feature
+          // branch) and recording the CI failure for the rework prompt. The
+          // reviewed_sha baseline is the CURRENT head, so the rework re-entry
+          // sweep only returns it to review once the implementer pushes a fix
+          // (head change) — an unchanged head stays in_progress (truthful).
+          db.run(
+            "UPDATE issues SET status='in_progress', claimed_by=NULL, claimed_at=NULL, reviewed_sha=?, ci_error=?, updated_at=? WHERE id=? AND status='review'",
+            out.headSha, out.ciError, Date.now(), it.id,
+          );
+          console.log("[merge] issue " + it.id + " (PR #" + it.pr_number + ") approved but CI failing — returned for rework (deterministic)");
+          const ai = db.get<{ id: number; email: string }>("SELECT id, email FROM users WHERE email='admin@thecollective.com'");
+          logActivity(db, {
+            actorId: ai?.id ?? 1, actorEmail: ai?.email ?? "admin@thecollective.com", action: "update_issue",
+            summary: "Issue #" + it.id + " (PR #" + it.pr_number + ") approved but CI build failing — returned for rework (deterministic; CI log attached to the rework prompt)",
+          });
         } else if (out.reason && out.reason !== "not-approved") {
           console.log("[merge] issue " + it.id + " (PR #" + it.pr_number + ") not merged: " + out.reason);
         }
