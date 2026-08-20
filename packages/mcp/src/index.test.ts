@@ -57,6 +57,7 @@ describe("deterministic role guards", () => {
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Archi','archi@t','architect','agent',0)");
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@t','developer','agent',0)");
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Mgr','mgr@t','manager','agent',0)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('DevOpsBot','devops@t','devops','agent',0)");
     return { db, ctx: { db, actorId: 3, actorRole: "manager" as const } };
   }
 
@@ -66,6 +67,16 @@ describe("deterministic role guards", () => {
     const out = await callTool("assign_issue", { issueId: i.id, assigneeId: 1 }, ctx); // 1 = archi
     expect(out).toMatch(/refused/);
     expect(out).toMatch(/architect/);
+    expect(db.get("SELECT assignee_id FROM issues WHERE id = ?", i.id).assignee_id).toBeNull();
+  });
+
+  it("assign_issue refuses assigning implementation work to devops (its dispatch lane only deploys)", async () => {
+    const { db, ctx } = seed();
+    const devops = db.get<{ id: number }>("SELECT id FROM users WHERE role='devops'")!.id;
+    const i = createIssue(db, { title: "Implement a feature" }); // status todo
+    const out = await callTool("assign_issue", { issueId: i.id, assigneeId: devops }, ctx);
+    expect(out).toMatch(/refused/);
+    expect(out).toMatch(/devops/);
     expect(db.get("SELECT assignee_id FROM issues WHERE id = ?", i.id).assignee_id).toBeNull();
   });
 
