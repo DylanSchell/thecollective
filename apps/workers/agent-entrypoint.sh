@@ -77,14 +77,18 @@ if [ -n "${WORKSPACE_REPO:-}" ] && [ -n "${TOKEN:-}" ] && [ -n "${HOST:-}" ]; th
   export CONTEXT_MODE_PROJECT_DIR="$REPO_DIR"
   # AGit guard (deterministic): Forgejo auto-creates a PR for every refs/for/...
   # push — silent duplicates that never register a board back-link (observed: a
-  # confused model pushed 8+ AGit topics for one issue). Reject refs/for pushes
-  # so open_pr is the ONLY PR-creation path. Written every run (fresh clone or
-  # pristine reset) so it can never rot.
+  # confused model pushed 8+ AGit topics for one issue). Direct pushes to main
+  # are the same bypass class (juniorbot's direct main push shipped the
+  # whack-a-mole fix without a PR, orphaning PR #21 and stranding #82 in
+  # review). All changes go via a named feature branch + open_pr; in rework,
+  # push to the already-checked-out feature branch (the PR's head branch).
+  # Written every run (fresh clone or pristine reset) so it can never rot.
   cat > "$REPO_DIR/.git/hooks/pre-push" <<'HOOK'
 #!/bin/sh
 while read _local_ref _local_sha _remote_ref _remote_sha; do
   case "$_remote_ref" in
     refs/for/*) echo "refusing refs/for/... push — open_pr is the only PR-creation path" >&2; exit 1 ;;
+    refs/heads/main) echo "refusing direct push to main — all changes go via a feature branch + PR (rework: push to the checked-out feature branch)" >&2; exit 1 ;;
   esac
 done
 exit 0
