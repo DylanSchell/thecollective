@@ -594,11 +594,17 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       params.push(me.id, "@" + me.name, "@" + me.name.toLowerCase());
       scope = " AND m.author_id != ? AND (u.kind = 'human' OR m.body LIKE '%' || ? || '%' OR m.body LIKE '%' || ? || '%')";
     }
+    // Time-box: the raw scoping still pulls deep history on a quiet board (all
+    // 20 slots filled by weeks-old completed-task chatter -> context clutter on
+    // every run). Only messages within the window count as "recent context";
+    // bodies are truncated to a digest — the inbox feeds the prompt, not a
+    // message archive (list_messages is the full-history path).
+    const windowMs = Number(process.env.INBOX_WINDOW_MS || 24 * 60 * 60 * 1000);
     const msgs = db.query<{ id: number; channel_id: number; channel: string; author: string; body: string; created_at: number }>(
-      "SELECT m.id, m.channel_id, ch.name AS channel, u.name AS author, m.body, m.created_at FROM messages m " +
+      "SELECT m.id, m.channel_id, ch.name AS channel, u.name AS author, substr(m.body, 1, 240) AS body, m.created_at FROM messages m " +
         "JOIN channels ch ON ch.id = m.channel_id JOIN users u ON u.id = m.author_id " +
-        "WHERE m.thread_root_id IS NULL" + scope + " ORDER BY m.created_at DESC LIMIT 20",
-      ...params,
+        "WHERE m.thread_root_id IS NULL AND m.created_at >= ?" + scope + " ORDER BY m.created_at DESC LIMIT 20",
+      Date.now() - windowMs, ...params,
     );
     return c.json(msgs);
   });

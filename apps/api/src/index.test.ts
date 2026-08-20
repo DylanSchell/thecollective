@@ -55,6 +55,10 @@ describe("harness standard cycle (integration)", () => {
     // thread reply — must NOT appear (top-level only)
     const root = db.run("INSERT INTO messages (channel_id, author_id, body, created_at) VALUES (?,?,?,?)", channelId, archi, "@ManagerBot thread start", t + 500).lastInsertRowid;
     db.run("INSERT INTO messages (channel_id, author_id, body, created_at, thread_root_id) VALUES (?,?,?,?,?)", channelId, ada, "reply in thread", t + 600, root);
+    // completed-task chatter older than the 24h window — must NOT appear
+    db.run("INSERT INTO messages (channel_id, author_id, body, created_at) VALUES (?,?,?,?)", channelId, archi, "@ManagerBot — done with old issue #44, merging", t - 25 * 60 * 60 * 1000);
+    // long body — must be truncated to a digest
+    db.run("INSERT INTO messages (channel_id, author_id, body, created_at) VALUES (?,?,?,?)", channelId, ada, "x".repeat(2000), t + 700);
     db.run("INSERT INTO sessions (identity, role, token, status, started_at, last_seen_at) VALUES ('managerbot@thecollective.com','manager','mbot-tok','active',?,?)", Date.now(), Date.now());
     const { app } = createApp(db);
     const res = await (await req(app, "/api/agent/inbox", { token: "mbot-tok" })).json();
@@ -64,6 +68,9 @@ describe("harness standard cycle (integration)", () => {
     expect(bodies.some((b) => b.includes("new feature request"))).toBe(true);
     expect(bodies.some((b) => b.includes("committed something"))).toBe(false);
     expect(bodies.some((b) => b.includes("reply in thread"))).toBe(false);
+    expect(bodies.some((b) => b.includes("old issue #44"))).toBe(false);
+    expect(bodies.some((b) => b.includes("x".repeat(2000)))).toBe(false);
+    expect((res as any[]).filter((m) => m.body === "x".repeat(240)).length).toBe(1);
   });
 
   it("connect -> read work -> act via tool -> shutdown", async () => {
