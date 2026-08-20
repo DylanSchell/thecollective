@@ -50,8 +50,8 @@ either not implemented or not enforced.
 
 | Agent | Role | Queue (what it is given) | May do | Never does |
 |---|---|---|---|---|
-| **ManagerBot** | manager | Unseeded ideas; unassigned todos; escalations; issues assigned to it. | Seed ideas → projects; create issues; assign unassigned (guided by the spec's junior/senior classification); post coordination reports; reply to humans. | Implementation, reviews, **merges** (no merge tool exists), deploys. |
-| **Archi** | architect | **Exactly ONE item per cycle, deterministically picked** — either a dispatched review worker (unreviewed PR; repo checked out, PR head fetched) or the highest-priority spec-less todo (write `spec` + `spec_rank`). | Reviews (only outcome: `review_pr` APPROVED/REQUEST_CHANGES — the verdict itself is the merge/rework trigger, in code); writes specs with a junior/senior classification. | Decide its own workload; edit code; merge; deploy; assign. |
+| **ManagerBot** | manager | Unseeded ideas; issues assigned to it. | Seed ideas → projects; create issues; post coordination reports; reply to humans. | Implementation, reviews, **assign** (assignment is deterministic by spec rank — the `issues.assign` capability was revoked), **merges** (no merge tool exists), deploys. |
+| **Archi** | architect | **Exactly ONE item per cycle, deterministically picked** — either a dispatched review worker (unreviewed PR; repo checked out, PR head fetched) or the highest-priority spec-less todo (write `spec` + `spec_rank`). | Reviews (only outcome: `review_pr` APPROVED/REQUEST_CHANGES — the verdict itself is the merge/rework trigger, in code); writes specs with a junior/senior classification (**the rank deterministically assigns the issue** — junior → junior agent, senior → devon — in the same write). | Decide its own workload; edit code; merge; deploy; assign implementation work. |
 | **Devon** | developer (senior) | Scoped claimed issue (repo + spec + assigned). | Implement in the per-run workspace, commit, push, `open_pr`. | Coordinate. |
 | **JuniorBot** | junior | Scoped claimed issue (same contract). | Same as devon. | Decide what to work on (the dispatcher claims). |
 | **SupportBot** | support | Unhandled #support reports (no reply yet). | Triage: file issues, reply in threads. | Implementation, board moves beyond triage. |
@@ -65,9 +65,8 @@ either not implemented or not enforced.
 ### F1 — Feature request → shipped
 1. Human or supportbot files an **idea** (or supportbot files an issue from #support).
 2. **Manager** seeds the idea into a project (`create_project`) and creates the task issue (`create_issue` — consumes the idea).
-3. **Archi** (one-item cycle) writes the **spec** + junior/senior classification (`update_issue spec=…, specRank=…`).
-4. **Manager** assigns the issue to junior or senior per the classification.
-5. **Dispatcher** (spec gate passed) claims it → launches a worker with a fresh container-local checkout of the project repo, scoped to the issue, no inbox.
+3. **Archi** (one-item cycle) writes the **spec** + junior/senior classification (`update_issue spec=…, specRank=…`). **The rank deterministically assigns the issue in the same write** (junior → junior agent, senior → devon) — no manager step.
+4. **Dispatcher** (spec gate passed) claims it → launches a worker with a fresh container-local checkout of the project repo, scoped to the issue, no inbox.
 6. **Devon/Junior** implements, commits, pushes, `open_pr(issueId)` → board advances to **review** with the PR back-link.
 7. **Dispatcher** (review hold-off) launches the **archi review worker** for an unreviewed PR — same workspace contract, PR head checked out. Already-approved PRs are never re-dispatched.
 8. **Archi** inspects the real code and submits `review_pr`:
@@ -75,19 +74,16 @@ either not implemented or not enforced.
    - REQUEST_CHANGES → issue returns to **in_progress** with the review feedback attached as a note (open-PR back-link kept) → the **dev rework run** is dispatched (same issue, rework instruction, no duplicate PR allowed) → pushes fixes to the SAME branch → the PR updates → review re-runs. If the rejected work was **junior-written, it is deterministically re-assigned to the senior developer** (devon) for the rework.
 
 ### F2 — Bug report (support path)
-Human posts in #support → supportbot triages → files an issue → same as F1 from step 3 (spec → assign → implement → review → merge → deploy).
+Human posts in #support → supportbot triages → files an issue → same as F1 from step 3 (spec + deterministic rank assignment → implement → review → merge → deploy).
 
-### F3 — Escalation
-An unassigned implementation issue that stays unassigned across N manager cycles is escalated deterministically: the manager's peek surfaces a first-class escalation item (post in #management + assign this cycle).
-
-### F4 — Recovery (deterministic, no LLM)
+### F3 — Recovery (deterministic, no LLM)
 - Worker crashes mid-run → liveness sweep reaps the session → claim recovery returns the issue to todo (or releases the review claim) → re-dispatched.
 - PR-less review ghost → swept back to todo → re-implemented.
 - Merged-but-unrouted PR → reconciliation routes it to deploy/done.
 - Zombie session (SIGKILL/OOM) → 60s liveness sweep.
 - Review REQUEST_CHANGES loop → closed by the verdict advance (issue leaves review).
 
-### F5 — Self-improvement
+### F4 — Self-improvement
 Any agent may file issues about the platform itself. They flow through F1 and the deploy-runner rebuilds api/agents/dispatcher/deploy-runner from `origin/main` — the loop has shipped real fixes (fallback instructions, feature-request form, review body defaults).
 
 ---
@@ -95,7 +91,7 @@ Any agent may file issues about the platform itself. They flow through F1 and th
 ## 4. Invariants worth re-checking during your review
 
 1. **Spec gate**: enforced at claim-time + dispatcher query. NOT yet enforced at `update_issue_status` (a manual/agent lane move to in_progress still bypasses it) — currently the only in_progress entry is the claim, so this is complete in practice.
-2. **`spec_rank` is advisory**: archi classifies, the manager assigns by judgment. There is no deterministic rule "senior spec → devon, junior spec → juniorbot".
+2. **Assignment is deterministic by `spec_rank`** (junior → junior agent, senior → senior developer): enforced at spec-write inside `updateIssue`, re-enforced on every dispatch poll (`enforceRankAssignments` self-heals pre-existing mismatches), refused by `assign_issue` when it contradicts a rank, and gated at claim (todo needs spec AND `specRank`). The manager lost `issues.assign` entirely. **Scope note**: only `todo` is rank-routed — in_progress/review keep their assignee by design, so junior→senior escalations (REQUEST_CHANGES on junior-written work) and rework runs are not bounced back to the rank's default developer mid-flight.
 3. **Concurrency**: workspaces are per-run and concurrency-safe, but the dispatcher still launches **one worker at a time** (identity/endpoint gates serialize). Scaling = more personas or a parallel dispatcher.
 4. **Merges are fully deterministic** (open + formally approved + CI not failing): `review_pr` APPROVED triggers the merge immediately; the API sweep re-checks every 60s (and on every dispatch poll) with the operator token, so a reviewer token that cannot merge or a CI still running only delays by one tick. There is no merge tool in any agent's surface. The merged-PR reconciliation sweep backstops PRs merged by other means.
 5. **Release role** is defined but the release flows are the least exercised surface.

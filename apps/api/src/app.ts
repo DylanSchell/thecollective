@@ -743,21 +743,13 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       endSessionByToken(db, token);
       if (sess) {
         logActivity(db, { actorId: sess.userId, actorEmail: sess.email, actorRole: sess.role, action: "session.end", summary: "disconnected" });
-        // Clean-cycle end (deterministic): any issue this persona claimed and left
-        // in_progress with no PR was either finished-without-link or could not be
-        // implemented. Advance it to review so the architect arbitrates (review ->
-        // todo when more spec is needed) instead of it stuck in in_progress. A
-        // REWORK item (in_progress WITH an open PR back-link — REQUEST_CHANGES
-        // returned it) is deliberately NOT advanced: it is mid-rework, and claim
-        // recovery re-dispatches the dev to keep pushing to the same PR.
-        const who = sess.email ?? sess.name;
-        if (who) {
-          const moved = db.run(
-            "UPDATE issues SET status='review', claimed_by=NULL, claimed_at=NULL, position=(SELECT COALESCE(MAX(position),0)+1 FROM issues WHERE status='review'), updated_at=? WHERE status='in_progress' AND claimed_by = ? AND pr_number IS NULL",
-            Date.now(), who,
-          );
-          if (Number(moved.changes) > 0) console.log("[session] advanced claimed in_progress item(s) to review for " + who);
-        }
+        // A session ending is NOT a state transition: in_progress stays
+        // in_progress with its claim intact. If the run died before opening a
+        // PR, recoverStuckClaims releases the claim and the dispatcher
+        // re-dispatches the same dev to continue — review is entered ONLY by
+        // open_pr (deterministic). (An earlier "session-end advance to review"
+        // created PR-less ghosts in review that froze the dispatcher's
+        // review-hold-off — removed.)
       }
     }
     return c.json({ ok: true });
@@ -963,8 +955,25 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       console.log("[reconcile] issue " + g.id + " in review with no PR — returned to todo (PR-less ghost)");
     }
   }
+  // Deterministic rank→assignee self-heal (the manager never assigns): any TODO
+  // issue whose spec rank maps to a different developer is reassigned — junior →
+  // junior agent, senior → senior developer. Spec writes already assign (in
+  // updateIssue); this sweep corrects pre-existing mismatches (e.g. an issue
+  // assigned before its spec existed, or a stale manual assignment that
+  // contradicts the rank). in_progress/review are untouched (rework and
+  // junior→senior escalations keep their assignee by design).
+  function enforceRankAssignments(now = Date.now()): void {
+    for (const r of db.query<{ id: number; spec_rank: string }>(
+      "SELECT id, spec_rank FROM issues WHERE status='todo' AND spec_rank IN ('junior','senior')",
+    )) {
+      const before = db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id = ?", r.id)?.assignee_id ?? null;
+      const after = issues.enforceRankAssignment(db, r.id);
+      if (before !== after) console.log("[rank] issue " + r.id + " (specRank " + r.spec_rank + ") reassigned " + before + " -> " + after);
+    }
+  }
   app.get("/api/dispatch/pending", async (c) => {
     recoverStuckClaims(Date.now());
+    enforceRankAssignments(Date.now());
     await sweepMergeableReviewItems();
     await reconcileMergedReviewItems();
     sweepPrlessReview(Date.now());
@@ -987,11 +996,15 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           )?.last_seen_at ?? 0) >= Date.now() - maxAgentIdleMs;
         return { identity: u.email, role: u.role, endpoint: resolved.base_url, endpointBusy: busy, identityBusy, ...(await dispatchableWork(u.email, u.role)) };
       }));
-    // Review backlog: while anything sits in the review column the dispatcher
-    // must hold off launching new execution work, so the manager + architect get
-    // the single agent slot to finish the review pipeline (dispatch -> review ->
-    // merge) instead of being starved by back-to-back devon runs.
-    const reviewBacklog = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE status = 'review'")?.n ?? 0;
+    // Review backlog: while a PR-backed review item sits in the review column the
+    // dispatcher must hold off launching new execution work, so the manager +
+    // architect get the single agent slot to finish the review pipeline (dispatch
+    // -> review -> merge) instead of being starved by back-to-back devon runs.
+    // PR-less ghosts (a review item with no PR back-link) are NOT review work —
+    // they can never merge, so they must not freeze the pipeline.
+    const reviewBacklog = db.get<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM issues WHERE status = 'review' AND pr_number IS NOT NULL AND pr_repo IS NOT NULL",
+    )?.n ?? 0;
     return c.json({ reviewBacklog, pending: out });
   });
 
@@ -1003,8 +1016,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const { identity, issueId } = c.req.valid("json");
     const user = db.get<{ id: number; email: string | null; role: string }>("SELECT id, email, role FROM users WHERE email = ? OR name = ?", identity, identity);
     if (!user) return c.json({ error: "unknown identity: " + identity }, 404);
-    const issue = db.get<{ id: number; assignee_id: number | null; status: string; claimed_by: string | null; spec: string | null }>(
-      "SELECT id, assignee_id, status, claimed_by, spec FROM issues WHERE id = ?", issueId,
+    const issue = db.get<{ id: number; assignee_id: number | null; status: string; claimed_by: string | null; spec: string | null; spec_rank: string | null }>(
+      "SELECT id, assignee_id, status, claimed_by, spec, spec_rank FROM issues WHERE id = ?", issueId,
     );
     if (!issue) return c.json({ error: "issue not found" }, 404);
     if (issue.assignee_id !== user.id) return c.json({ error: "not assigned to this identity" }, 409);
@@ -1012,9 +1025,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // in_progress — the architect must write one first (its one-item spec
     // cycles). The dispatcher's candidate query already filters spec-less
     // items; this is the hard backstop so nothing enters in_progress without a
-    // spec, no matter how it got picked.
-    if (issue.status === "todo" && (issue.spec == null || issue.spec.trim() === "")) {
-      return c.json({ error: "issue " + issueId + " has no spec — the architect must write one (update_issue spec=..., specRank=junior|senior) before it can move to in_progress" }, 409);
+    // spec, no matter how it got picked. A spec rank is required too: the
+    // junior/senior classification is what deterministically routes the issue
+    // to its developer (junior → junior agent, senior → devon).
+    if (issue.status === "todo" && (issue.spec == null || issue.spec.trim() === "" || (issue.spec_rank !== "junior" && issue.spec_rank !== "senior"))) {
+      return c.json({ error: "issue " + issueId + " has no spec (or no specRank) — the architect must write both (update_issue spec=..., specRank=junior|senior) before it can move to in_progress" }, 409);
     }
     const now = Date.now();
     if (issue.status === "todo") {

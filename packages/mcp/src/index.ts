@@ -290,12 +290,23 @@ export const TOOLS: CollectiveTool[] = [
       // Deterministic wrong-role guard: refuse assigning implementation lanes to
       // coordination-only roles so items can never strand in the archi-deadlock
       // (dispatcher work:0 + neither the manager's nor archi's queue surfaces it).
-      const issue = ctx.db.get("SELECT id, status FROM issues WHERE id = ?", id) as { id: number; status: string } | undefined;
+      const issue = ctx.db.get("SELECT id, status, spec_rank FROM issues WHERE id = ?", id) as { id: number; status: string; spec_rank: string | null } | undefined;
       if (issue && (issue.status === "todo" || issue.status === "in_progress")) {
         const u = ctx.db.get("SELECT id, role FROM users WHERE id = ?", aid) as { id: number; role: string } | undefined;
         if (u && NON_IMPL_ROLES.has(u.role as Role)) {
           return text("refused: issue #" + issue.id + " is implementation work (status " + issue.status + ") and cannot be assigned to " + u.role +
             ". Assign to devon (3) or junior (8) instead — the architect reviews/specs, support files/tracks, release coordinates, and the manager coordinates; none of them implement.");
+        }
+        // Deterministic rank guard: a TODO issue with a spec rank is routed by
+        // that rank (junior → junior (8), senior → devon (3)) — the manager never
+        // assigns, and a manual assignment that contradicts the rank is refused.
+        // Deliberate reassignment: change the issue's specRank first.
+        if (issue.status === "todo" && (issue.spec_rank === "junior" || issue.spec_rank === "senior")) {
+          const must = issues.developerForRank(ctx.db, issue.spec_rank);
+          if (must != null && must !== aid) {
+            return text("refused: issue #" + issue.id + " is ranked " + issue.spec_rank + " — assignment is deterministic (junior → junior (8), senior → devon (3)). " +
+              "To deliberately assign someone else, first change the issue's specRank via update_issue.");
+          }
         }
       }
       return text(issues.assignIssue(ctx.db, id, aid) ?? "not found");

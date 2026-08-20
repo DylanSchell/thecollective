@@ -82,7 +82,7 @@ flowchart TD
   P -->|"create_repo + create_issue: task on project — LLM:manager"| T
   T -->|"peek picks HIGHEST-PRIORITY spec-less todo (one item) — det"| SPEC
   SPEC -->|"no spec: update_issue spec=…, specRank=junior|senior — LLM:archi"| SP
-  SP -->|"assign_issue per specRank — LLM:manager"| ASG
+  SP -->|"specRank routes the issue: junior→junior agent, senior→devon — det"| ASG
   ASG -->|"dispatch/claim — det"| CL
   CL -->|"no spec → 409; identity busy → skip — det"| ASG
   CL -->|"claimed: todo → in_progress — det"| IP
@@ -98,7 +98,7 @@ flowchart TD
   DPL -->|"devops worker ships via runbook, then deploy→done — LLM:devops"| DN
 
   %% deterministic recovery back-edges (kept readable as annotations)
-  IP -.->|"session ends w/o PR → review; dead claim → todo — det"| RV
+  IP -.->|"session end is NOT a transition; dead claim → todo, same dev re-dispatched — det"| T
   RV -.->|"PR-less ghost (10 min grace) → todo — det"| T
   RV -.->|"PR already merged elsewhere → deploy|done — det"| DPL
 ```
@@ -109,8 +109,8 @@ flowchart TD
 | idea(open) → project(idea) + idea(seeded) | ManagerBot | `LLM:manager` — decides which unseeded idea to seed (queue is deterministic: unseeded only) |
 | project → issue(todo) | ManagerBot | `LLM:manager` — writes the task; `create_issue` consumes the idea (det) |
 | todo → spec written | Archi | `LLM:archi` — writes spec content + junior/senior rank; **the item picked is deterministic** (highest-priority spec-less todo, exactly one per cycle) |
-| spec'd todo → assigned | ManagerBot | `LLM:manager` — assigns per the spec's rank (rank itself is advisory) |
-| assigned todo → in_progress | Dispatcher | `det` — `dispatch/claim`; refused 409 without a spec (spec gate) |
+| spec'd todo → assigned | code | `det` — specRank routes it: junior → junior agent, senior → devon; applied at spec-write and re-enforced on every dispatch poll (self-heal); a manual assign contradicting the rank is refused. The manager has no assign capability |
+| assigned todo → in_progress | Dispatcher | `det` — `dispatch/claim`; refused 409 without spec AND specRank (spec gate) |
 | in_progress → implemented PR | Devon / JuniorBot | `LLM:dev|junior` — writes the code |
 | implemented → review + back-link | open_pr wrapper | `det` — `open_pr` records pr_number/pr_repo and advances the lane |
 | review → archi review worker | Dispatcher | `det` — review hold-off, oldest unreviewed PR first; already-approved PRs are never re-dispatched |

@@ -109,6 +109,11 @@ export function updateIssue(db: Db, id: number, patch: IssueUpdate): Issue | und
   sets.push("updated_at = ?");
   params.push(Date.now(), id);
   db.run("UPDATE issues SET " + sets.join(", ") + " WHERE id = ?", ...params);
+  // Deterministic assignment (the manager never assigns): writing a spec rank
+  // routes the TODO issue to its rank's developer (junior → junior agent,
+  // senior → senior developer) in the same write. Covers every caller — the MCP
+  // update_issue tool (archi's spec write) and the dashboard's PATCH route.
+  if (patch.specRank !== undefined) enforceRankAssignment(db, id);
   return getIssue(db, id);
 }
 
@@ -149,6 +154,38 @@ export function updateIssueStatus(db: Db, id: number, status: IssueStatus): Issu
 
 export function assignIssue(db: Db, id: number, assigneeId: number): Issue | undefined {
   return updateIssue(db, id, { assigneeId });
+}
+
+/**
+ * Deterministic spec-rank → developer mapping (the manager never assigns): the
+ * architect's junior/senior classification decides the implementer — junior
+ * work routes to the junior agent, senior work to the senior developer. Pure
+ * lookup, no LLM judgment.
+ */
+export function developerForRank(db: Db, rank: "junior" | "senior"): number | null {
+  const role = rank === "junior" ? "junior" : "developer";
+  return db.get<{ id: number }>("SELECT id FROM users WHERE role = ? AND kind = 'agent' ORDER BY id LIMIT 1", role)?.id ?? null;
+}
+
+/**
+ * Enforce the deterministic assignment invariant: a TODO issue with a spec rank
+ * must be assigned to the developer its rank maps to (junior → junior agent,
+ * senior → senior developer). Returns the assignee id after enforcement (possibly
+ * newly assigned), or null when the issue has no rank / no matching agent exists.
+ * Only TODO is touched: in_progress/review keep their assignee by design
+ * (rework items, junior→senior escalations, and continuation runs must not be
+ * bounced back to the rank's default developer mid-flight).
+ */
+export function enforceRankAssignment(db: Db, id: number): number | null {
+  const issue = db.get<{ id: number; assignee_id: number | null; spec_rank: string | null; status: string }>(
+    "SELECT id, assignee_id, spec_rank, status FROM issues WHERE id = ?", id,
+  );
+  if (!issue || (issue.spec_rank !== "junior" && issue.spec_rank !== "senior")) return null;
+  if (issue.status !== "todo") return issue.assignee_id;
+  const dev = developerForRank(db, issue.spec_rank);
+  if (dev == null) return issue.assignee_id;
+  if (issue.assignee_id !== dev) assignIssue(db, id, dev);
+  return dev;
 }
 
 /**

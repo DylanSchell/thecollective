@@ -50,7 +50,10 @@ describe("deterministic role guards", () => {
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@t','developer','agent',0)");
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Mgr','mgr@t','manager','agent',0)");
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('DevOpsBot','devops@t','devops','agent',0)");
-    return { db, ctx: { db, actorId: 3, actorRole: "manager" as const } };
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('JuniorBot','junior@t','junior','agent',0)");
+    // The manager can NO longer assign (deterministic by spec rank) — these tests
+    // act as the architect, who retains issues.assign for genuine reassignments.
+    return { db, ctx: { db, actorId: 1, actorRole: "architect" as const } };
   }
 
   it("assign_issue refuses assigning implementation work to the architect", async () => {
@@ -78,6 +81,49 @@ describe("deterministic role guards", () => {
     const out = await callTool("assign_issue", { issueId: i.id, assigneeId: 2 }, ctx); // 2 = devon
     expect(out).not.toMatch(/refused/);
     expect(db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id = ?", i.id)!.assignee_id).toBe(2);
+  });
+
+  it("update_issue with specRank=junior deterministically assigns to the junior agent (no manager)", async () => {
+    const { db, ctx } = seed();
+    const i = createIssue(db, { title: "Implement X" });
+    const junior = db.get<{ id: number }>("SELECT id FROM users WHERE role='junior'")!.id;
+    await callTool("update_issue", { issueId: i.id, spec: "## Spec\nSmall task", specRank: "junior" }, ctx);
+    expect(db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id = ?", i.id)!.assignee_id).toBe(junior);
+  });
+
+  it("update_issue with specRank=senior deterministically assigns to the senior developer", async () => {
+    const { db, ctx } = seed();
+    const i = createIssue(db, { title: "Implement X" });
+    await callTool("update_issue", { issueId: i.id, spec: "## Spec\nComplex task", specRank: "senior" }, ctx);
+    expect(db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id = ?", i.id)!.assignee_id).toBe(2); // devon
+  });
+
+  it("a spec rank overrides a pre-existing mismatched assignment (the manager-assigned-before-spec case)", async () => {
+    const { db, ctx } = seed();
+    const i = createIssue(db, { title: "Implement X" });
+    const junior = db.get<{ id: number }>("SELECT id FROM users WHERE role='junior'")!.id;
+    // Manager-style pre-spec assignment to devon (allowed while rank-less).
+    await callTool("assign_issue", { issueId: i.id, assigneeId: 2 }, ctx);
+    expect(db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id = ?", i.id)!.assignee_id).toBe(2);
+    // Archi writes the spec with a junior classification -> the rank routes it to junior.
+    await callTool("update_issue", { issueId: i.id, spec: "## Spec", specRank: "junior" }, ctx);
+    expect(db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id = ?", i.id)!.assignee_id).toBe(junior);
+  });
+
+  it("assign_issue refuses a manual assignment that contradicts the spec rank", async () => {
+    const { db, ctx } = seed();
+    const i = createIssue(db, { title: "Implement X" });
+    await callTool("update_issue", { issueId: i.id, spec: "## Spec", specRank: "junior" }, ctx); // -> junior
+    const out = await callTool("assign_issue", { issueId: i.id, assigneeId: 2 }, ctx); // try devon
+    expect(out).toMatch(/refused/);
+    expect(out).toMatch(/deterministic/);
+  });
+
+  it("update_issue with a spec but no rank does not assign (rank is the deterministic input)", async () => {
+    const { db, ctx } = seed();
+    const i = createIssue(db, { title: "Implement X" });
+    await callTool("update_issue", { issueId: i.id, spec: "## Spec\nNo classification yet" }, ctx);
+    expect(db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id = ?", i.id)!.assignee_id).toBeNull();
   });
 
   it("create_issue consumes an idea (marks seeded) when ideaId is passed", async () => {
