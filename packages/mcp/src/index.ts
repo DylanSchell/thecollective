@@ -404,8 +404,10 @@ export const TOOLS: CollectiveTool[] = [
       // Duplicate-PR guard (deterministic): if the issue already has an OPEN PR
       // back-link, a new PR must not be created — the change is a rework of that
       // PR (REQUEST_CHANGES returns the issue to in_progress with the back-link
-      // intact). The dev must push to the existing PR's branch instead; the
-      // board re-enters review on its own.
+      // intact). Calling open_pr IS the deterministic rework-completion signal:
+      // re-advance the issue to review (same PR, claim cleared) so archi can
+      // re-review the pushed fixes. Without this re-entry the rework could never
+      // leave in_progress (the session-end advance was removed).
       if (args.issueId !== undefined) {
         const dup = ctx.db.get<{ pr_number: number | null; pr_repo: string | null }>(
           "SELECT pr_number, pr_repo FROM issues WHERE id = ? AND status IN ('todo','in_progress')", Number(args.issueId),
@@ -415,9 +417,10 @@ export const TOOLS: CollectiveTool[] = [
           try {
             const existing = dOwner && dRepo ? await ctx.git.getPr({ owner: dOwner, repo: dRepo, prNumber: dup.pr_number }) : null;
             if (existing && existing.merged !== true && existing.state === "open") {
-              return "ERROR: issue #" + args.issueId + " already has an OPEN PR #" + dup.pr_number + " (" + dup.pr_repo +
-                ") awaiting rework — do NOT create a new PR. Push your fixes to that PR's branch: git fetch origin, find the " +
-                "head branch (list_prs), check it out, commit + push. The board re-enters review automatically.";
+              const iid = Number(args.issueId);
+              issues.updateIssueStatus(ctx.db, iid, "review");
+              ctx.db.run("UPDATE issues SET claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=?", Date.now(), iid);
+              return "Rework complete — issue #" + iid + " returned to review (PR #" + dup.pr_number + " still open). Do NOT create a new PR.";
             }
           } catch { /* git lookup failed — allow open_pr (never block a legit first PR on a transient) */ }
         }
