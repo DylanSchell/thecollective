@@ -34,25 +34,19 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, normalize, extname } from "node:path";
 export interface CollectiveApp { app: Hono; injectWebSocket: (server: HttpServer | Http2Server | Http2SecureServer) => void; }
-export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: string | null; sessionTtlMs?: number; maxActiveAgents?: number; maxActivePerEndpoint?: number; maxAgentIdleMs?: number } = {}): CollectiveApp {
+export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: string | null; sessionTtlMs?: number; maxActivePerEndpoint?: number; maxAgentIdleMs?: number } = {}): CollectiveApp {
   const gitWorkspace = opts.git !== undefined ? opts.git : gitOpsFromEnv();
   const webDist = opts.webDist !== undefined ? opts.webDist : (process.env.WEB_DIST || null);
   const sessionTtlMs = opts.sessionTtlMs !== undefined ? opts.sessionTtlMs : Number(process.env.SESSION_TTL_MS || 24 * 3600 * 1000);
-  // Cap on concurrently active agent sessions. llama-swap can multiplex two
-  // slower generations better than it can serialize long agents. Three slots
-  // cover the current topology: devon (llama-swap exec) + junior (mac-mini exec)
-  // run in parallel while the architect's coordination/review session sits on
-  // llama-swap. The per-endpoint cap (below) keeps same-endpoint exec work
-  // serialized, so raising this never means two devon-class runs at once.
-  // Tune with MAX_ACTIVE_AGENTS (default 3).
-  const maxActiveAgents = opts.maxActiveAgents !== undefined ? opts.maxActiveAgents : Number(process.env.MAX_ACTIVE_AGENTS || 3);
-  // Per-endpoint concurrency cap (Spec 05): agents on DIFFERENT resolved endpoints
-  // run in parallel; agents on the SAME endpoint serialize. This lets devon
-  // (llama-swap) and junior (mac-mini qwen36-35b) run side-by-side while two
-  // juniors stay serialized. Coordination roles (manager/team-lead/release) are
-  // short scheduler ticks and are exempt. Tune with MAX_ACTIVE_PER_ENDPOINT
-  // (default 1). The global MAX_ACTIVE_AGENTS cap is still honored when set above 0.
-  const maxActivePerEndpoint = opts.maxActivePerEndpoint !== undefined ? opts.maxActivePerEndpoint : Number(process.env.MAX_ACTIVE_PER_ENDPOINT || 1);
+  // Concurrency model (Spec 05): ONE agent = ONE individual = one active
+  // session (the per-identity gate below), and capacity is per ENDPOINT, not
+  // global — two different personas may share an endpoint up to its cap. There
+  // is intentionally NO global agent cap: to use more resources you provision
+  // more personas (more users), never more sessions for the same one. The
+  // endpoint caps mirror the hardware: llama-swap (local) and the mac-mini both
+  // multiplex two slower generations, so the default cap is 2 per endpoint.
+  // Tune with MAX_ACTIVE_PER_ENDPOINT (default 2).
+  const maxActivePerEndpoint = opts.maxActivePerEndpoint !== undefined ? opts.maxActivePerEndpoint : Number(process.env.MAX_ACTIVE_PER_ENDPOINT || 2);
   // A session whose agent stopped calling tools (crash, swallowed end-error) must not
   // hold the single slot: idle sessions are pruned after maxAgentIdleMs.
   const maxAgentIdleMs = opts.maxAgentIdleMs !== undefined ? opts.maxAgentIdleMs : Number(process.env.MAX_AGENT_IDLE_MS || 15 * 60 * 1000);
@@ -516,15 +510,15 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // crashed agent until the TTL and would otherwise block new runs for up to 24h.
     // pruneSessions() above already drops TTL-expired tokens from the map.
     //
-    // Three gates, checked in order:
+    // Two gates, checked in order:
     //   0. Per-IDENTITY gate (always on): one agent = one individual = one active
     //      session. An identity can never run two tasks at once; to scale, provision
     //      MORE distinct agents (new user + persona), not a second session for the
     //      same one.
-    //   1. Optional global cap (MAX_ACTIVE_AGENTS, honored only when > 0).
-    //   2. Per-endpoint cap (MAX_ACTIVE_PER_ENDPOINT, default 1): serialize agents
-    //      on the same resolved endpoint, allow parallel across endpoints. The
-    //      coordination scheduler (manager/team-lead/release) is exempt.
+    //   1. Per-endpoint cap (MAX_ACTIVE_PER_ENDPOINT, default 2): N personas may
+    //      share one resolved endpoint (llama-swap multiplexes devon + archi, the
+    //      mac-mini hosts both juniors), then the next connect is 409'd. No global
+    //      cap — every persona counts, including coordination roles.
     // Per-identity gate — supersede-or-wait (deterministic, persisted):
     //   - If this persona is demonstrably WORKING (a live session with a fresh
     //     last_seen, in memory OR persisted) -> 409: wait. Never let a fresh
@@ -549,24 +543,18 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     for (const [tk, s] of [...SESSIONS]) {
       if (s.email === user.email || s.name === user.name) SESSIONS.delete(tk);
     }
-    const active = SESSIONS.size;
-    if (maxActiveAgents > 0 && active >= maxActiveAgents) {
-      return c.json({
-        error: "max active agents reached",
-        active, max: maxActiveAgents,
-        hint: "another agent is running — wait for it to finish (or end its session) and retry",
-      }, 409);
-    }
+    // Per-endpoint cap: N personas may share an endpoint, then the next is 409'd.
+    // No global cap — capacity is per endpoint (Spec 05); scaling means adding
+    // personas, not sessions. Coordination roles count too: the architect and
+    // manager share llama-swap with devon up to its cap.
     const endpoint = configStore.resolveAgentConfig(db, role).base_url;
-    if (!COORDINATION_ROLES.has(role)) {
-      const sameEndpoint = [...SESSIONS.values()].filter((s) => s.endpoint === endpoint).length;
-      if (sameEndpoint >= maxActivePerEndpoint) {
-        return c.json({
-          error: "endpoint busy: another agent is active on this endpoint",
-          endpoint, activeOnEndpoint: sameEndpoint, maxPerEndpoint: maxActivePerEndpoint,
-          hint: "this endpoint already has an active agent — wait for it to finish (or end its session) and retry",
-        }, 409);
-      }
+    const sameEndpoint = [...SESSIONS.values()].filter((s) => s.endpoint === endpoint).length;
+    if (sameEndpoint >= maxActivePerEndpoint) {
+      return c.json({
+        error: "endpoint busy: another agent is active on this endpoint",
+        endpoint, activeOnEndpoint: sameEndpoint, maxPerEndpoint: maxActivePerEndpoint,
+        hint: "this endpoint has reached its concurrency cap — wait for a session to end (or end its session) and retry",
+      }, 409);
     }
     const token = randomUUID();
     SESSIONS.set(token, { userId: user.id, role, email: user.email, name: user.name, startedAt: now, lastSeen: now, endpoint });
@@ -631,7 +619,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.get("/api/agent/work", (c) => {
     const s = bearer(c);
     if (!s) return c.json({ error: "unauthorized" }, 401);
-    return c.json(projects.getPendingWork(db, s.role));
+    return c.json(projects.getPendingWork(db, s.role, s.email ?? undefined));
   });
 
   // Deterministic work peek: resolves the identity's role and returns the pending
@@ -642,10 +630,21 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const { identity } = c.req.valid("json");
     const user = db.get<{ role: string }>("SELECT role FROM users WHERE email = ? OR name = ?", identity, identity);
     if (!user) return c.json({ error: "unknown identity: " + identity }, 404);
-    const items = projects.getPendingWork(db, user.role as Role);
+    const items = projects.getPendingWork(db, user.role as Role, identity);
+    // Endpoint/identity busy: the scheduler skips identities whose endpoint is at
+    // its concurrency cap or who are already running — launching would 409 at
+    // connect. Same model as the dispatcher's pending rows.
+    const resolved = configStore.resolveAgentConfig(db, user.role as Role);
+    const endpointBusy =
+      [...SESSIONS.values()].filter((s) => s.endpoint === resolved.base_url && s.endpoint).length >= maxActivePerEndpoint;
+    const identityBusy =
+      [...SESSIONS.values()].some((s) => (s.email === identity || s.name === identity) && Date.now() - s.lastSeen < maxAgentIdleMs) ||
+      (db.get<{ last_seen_at: number | null }>(
+        "SELECT last_seen_at FROM sessions WHERE identity = ? AND status='active' ORDER BY id DESC LIMIT 1", identity,
+      )?.last_seen_at ?? 0) >= Date.now() - maxAgentIdleMs;
     // Change fingerprint: the scheduler skips the agent when this is unchanged
     // since the last peek — nothing new or changed in its queue -> no session, no LLM.
-    return c.json({ items, fp: projects.workFingerprint(db, items) });
+    return c.json({ items, fp: projects.workFingerprint(db, items), endpointBusy, identityBusy });
   });
 
   // Per-identity Forgejo tokens (agents act as themselves, not as the operator):
@@ -1053,7 +1052,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const reviewBacklog = db.get<{ n: number }>(
       "SELECT COUNT(*) AS n FROM issues WHERE status = 'review' AND pr_number IS NOT NULL AND pr_repo IS NOT NULL",
     )?.n ?? 0;
-    return c.json({ reviewBacklog, maxActive: maxActiveAgents, pending: out });
+    return c.json({ reviewBacklog, maxPerEndpoint: maxActivePerEndpoint, pending: out });
   });
 
   // Deterministic claim: the dispatcher calls this immediately BEFORE launching a

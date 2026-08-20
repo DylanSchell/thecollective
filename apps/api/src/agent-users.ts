@@ -4,10 +4,13 @@ import type { Db, Role } from "@collective/core";
 export const AGENT_USERS: { name: string; email: string; role: Role }[] = [
   { name: "ManagerBot", email: "managerbot@thecollective.com", role: "manager" },
   { name: "Archi", email: "archi@thecollective.com", role: "architect" },
+  { name: "Vitruvius", email: "vitruvius@thecollective.com", role: "architect" },
   { name: "Devon", email: "devon@thecollective.com", role: "developer" },
+  { name: "Rex", email: "rex@thecollective.com", role: "developer" },
   { name: "SupportBot", email: "supportbot@thecollective.com", role: "support" },
   { name: "DevOpsBot", email: "devopsbot@thecollective.com", role: "devops" },
   { name: "JuniorBot", email: "juniorbot@thecollective.com", role: "junior" },
+  { name: "Pebble", email: "pebble@thecollective.com", role: "junior" },
   { name: "ReleaseBot", email: "releasebot@thecollective.com", role: "release" },
 ];
 

@@ -165,7 +165,15 @@ export function assignIssue(db: Db, id: number, assigneeId: number): Issue | und
  */
 export function developerForRank(db: Db, rank: "junior" | "senior"): number | null {
   const role = rank === "junior" ? "junior" : "developer";
-  return db.get<{ id: number }>("SELECT id FROM users WHERE role = ? AND kind = 'agent' ORDER BY id LIMIT 1", role)?.id ?? null;
+  // Least-loaded agent of the rank: fewest open (todo + in_progress) items
+  // deterministically wins, ties break to the lowest id. With multiple juniors
+  // (juniorbot, pebble) or seniors (devon, rex) this spreads the queue across
+  // the personas instead of always picking the first.
+  return db.get<{ id: number }>(
+    "SELECT u.id FROM users u WHERE u.role = ? AND u.kind = 'agent' " +
+      "ORDER BY (SELECT COUNT(*) FROM issues i WHERE i.assignee_id = u.id AND i.status IN ('todo','in_progress')) ASC, u.id ASC LIMIT 1",
+    role,
+  )?.id ?? null;
 }
 
 /**

@@ -88,9 +88,17 @@ export class ContinuousAgentScheduler {
     // held, and NO LLM call is made when the queue is empty. This is what lets
     // the scheduler back off cleanly (and not starve dispatcher workers on a
     // shared endpoint) when there is simply nothing for the role to do.
-    const { items, fp } = await client.peekWork(identity);
+    const { items, fp, endpointBusy, identityBusy } = await client.peekWork(identity);
     if (items.length === 0) {
       return { identity, acted: false, skipped: "no-work" };
+    }
+    // Endpoint/identity gate (Spec 05): the API reports per-identity endpoint
+    // concurrency + persona uniqueness in the peek. A busy endpoint or an
+    // already-running persona would 409 at connect — skip instead of spawning a
+    // doomed child. The queue fingerprint is NOT recorded, so the run is
+    // retried once a slot frees.
+    if (endpointBusy || identityBusy) {
+      return { identity, acted: false, skipped: "endpoint-busy" };
     }
     // Change gate: if the queue's fingerprint is unchanged since the last peek
     // and the agent acted recently, do NOT open a session — nothing new or

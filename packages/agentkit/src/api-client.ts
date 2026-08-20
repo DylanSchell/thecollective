@@ -7,7 +7,14 @@ export interface Session {
 export interface WorkItem { kind: string; id: number; title: string; hint: string; }
 export interface InboxItem { id: number; channel_id: number; channel: string; author: string; body: string; created_at: number; }
 /** Peek response: the queue plus a change fingerprint (skip the agent when it is unchanged). */
-export interface PeekResult { items: WorkItem[]; fp: string; }
+export interface PeekResult {
+  items: WorkItem[];
+  fp: string;
+  /** True when this identity's resolved endpoint is at its concurrency cap — skip (would 409 at connect). */
+  endpointBusy?: boolean;
+  /** True when the persona already has a live session — skip (identity gate). */
+  identityBusy?: boolean;
+}
 
 /** HTTP client for The Collective's agent interface (sessions, inbox, work, tools). */
 export class ApiClient {

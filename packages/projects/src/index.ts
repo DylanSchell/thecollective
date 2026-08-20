@@ -138,7 +138,7 @@ export function workFingerprint(db: Db, items: WorkItem[]): string {
 const priorityOrder = (p: string | undefined): number => (p === "urgent" ? 0 : p === "high" ? 1 : p === "medium" ? 2 : 3);
 
 /** Role-matched work queue: what each persona should check when it connects. */
-export function getPendingWork(db: Db, role: Role): WorkItem[] {
+export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[] {
   const projects = listProjects(db);
   const ideas = listIdeas(db);
   switch (role) {
@@ -176,18 +176,28 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
       // classification) so the issue can move to in_progress. Reviews are NOT
       // here — the review lane is dispatched to archi as a worker with the repo
       // checked out. Idea-stage projects are the manager's seeding job.
-      const specTask = listIssues(db, { status: "todo" })
+      const specTasks = listIssues(db, { status: "todo" })
         .filter((i) => (i.spec == null || i.spec.trim() === ""))
-        .sort((a, b) => priorityOrder(a.priority) - priorityOrder(b.priority) || a.created_at - b.created_at)
-        .slice(0, 1)        .map((i): WorkItem => ({
-          kind: "issue", id: i.id, title: i.title,
-          hint: "Issue #" + i.id + " has NO SPEC. Write its spec and attach it via update_issue " +
-            "(issueId " + i.id + ", spec=<full spec text>, specRank=junior|senior) — the spec is the gate: " +
-            "an issue without a spec cannot move to in_progress, and the classification DETERMINISTICALLY " +
-            "routes the issue to junior (juniorbot) or senior (devon) in code — you never assign, the rank does. " +
-            "Do exactly this ONE item and nothing else.",
-        }));
-      return specTask;
+        .sort((a, b) => priorityOrder(a.priority) - priorityOrder(b.priority) || a.created_at - b.created_at);
+      // Multiple architects share the role; each owns a deterministic SLICE of
+      // the spec queue (oldest architect = oldest spec-less todo, second =
+      // second-oldest, ...) so two spec cycles never write the same issue and
+      // the queue drains in parallel across the architect personas.
+      let idx = 0;
+      if (identity) {
+        const archs = db.query<{ email: string }>(
+          "SELECT email FROM users WHERE role = 'architect' AND kind = 'agent' ORDER BY id",
+        );
+        idx = Math.max(0, archs.findIndex((a) => a.email === identity));
+      }
+      return specTasks.slice(idx, idx + 1).map((i): WorkItem => ({
+        kind: "issue", id: i.id, title: i.title,
+        hint: "Issue #" + i.id + " has NO SPEC. Write its spec and attach it via update_issue " +
+          "(issueId " + i.id + ", spec=<full spec text>, specRank=junior|senior) — the spec is the gate: " +
+          "an issue without a spec cannot move to in_progress, and the classification DETERMINISTICALLY " +
+          "routes the issue to a junior or senior agent in code — you never assign, the rank does. " +
+          "Do exactly this ONE item and nothing else.",
+      }));
     }
     case "team-lead":
       return listIssues(db, { status: "todo" }).map((i): WorkItem => ({
