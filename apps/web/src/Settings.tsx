@@ -4,6 +4,14 @@ import { api, type AgentConfigDto, type AgentConfigPatchRow } from "./api.js";
 const ROLES = ["manager", "team-lead", "architect", "developer", "junior", "marketing", "documentation", "devops", "support", "release"];
 const GLOBAL = "*";
 
+// Masked placeholder the API returns when an API key is set (see config maskApiKey).
+// The real secret is never sent to the UI — only this marker.
+const MASKED = "\u2022\u2022\u2022\u2022"; // "••••"
+
+// api_key payload semantics: masked placeholder -> omit (keep existing stored key);
+// empty -> null (clear / "no key"); otherwise -> the typed value (set).
+const apiKeyPayload = (v: string): string | null | undefined => (v === MASKED ? undefined : v || null);
+
 const label: CSSProperties = { fontSize: 12, color: "#666", fontWeight: 600, display: "block", marginBottom: 4 };
 const input: CSSProperties = { width: "100%", padding: 7, borderRadius: 6, border: "1px solid #ccc", boxSizing: "border-box" };
 const readonlyRow: CSSProperties = { fontSize: 12, color: "#555", padding: "3px 0" };
@@ -92,7 +100,7 @@ export function Settings() {
 
   const buildRows = (): AgentConfigPatchRow[] => {
     const rows: AgentConfigPatchRow[] = [
-      { role: GLOBAL, provider: globalProvider || null, model: globalModel || null, base_url: globalBase || null, api_key: globalApiKey || null },
+      { role: GLOBAL, provider: globalProvider || null, model: globalModel || null, base_url: globalBase || null, api_key: apiKeyPayload(globalApiKey) },
     ];
     for (const role of ROLES) {
       const f = roleFields[role];
@@ -102,7 +110,7 @@ export function Settings() {
         provider: f.provider || null,
         model: f.model || null,
         base_url: f.base_url || null,
-        api_key: f.api_key || null,
+        api_key: apiKeyPayload(f.api_key),
         enabled: f.enabled,
       });
     }

@@ -46,9 +46,9 @@ Seed: global row (`'*'`) from `LLM_*` env at first boot; role rows empty (meanin
 
 | method | path | access | purpose |
 | ------ | ---- | ------ | ------- |
-| GET | `/api/config/agents` | manager | all rows (roles + global) |
-| PATCH | `/api/config/agents` | manager + `config.manage` | upsert rows |
-| GET | `/api/agent/config` | Bearer (any agent) | resolved effective config for the session's role |
+| GET | `/api/config/agents` | manager | all rows (roles + global); API keys **masked** (`••••`) |
+| PATCH | `/api/config/agents` | manager + `config.manage` | upsert rows; `api_key` absent = keep, null/empty = clear, string = set |
+| GET | `/api/agent/config` | Bearer (any agent) | resolved effective config for the session's role (real API key exposed here for the pi bridge) |
 
 Resolution chain (server-side, shared): role row → `'*'` row → env
 (`LLM_BASE_URL`/`LLM_MODEL`/`PI_PROVIDER`/`LLM_API_KEY`) → built-in

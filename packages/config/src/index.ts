@@ -93,27 +93,53 @@ function normalizeApiKey(key: string | null | undefined): string | null {
   return trimmed ? trimmed : null;
 }
 
-/** Upsert a single row (role or `'*'` global). Returns the stored row. */
+/**
+ * Upsert a single row (role or `'*'` global). Returns the stored row.
+ *
+ * API key semantics: `undefined` leaves the stored key untouched ("keep"); a
+ * `null`/empty string clears it to NULL ("no key"); a non-empty string sets it.
+ */
 export function upsertAgentConfig(db: Db, cfg: AgentConfigPatch): AgentConfigRow {
   const now = Date.now();
-  db.run(
-    `INSERT INTO agent_config (role, provider, model, base_url, api_key, enabled, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(role) DO UPDATE SET
-       provider = excluded.provider,
-       model = excluded.model,
-       base_url = excluded.base_url,
-       api_key = excluded.api_key,
-       enabled = excluded.enabled,
-       updated_at = excluded.updated_at`,
-    cfg.role,
-    cfg.provider ?? null,
-    cfg.model ?? null,
-    cfg.base_url ?? null,
-    normalizeApiKey(cfg.api_key),
-    cfg.enabled ?? 1,
-    now,
-  );
+  const apiKey = cfg.api_key === undefined ? undefined : normalizeApiKey(cfg.api_key);
+  if (apiKey === undefined) {
+    // Keep existing key: insert NULL for a new row, but never overwrite on conflict.
+    db.run(
+      `INSERT INTO agent_config (role, provider, model, base_url, api_key, enabled, updated_at)
+       VALUES (?, ?, ?, ?, NULL, ?, ?)
+       ON CONFLICT(role) DO UPDATE SET
+         provider = excluded.provider,
+         model = excluded.model,
+         base_url = excluded.base_url,
+         enabled = excluded.enabled,
+         updated_at = excluded.updated_at`,
+      cfg.role,
+      cfg.provider ?? null,
+      cfg.model ?? null,
+      cfg.base_url ?? null,
+      cfg.enabled ?? 1,
+      now,
+    );
+  } else {
+    db.run(
+      `INSERT INTO agent_config (role, provider, model, base_url, api_key, enabled, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(role) DO UPDATE SET
+         provider = excluded.provider,
+         model = excluded.model,
+         base_url = excluded.base_url,
+         api_key = excluded.api_key,
+         enabled = excluded.enabled,
+         updated_at = excluded.updated_at`,
+      cfg.role,
+      cfg.provider ?? null,
+      cfg.model ?? null,
+      cfg.base_url ?? null,
+      apiKey,
+      cfg.enabled ?? 1,
+      now,
+    );
+  }
   return getAgentConfigRow(db, cfg.role)!;
 }
 
@@ -227,4 +253,18 @@ export function resolveAgentConfig(
 /** Resolve the effective config for every known role (used by the manager GET). */
 export function resolveAll(db: Db, roles: readonly string[], env: NodeJS.ProcessEnv = process.env): EffectiveAgentConfig[] {
   return roles.map((role) => resolveAgentConfig(db, role, env));
+}
+
+// ---------- API key read-back (masking) ----------
+
+/**
+ * Placeholder returned to the web UI when an API key is set, so the raw secret
+ * is never dumped to a display/list endpoint. The real value is only exposed on
+ * the resolution path that feeds the pi bridge (`/api/agent/config`).
+ */
+export const MASKED_API_KEY = "\u2022\u2022\u2022\u2022"; // "••••"
+
+/** Mask a stored/effective API key for UI display: marker when set, else null. */
+export function maskApiKey(key: string | null | undefined): string | null {
+  return key ? MASKED_API_KEY : null;
 }

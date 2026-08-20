@@ -206,16 +206,25 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.get("/api/config/agents", (c) => {
     const denied = requireConfigManager(c);
     if (denied) return denied;
+    // Read-back policy: the web UI only ever sees a masked "set" marker for API
+    // keys — the raw secret is exposed only on the resolution path that feeds
+    // the pi bridge (`/api/agent/config`).
+    const env = configStore.envConfig();
     return c.json({
-      rows: configStore.listAgentConfigs(db),
-      env: configStore.envConfig(),
+      rows: configStore.listAgentConfigs(db).map((r) => ({ ...r, api_key: configStore.maskApiKey(r.api_key) })),
+      env: {
+        provider: env.provider,
+        model: env.model,
+        base_url: env.base_url,
+        api_key: configStore.maskApiKey(env.api_key) ?? undefined,
+      },
       builtin: {
         provider: configStore.BUILTIN_PROVIDER,
         model: configStore.BUILTIN_MODEL,
         base_url: configStore.BUILTIN_BASE_URL,
         api_key: null,
       },
-      effective: configStore.resolveAll(db, ROLES as string[]),
+      effective: configStore.resolveAll(db, ROLES as string[]).map((e) => ({ ...e, api_key: configStore.maskApiKey(e.api_key) })),
     });
   });
 
@@ -240,7 +249,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         provider: row.provider ?? null,
         model: row.model ?? null,
         base_url: row.base_url ?? null,
-        api_key: row.api_key ?? null,
+        // api_key: absent = keep existing, null/empty = clear, string = set
+        api_key: row.api_key,
         enabled: row.enabled === undefined ? undefined : (row.enabled ? 1 : 0),
       }),
     );
