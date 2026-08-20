@@ -46,9 +46,26 @@ if [ -n "${WORKSPACE_REPO:-}" ] && [ -n "${TOKEN:-}" ] && [ -n "${HOST:-}" ]; th
     # scrub the embedded token from the remote URL (auth stays in the credential store)
     git -C "$REPO_DIR" remote set-url origin "http://${HOST}/${WORKSPACE_REPO}.git"
   else
-    git -C "$REPO_DIR" fetch -q origin || true
-    git -C "$REPO_DIR" checkout -q main 2>/dev/null || true
-    git -C "$REPO_DIR" pull -q --ff-only origin main || true
+    # PRISTINE bootstrap — every run starts from a clean checkout of origin/main,
+    # never from the previous run's residue. The shared workspace volume persists
+    # across runs, so without this a worker inherits the last run's uncommitted
+    # changes, untracked junk, stale local branches, and stashes (observed: a
+    # space-invaders run opening a workspace full of 2048-era branches + a stashed
+    # WIP — the model spent its cycle re-encountering a done ticket's state).
+    git -C "$REPO_DIR" fetch -q --prune origin || true
+    git -C "$REPO_DIR" checkout -q -f main 2>/dev/null || git -C "$REPO_DIR" checkout -q -f -b main origin/main
+    git -C "$REPO_DIR" reset -q --hard origin/main
+    git -C "$REPO_DIR" clean -q -fdx
+    git -C "$REPO_DIR" stash clear 2>/dev/null || true
+    # Drop stale local branches from completed runs — but ONLY ones that exist on
+    # origin (pushed = recoverable). Un-pushed branches may hold a failed run's
+    # only copy of the work, so they are kept.
+    git -C "$REPO_DIR" for-each-ref --format='%(refname:short)' refs/heads/ | while read -r b; do
+      [ "$b" = "main" ] && continue
+      if git -C "$REPO_DIR" show-ref -q --verify "refs/remotes/origin/$b"; then
+        git -C "$REPO_DIR" branch -q -D "$b" 2>/dev/null || true
+      fi
+    done
   fi
   export WORKSPACE_DIR="$REPO_DIR"
   export PI_PROJECT_DIR="$REPO_DIR"
