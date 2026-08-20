@@ -192,6 +192,43 @@ describe("deterministic pr_number back-link + merge resolution", () => {
     expect(out).toMatch(/issueId=<N>/);
   });
 
+  it("review_pr REQUEST_CHANGES on junior-written work deterministically re-assigns to the senior developer", async () => {
+    const { db } = seed();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@t','developer','agent',0)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('JuniorBot','junior@t','junior','agent',0)");
+    const junior = db.get<{ id: number }>("SELECT id FROM users WHERE role='junior'")!.id;
+    const senior = db.get<{ id: number }>("SELECT id FROM users WHERE role='developer' AND kind='agent'")!.id;
+    const issue = createIssue(db, { title: "junior work", assigneeId: junior });
+    db.run("UPDATE issues SET status='review', pr_number=43, pr_repo='dylan/thecollective' WHERE id=?", issue.id);
+    const git = { ...fakeGit, reviewPr: async () => ({ id: 7, state: "changes_requested", user: "archi" }) };
+    const out = JSON.parse(await callTool(
+      "review_pr", { prNumber: 43, issueId: issue.id, event: "REQUEST_CHANGES", body: "Needs senior-level design." },
+      { db, actorId: 2, actorRole: "architect" as const, git: git as any },
+    ));
+    expect(out.issue).toContain("reassigned to senior");
+    const row = db.get<{ status: string; assignee_id: number | null; description: string }>(
+      "SELECT status, assignee_id, description FROM issues WHERE id=?", issue.id,
+    )!;
+    expect(row.status).toBe("in_progress");
+    expect(row.assignee_id).toBe(senior); // junior -> senior, deterministic
+    expect(row.description).toContain("reassigned to the senior developer");
+  });
+
+  it("review_pr REQUEST_CHANGES on non-junior work keeps the assignee", async () => {
+    const { db } = seed();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@t','developer','agent',0)");
+    const senior = db.get<{ id: number }>("SELECT id FROM users WHERE role='developer' AND kind='agent'")!.id;
+    const issue = createIssue(db, { title: "senior work", assigneeId: senior });
+    db.run("UPDATE issues SET status='review', pr_number=44, pr_repo='dylan/thecollective' WHERE id=?", issue.id);
+    const git = { ...fakeGit, reviewPr: async () => ({ id: 7, state: "changes_requested", user: "archi" }) };
+    const out = JSON.parse(await callTool(
+      "review_pr", { prNumber: 44, issueId: issue.id, event: "REQUEST_CHANGES", body: "Fix the edge case." },
+      { db, actorId: 2, actorRole: "architect" as const, git: git as any },
+    ));
+    expect(out.issue).not.toContain("reassigned to senior");
+    expect(db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id=?", issue.id)!.assignee_id).toBe(senior);
+  });
+
   it("review_pr REQUEST_CHANGES returns the issue to in_progress with the PR back-link + a feedback note", async () => {
     const { db, issue } = seed({ status: "review" });
     const git = { ...fakeGit, reviewPr: async () => ({ id: 7, state: "changes_requested", user: "archi" }) };

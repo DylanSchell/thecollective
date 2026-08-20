@@ -41,7 +41,7 @@ either not implemented or not enforced.
 | Inbox scoping | Humans always; agents only on `@mention`; 24h window; done-issue topic filter; 240-char bodies. Scoped workers and one-item runs get **no inbox**. |
 | Session default repo | Git tools resolve the repo from the actor's claimed issue or review-lane item — no model guessing (`list_prs` etc.). |
 | `open_pr` repo chain | Explicit `repo` → `issueId` → claimed in_progress issue → provider default; explicit error with guidance otherwise. |
-| `review_pr` verdict advance | APPROVED → the merge policy merges immediately (open + approved). REQUEST_CHANGES → issue returns to **in_progress** (assignee + the open-PR back-link kept) with the review feedback attached as a note; the dev's rework run sees it, pushes to the SAME PR, and `open_pr` refuses duplicates. |
+| `review_pr` verdict advance | APPROVED → the merge policy merges immediately (open + approved). REQUEST_CHANGES → issue returns to **in_progress** (assignee + the open-PR back-link kept) with the review feedback attached as a note; the dev's rework run sees it, pushes to the SAME PR, and `open_pr` refuses duplicates. **Junior escalation**: rejected junior-written work is deterministically re-assigned to the senior developer. |
 | Review body default | Forgejo rejects empty review bodies → meaningful default per event. |
 
 ---
@@ -72,7 +72,7 @@ either not implemented or not enforced.
 7. **Dispatcher** (review hold-off) launches the **archi review worker** for an unreviewed PR — same workspace contract, PR head checked out. Already-approved PRs are never re-dispatched.
 8. **Archi** inspects the real code and submits `review_pr`:
    - APPROVED → the **merge policy runs immediately** (open + approved + CI not failing) → merged → routed to **deploy** → **DevOpsBot** deploys → **done**. If CI is still running/failing at that instant, the API sweep re-checks every 60s and merges when green — no agent involved.
-   - REQUEST_CHANGES → issue returns to **in_progress** with the review feedback attached as a note (open-PR back-link kept) → the **dev rework run** is dispatched (same issue, rework instruction, no duplicate PR allowed) → pushes fixes to the SAME branch → the PR updates → review re-runs.
+   - REQUEST_CHANGES → issue returns to **in_progress** with the review feedback attached as a note (open-PR back-link kept) → the **dev rework run** is dispatched (same issue, rework instruction, no duplicate PR allowed) → pushes fixes to the SAME branch → the PR updates → review re-runs. If the rejected work was **junior-written, it is deterministically re-assigned to the senior developer** (devon) for the rework.
 
 ### F2 — Bug report (support path)
 Human posts in #support → supportbot triages → files an issue → same as F1 from step 3 (spec → assign → implement → review → merge → deploy).

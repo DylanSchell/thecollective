@@ -690,22 +690,40 @@ export const TOOLS: CollectiveTool[] = [
 // the prompt): REQUEST_CHANGES sends it back to IN_PROGRESS (assignee + the PR
 // back-link kept) with the review feedback attached as a note on the issue —
 // the dev's rework run sees the open PR and what to change, and open_pr refuses
-// to create a duplicate. APPROVED leaves it in review: the deterministic merge
-// policy (maybeMergeApprovedReview) merges it the moment it is open + approved.
+// to create a duplicate. If the rejected work was written by a JUNIOR, it is
+// deterministically re-assigned to the senior developer (the rework needs
+// senior-level judgment; the assignee determines the next dispatch). APPROVED
+// leaves it in review: the deterministic merge policy (maybeMergeApprovedReview)
+// merges it the moment it is open + approved.
 function advanceIssueAfterReview(db: Db, issueId: number | undefined, event: string | undefined, body?: string, prNumber?: number): string {
   if (event !== "REQUEST_CHANGES" || !issueId) return "";
+  // Deterministic junior escalation: rejected junior-written work goes to the
+  // SENIOR developer (role 'developer' agent) — the rework needs senior-level
+  // judgment, and the assignee determines the next dispatch. Pure board rule:
+  // if the current assignee is a junior and a senior exists, re-assign.
+  const row = db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id=?", issueId);
+  const assigneeRole = row?.assignee_id != null
+    ? db.get<{ role: string }>("SELECT role FROM users WHERE id=?", row.assignee_id)?.role
+    : undefined;
+  const senior = assigneeRole === "junior"
+    ? db.get<{ id: number }>("SELECT id FROM users WHERE role='developer' AND kind='agent' ORDER BY id LIMIT 1")
+    : undefined;
   const note = "## Review feedback (REQUEST_CHANGES — PR #" + prNumber + ")\n" +
-    (body && body.trim() ? body.trim() : "See the PR review comments.");
+    (body && body.trim() ? body.trim() : "See the PR review comments.") +
+    (senior ? "\n\nEscalated: junior-written work rejected — reassigned to the senior developer for rework." : "");
   // The rework note carries the LATEST feedback only: strip any prior feedback
   // section so repeated rework cycles never grow the description unbounded.
   const cur = db.get<{ description: string }>("SELECT description FROM issues WHERE id=?", issueId);
   const base = (cur?.description ?? "").replace(/## Review feedback \(REQUEST_CHANGES[^]*$/, "").trimEnd();
-  const r = db.run(
-    "UPDATE issues SET status='in_progress', claimed_by=NULL, claimed_at=NULL, description=?, updated_at=? WHERE id=? AND status='review'",
-    (base + "\n\n" + note).trim(), Date.now(), issueId,
-  );
+  const params: (string | number)[] = [];
+  let set = "status='in_progress', claimed_by=NULL, claimed_at=NULL";
+  if (senior) { set += ", assignee_id=?"; params.push(senior.id); }
+  set += ", description=?, updated_at=?";
+  params.push((base + "\n\n" + note).trim(), Date.now(), issueId);
+  const r = db.run("UPDATE issues SET " + set + " WHERE id=? AND status='review'", ...params);
   return Number(r.changes) > 0
-    ? "; issue #" + issueId + " returned to in_progress for rework (open PR #" + prNumber + ", changes requested)"
+    ? "; issue #" + issueId + " returned to in_progress for rework (open PR #" + prNumber + ", changes requested)" +
+      (senior ? "; reassigned to senior (junior-written work rejected)" : "")
     : "";
 }
 
