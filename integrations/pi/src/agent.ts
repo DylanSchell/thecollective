@@ -110,9 +110,17 @@ const scopedIssue = scopedIssueId
 // Role-aware instructions: coordination roles act ONLY through the Collective tools (file/track
 // issues, reply in threads, move an issue) — they never edit source. Execution roles keep the
 // implement-issue framing (edit files, commit, push, open a PR).
+// Scoped execution work (the dispatcher claimed THIS issue): keep the prompt
+// focused on the work — the inbox is coordination chatter the worker does not
+// need (it can list_messages if it wants context), and a full inbox serialized
+// into the instruction is pure context pollution. Unscoped runs (coordination
+// agents picking work, fallback path) keep the already-scoped inbox.
+const inboxText = scopedIssue && !coordinationOnly
+  ? ""
+  : "Inbox: " + JSON.stringify(inbox) + ". ";
 const instruction = scopedIssue
   ? "You are the " + session.role + " of The Collective. " +
-    "Run your standard work cycle now. Inbox: " + JSON.stringify(inbox) + ". " +
+    "Run your standard work cycle now. " + inboxText +
     "The orchestrator has claimed THIS issue for you (it is already in_progress on the board): " +
     JSON.stringify(scopedIssue) + ". " +
     (coordinationOnly
