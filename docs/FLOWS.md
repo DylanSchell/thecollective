@@ -68,7 +68,7 @@ flowchart TD
   subgraph S5["Review (archi worker)"]
     RVD{"review_pr verdict"}:::llm
     AP["PR formally APPROVED"]:::lane
-    RC["Issue (in_progress) +<br/>feedback note, same PR"]:::lane
+    RC["Issue (in_progress) +<br/>feedback note, same PR<br/>(junior-written → senior)"]:::lane
   end
 
   subgraph S6["Merge & ship"]
@@ -90,7 +90,7 @@ flowchart TD
   IMP -->|"open_pr(issueId): auto-advances to review + back-link — det"| RV
   RV -->|"review hold-off: unreviewed PR → archi review worker (oldest first) — det"| RVD
   RVD -->|"APPROVED: verdict is the approval gate — LLM:archi"| AP
-  RVD -->|"REQUEST_CHANGES: → in_progress + note, PR kept, no duplicate PR — det"| RC
+  RVD -->|"REQUEST_CHANGES: → in_progress + note, PR kept, no duplicate PR;<br/>junior-written work → senior — det"| RC
   RC -->|"rework dispatch: same issue, push to SAME branch — LLM:dev|junior"| IMP
   AP -->|"merge policy runs immediately + 60s sweep: open+approved+CI ok — det"| MG
   MG -->|"merge → routeMergedIssue — det"| DPL
@@ -116,8 +116,8 @@ flowchart TD
 | review → archi review worker | Dispatcher | `det` — review hold-off, oldest unreviewed PR first; already-approved PRs are never re-dispatched |
 | review → APPROVED | Archi | `LLM:archi` — verdict on the real code (only outcomes: APPROVED/REQUEST_CHANGES) |
 | APPROVED → merged → deploy\|done | merge policy | `det` — open + formally approved + CI not failing ⇒ merge; routed by board state (deployable project → deploy, else done). Runs immediately on APPROVED + re-checked every 60s |
-| APPROVED → rework (in_progress + note) | review_pr wrapper | `det` — REQUEST_CHANGES moves the issue back with the feedback note; assignee + open-PR kept |
-| rework → re-implementation | Dispatcher | `det` — re-dispatches the dev (in_progress first); dev pushes to the SAME PR (`open_pr` refuses duplicates) |
+| APPROVED → rework (in_progress + note) | review_pr wrapper | `det` — REQUEST_CHANGES moves the issue back with the feedback note; assignee + open-PR kept. **Junior escalation**: if the rejected work was junior-written, the assignee is deterministically switched to the senior developer (devon) |
+| rework → re-implementation | Dispatcher | `det` — re-dispatches the dev (in_progress first); dev pushes to the SAME PR (`open_pr` refuses duplicates). Junior-written rejections were escalated to senior at the verdict |
 | deploy → done | DevOpsBot | `LLM:devops` — ships via the runbook, then the deploy→done transition (gated to that single exit) |
 
 ## 2. Bug report → shipped
