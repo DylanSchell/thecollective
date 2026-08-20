@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectSession, removeSession, writeSession } from "./session.js";
@@ -359,8 +359,32 @@ const heartbeat = setInterval(() => {
 }, 45_000);
 heartbeat.unref();
 
+// Deterministic hung-generation recovery (not a wall-clock cap): a run that
+// makes NO pi session progress for PI_STALL_MS is hung — the model endpoint
+// stopped responding mid-turn (observed: a deepseek generation stuck 2h while
+// the scheduler awaits the pi child, starving archi and every other agent).
+// pi appends a session event per model response / tool call / tool result, so
+// the session file mtime IS the run's progress. Any run still producing events
+// is never touched; only a silent pi process is ended — SIGTERM goes through
+// the close handler, which exports the trace and ends the session cleanly.
+// PI_STALL_MS=0 disables (default 10 minutes).
+const STALL_MS = Number(process.env.PI_STALL_MS || 10 * 60_000);
+const stallMonitor = STALL_MS > 0
+  ? setInterval(() => {
+      try {
+        const mtime = statSync(sessionFile).mtimeMs;
+        if (Date.now() - mtime > STALL_MS) {
+          console.warn("[bridge] no pi progress for " + Math.round(STALL_MS / 1000) + "s — hung generation, ending run");
+          pi.kill("SIGTERM");
+        }
+      } catch { /* session file gone — nothing to monitor */ }
+    }, 60_000)
+  : null;
+stallMonitor?.unref();
+
 async function cleanup() {
   clearInterval(heartbeat);
+  if (stallMonitor) clearInterval(stallMonitor);
   removeSession(sessionFile);
   // End the Collective session and WAIT for it (bounded) so a failed worker
   // cannot leave a zombie 'active' row that blocks the per-identity gate

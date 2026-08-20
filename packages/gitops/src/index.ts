@@ -249,7 +249,10 @@ export class GitWorkspace {
 
 /** Resolve the git repository root by walking up from a starting directory. */
 export function resolveRepoRoot(start: string = process.cwd()): string {
-  return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: start }).toString().trim();
+  // stdio piped so a missing .git (e.g. the API container, which has no repo)
+  // doesn't spam the parent's console with git's "fatal: not a git repository"
+  // on every failed resolution — the caller catches the throw and falls back.
+  return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: start, stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
 }
 
 /**
