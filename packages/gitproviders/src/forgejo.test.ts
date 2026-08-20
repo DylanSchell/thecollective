@@ -28,6 +28,15 @@ describe("ForgejoProvider PR methods", () => {
   beforeEach(() => requestMock.mockReset());
   const p = new ForgejoProvider({ kind: "forgejo", token: "tok", baseUrl: "http://g" });
 
+  it("reviewPr sends a non-empty body (Forgejo rejects empty review bodies)", async () => {
+    requestMock.mockResolvedValue({ id: 5, state: "APPROVED", user: { login: "archi" } });
+    await p.reviewPr("o", "r", 7, "APPROVED");
+    const call = requestMock.mock.calls[0];
+    const parsed = JSON.parse((call[2] as any).body);
+    expect(parsed.event).toBe("APPROVED");
+    expect(parsed.body.trim().length).toBeGreaterThan(0);
+  });
+
   it("mergePr posts the merge and returns the merged PR", async () => {
     requestMock.mockResolvedValueOnce({});
     requestMock.mockResolvedValueOnce({ number: 7, title: "feat", html_url: "http://g/pr/7", state: "merged", head: { ref: "f", sha: "abc" }, base: { ref: "main" } });

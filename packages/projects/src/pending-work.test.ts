@@ -146,6 +146,12 @@ describe("getPendingWork role-matched queue", () => {
     expect(review[0].hint).toContain("PR #77 (dylan/thecollective)");
     expect(review[0].hint).toContain("issueId " + review[0].id);
     expect(review[0].hint.toLowerCase()).toContain("auto-routes");
+    // The hint embeds the EXACT tool invocation so the model never describes
+    // the call in prose instead of executing it (observed: archi wrote
+    // {"name":"review_pr",...} as text and never submitted the review).
+    expect(review[0].hint).toContain('<invoke name="review_pr">');
+    expect(review[0].hint).toContain('<parameter name="prNumber">77</parameter>');
+    expect(review[0].hint).toContain('<parameter name="issueId">' + review[0].id + "</parameter>");
   });
   it("architect sees review-status issues ahead of spec work", () => {
     db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-review','','review','high',1,1)");

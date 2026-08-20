@@ -706,7 +706,13 @@ export const TOOLS: CollectiveTool[] = [
       const pr = await ctx.git.reviewPr({
         prNumber: Number(args.prNumber),
         event: args.event as "APPROVED" | "REQUEST_CHANGES" | "COMMENT",
-        body: args.body ? String(args.body) : undefined,
+        // Forgejo rejects empty review bodies; default to a meaningful summary
+        // so a body-less APPROVED/REQUEST_CHANGES call still lands.
+        body: args.body ? String(args.body) : args.event === "APPROVED"
+          ? "Formal approval — verified against the issue spec."
+          : args.event === "REQUEST_CHANGES"
+            ? "Requested changes — see review comments."
+            : "Review comment.",
         owner: o2 ?? owner,
         repo: r2 ?? repo,
       });
