@@ -37,6 +37,13 @@ function err(e: unknown): string {
   return `ERROR: ${e instanceof Error ? e.message : String(e)}`;
 }
 
+// Roles that never implement: assignment of implementation work (todo / in_progress
+// lanes) to them is refused (deterministic wrong-role guard). A mis-assignment
+// deadlocks the item — the dispatcher only claims execution identities (work: 0
+// for these roles) and their queues never surface assigned issues — so issues
+// would strand indefinitely (observed: manager assigned games + bug fixes to archi).
+const NON_IMPL_ROLES = new Set<Role>(["architect", "support", "release", "manager", "team-lead"]);
+
 export const TOOLS: CollectiveTool[] = [
   {
     name: "list_ideas",
@@ -153,7 +160,7 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "create_issue",
-    description: "Create a new issue/task (optionally on a project).",
+    description: "Create a new issue/task (optionally on a project). Pass ideaId when the issue implements an idea — the idea is then consumed (marked seeded), same semantics as createProject(ideaId).",
     inputSchema: {
       type: "object",
       properties: {
@@ -161,12 +168,19 @@ export const TOOLS: CollectiveTool[] = [
         title: { type: "string", description: "Issue title" },
         description: { type: "string", description: "Issue description / acceptance criteria" },
         priority: { type: "string", enum: ["low", "medium", "high", "urgent"], description: "Priority (optional, default medium)" },
+        ideaId: { type: "number", description: "Idea this issue implements — consumes it (marked seeded) so it stops lingering in idea queues (optional)" },
       },
       required: ["title"],
       additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "issues.create");
+      // Converting an idea into an implementation issue must consume the idea
+      // (mark seeded) — otherwise it stays 'open' forever and pollutes the idea
+      // queues of both the manager and the architect every cycle.
+      if (args.ideaId) {
+        ctx.db.run("UPDATE ideas SET status = 'seeded' WHERE id = ? AND status = 'open'", Number(args.ideaId));
+      }
       return text(issues.createIssue(ctx.db, {
         projectId: args.projectId ? Number(args.projectId) : undefined,
         title: String(args.title),
@@ -252,7 +266,7 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "assign_issue",
-    description: "Assign an issue to a developer by user id.",
+    description: "Assign an issue to a user by id. Implementation work (todo / in_progress) can only be assigned to execution roles (developer, junior, devops, marketing, documentation) — assigning it to architect/support/release/manager is refused (they never implement).",
     inputSchema: {
       type: "object",
       properties: {
@@ -264,7 +278,20 @@ export const TOOLS: CollectiveTool[] = [
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "issues.assign");
-      return text(issues.assignIssue(ctx.db, Number(args.issueId), Number(args.assigneeId)) ?? "not found");
+      const id = Number(args.issueId);
+      const aid = Number(args.assigneeId);
+      // Deterministic wrong-role guard: refuse assigning implementation lanes to
+      // coordination-only roles so items can never strand in the archi-deadlock
+      // (dispatcher work:0 + neither the manager's nor archi's queue surfaces it).
+      const issue = ctx.db.get("SELECT id, status FROM issues WHERE id = ?", id) as { id: number; status: string } | undefined;
+      if (issue && (issue.status === "todo" || issue.status === "in_progress")) {
+        const u = ctx.db.get("SELECT id, role FROM users WHERE id = ?", aid) as { id: number; role: string } | undefined;
+        if (u && NON_IMPL_ROLES.has(u.role as Role)) {
+          return text("refused: issue #" + issue.id + " is implementation work (status " + issue.status + ") and cannot be assigned to " + u.role +
+            ". Assign to devon (3) or junior (8) instead — the architect reviews/specs, support files/tracks, release coordinates, and the manager coordinates; none of them implement.");
+        }
+      }
+      return text(issues.assignIssue(ctx.db, id, aid) ?? "not found");
     },
   },
   {
