@@ -74,7 +74,14 @@ export function latestSessionFile(sessionsDir: string, sessionId: string): strin
   const matches = files
     .filter((f) => f.endsWith("_" + sessionId + ".jsonl"))
     .map((f) => join(sessionsDir, f))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+    // mtime desc, tie-broken by filename desc (session file names embed ISO
+    // timestamps, so the lexical order is chronological). Without the tie-
+    // break, equal mtimes on coarse-granularity filesystems (Linux
+    // containers) pick the wrong file non-deterministically.
+    .sort((a, b) => {
+      const byMtime = statSync(b).mtimeMs - statSync(a).mtimeMs;
+      return byMtime !== 0 ? byMtime : b.localeCompare(a);
+    });
   return matches[0];
 }
 

@@ -96,3 +96,5 @@ Any agent may file issues about the platform itself. They flow through F1 and th
 4. **Merges are fully deterministic** (open + formally approved + CI not failing): `review_pr` APPROVED triggers the merge immediately; the API sweep re-checks every 60s (and on every dispatch poll) with the operator token, so a reviewer token that cannot merge or a CI still running only delays by one tick. There is no merge tool in any agent's surface. The merged-PR reconciliation sweep backstops PRs merged by other means.
 5. **Release role** is defined but the release flows are the least exercised surface.
 6. **Operator interventions** are still the backstop for anything the deterministic sweeps cannot classify (documented each time they occur).
+
+probe2: fresh dispatch after runner restart
