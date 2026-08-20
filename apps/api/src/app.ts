@@ -763,11 +763,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // repo of the FIRST dispatchable item (from its project) so the dispatcher can
   // launch the worker into the right workspace. Falls back to a static per-identity
   // repo map in the dispatcher when no item has a project repo.
-  async function dispatchableWork(identityEmail: string, role: string): Promise<{ work: number; repo: string | null; issueId: number | null; reviewPr: number | null }> {
+  async function dispatchableWork(identityEmail: string, role: string): Promise<{ work: number; repo: string | null; issueId: number | null; reviewPr: number | null; reworkPr: number | null }> {
     const user = db.get<{ id: number }>("SELECT id FROM users WHERE email = ?", identityEmail);
-    if (!user) return { work: 0, repo: null, issueId: null, reviewPr: null };
-    const candidate = (sql: string, ...params: (string | number)[]): { id: number; git_repo: string | null } | null =>
-      db.get<{ id: number; git_repo: string | null }>(sql, ...params) ?? null;
+    if (!user) return { work: 0, repo: null, issueId: null, reviewPr: null, reworkPr: null };
+    const candidate = (sql: string, ...params: (string | number)[]): { id: number; git_repo: string | null; pr_number?: number | null } | null =>
+      db.get<{ id: number; git_repo: string | null; pr_number?: number | null }>(sql, ...params) ?? null;
     switch (role) {
       // Architect is BOTH a scheduler-driven spec/idea role AND the reviewer of
       // the review lane. Reviews are dispatched like implementation work: the
@@ -812,7 +812,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         // = ownership, so it can only be this persona's), else the highest-
         // priority todo. Pure SQL — no LLM judgment.
         const c = candidate(
-          "SELECT i.id, p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.assignee_id = ? AND i.status IN ('todo','in_progress') AND p.git_repo IS NOT NULL " +
+          "SELECT i.id, p.git_repo, i.pr_number FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.assignee_id = ? AND i.status IN ('todo','in_progress') AND p.git_repo IS NOT NULL " +
             "AND (i.spec IS NOT NULL AND i.spec != '') " +
             "ORDER BY CASE i.status WHEN 'in_progress' THEN 0 ELSE 1 END, CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
           user.id,
@@ -823,6 +823,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           repo: c?.git_repo ?? null,
           issueId: c?.id ?? null,
           reviewPr: null,
+          // in_progress continuation with a PR back-link = REWORK: the worker must
+          // check out the PR's existing feature branch and push fixes there, never
+          // open a new PR (open_pr refuses while the back-linked PR is open).
+          reworkPr: c?.pr_number ?? null,
         };
       }
       case "devops":

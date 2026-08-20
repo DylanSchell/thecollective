@@ -231,6 +231,17 @@ export const TOOLS: CollectiveTool[] = [
       if (!issues.canEditStatus(ctx.db, iid, status)) {
         return text({ error: "deploy is a deterministic lane: only a verified merge may move an issue to deploy, and merged deploy items stay owned by devops until shipped" });
       }
+      // The review lane requires a PR back-link (deterministic invariant): it is
+      // entered ONLY by open_pr (which records pr_number) or the rework re-entry
+      // sweep. A manual move to review without a back-link creates a PR-less
+      // ghost that can never be reviewed and is swept back to todo — the model
+      // must use open_pr to hand work to the architect.
+      if (status === "review") {
+        const hasPr = ctx.db.get<{ pr_number: number | null }>("SELECT pr_number FROM issues WHERE id = ?", iid);
+        if (!hasPr?.pr_number) {
+          return text({ error: "review requires an open PR back-link — open_pr records it; a manual move to review without a PR cannot be reviewed" });
+        }
+      }
       return text(issues.updateIssueStatus(ctx.db, iid, status) ?? "not found");
     },
   },
@@ -401,28 +412,32 @@ export const TOOLS: CollectiveTool[] = [
       if (!owner || !repo) {
         return 'ERROR: could not determine repo owner/name — pass repo="owner/name" (or issueId=<N>); this run has no claimed in_progress issue with a project repo.';
       }
-      // Duplicate-PR guard (deterministic): if the issue already has an OPEN PR
-      // back-link, a new PR must not be created — the change is a rework of that
-      // PR (REQUEST_CHANGES returns the issue to in_progress with the back-link
-      // intact). Calling open_pr IS the deterministic rework-completion signal:
-      // re-advance the issue to review (same PR, claim cleared) so archi can
-      // re-review the pushed fixes. Without this re-entry the rework could never
-      // leave in_progress (the session-end advance was removed).
+      // Duplicate-PR guard (deterministic): never create a PR for an issue that
+      // already has PR lifecycle on the git host. The board's review lane exists
+      // for PRs awaiting the architect; it is entered ONLY by open_pr (which
+      // records the pr_number back-link) or the rework re-entry sweep. A rework
+      // ALREADY has an open PR — open_pr must refuse; the dev pushes fixes to
+      // the existing feature branch and the git-truth sweep re-enters review
+      // when the PR head changes from the reviewed baseline. Query the git host,
+      // not just the DB: an AGit-created orphan never wrote a back-link, but the
+      // DB back-link is the board's truth, so an issue WITHOUT one may create a
+      // fresh PR (the pre-push hook blocks refs/for pushes, keeping AGit orphans
+      // from ever existing again).
       if (args.issueId !== undefined) {
-        const dup = ctx.db.get<{ pr_number: number | null; pr_repo: string | null }>(
-          "SELECT pr_number, pr_repo FROM issues WHERE id = ? AND status IN ('todo','in_progress')", Number(args.issueId),
+        const iid = Number(args.issueId);
+        const row = ctx.db.get<{ pr_number: number | null; pr_repo: string | null }>(
+          "SELECT pr_number, pr_repo FROM issues WHERE id = ?", iid,
         );
-        if (dup?.pr_number && dup.pr_repo) {
-          const [dOwner, dRepo] = dup.pr_repo.split("/", 2);
+        if (row?.pr_number && row.pr_repo) {
+          const [o, r] = row.pr_repo.split("/", 2);
           try {
-            const existing = dOwner && dRepo ? await ctx.git.getPr({ owner: dOwner, repo: dRepo, prNumber: dup.pr_number }) : null;
+            const existing = o && r ? await ctx.git.getPr({ owner: o, repo: r, prNumber: row.pr_number }) : null;
             if (existing && existing.merged !== true && existing.state === "open") {
-              const iid = Number(args.issueId);
-              issues.updateIssueStatus(ctx.db, iid, "review");
-              ctx.db.run("UPDATE issues SET claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=?", Date.now(), iid);
-              return "Rework complete — issue #" + iid + " returned to review (PR #" + dup.pr_number + " still open). Do NOT create a new PR.";
+              return "Cannot open a new PR for issue #" + iid + ": it already has open PR #" + row.pr_number +
+                " (" + existing.url + "). This is a REWORK — push your fixes to the existing feature branch" +
+                " (the board re-enters review when the PR head changes). Do NOT call open_pr again.";
             }
-          } catch { /* git lookup failed — allow open_pr (never block a legit first PR on a transient) */ }
+          } catch { /* git lookup failed — never block a legit first PR on a transient */ }
         }
       }
       const pr = await ctx.git.openPr({

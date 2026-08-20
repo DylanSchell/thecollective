@@ -357,18 +357,43 @@ describe("deterministic pr_number back-link + merge resolution", () => {
     expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("review");
   });
 
-  it("open_pr on a rework re-enters review deterministically (same PR, no duplicate)", async () => {
+  it("open_pr REFUSES on a rework (an open back-linked PR already exists) — the sweep re-enters review", async () => {
     const { db, issue } = seed({ status: "in_progress" }); // seed() sets the pr_number=42 back-link
-    const git = { ...fakeGit, getPr: async () => ({ number: 42, state: "open", merged: false, title: "PR", url: "u", head: "feat/x", base: "main" }) };
+    const git = { ...fakeGit, getPr: async () => ({ number: 42, state: "open", merged: false, title: "PR", url: "http://p/42", head: "feat/x", base: "main" }) };
     const out = await callTool("open_pr", { head: "feat/rework", title: "PR", issueId: issue.id }, { db, actorId: 1, actorRole: "developer" as const, git: git as any });
-    expect(out).toMatch(/returned to review \(PR #42 still open\)/);
-    expect(out).toMatch(/do NOT create a new PR/i);
-    // the issue is back in the review lane with the SAME PR back-link + claim cleared
+    expect(out).toMatch(/Cannot open a new PR for issue #/);
+    expect(out).toMatch(/already has open PR #42/);
+    expect(out).toMatch(/REWORK/);
+    // the back-link is untouched and the issue stays in_progress (truthful) —
+    // the git-truth sweep re-enters review when the PR head changes
     const row = db.get<{ status: string; pr_number: number; claimed_by: string | null }>(
-      "SELECT status, pr_number, claimed_by FROM issues WHERE id=?", issue.id)!;
-    expect(row.status).toBe("review");
+      "SELECT status, pr_number, claimed_by FROM issues WHERE id = ?", issue.id,
+    )!;
+    expect(row.status).toBe("in_progress");
     expect(row.pr_number).toBe(42);
-    expect(row.claimed_by).toBeNull();
+  });
+
+  it("open_pr with a CLOSED/merged back-linked PR allows a fresh PR (new lifecycle)", async () => {
+    const { db, issue } = seed({ status: "in_progress" });
+    const git = { ...fakeGit, getPr: async () => ({ number: 42, state: "closed", merged: true, title: "PR", url: "u", head: "feat/x", base: "main" }) };
+    let opened = false;
+    const ctx = { db, actorId: 1, actorRole: "developer" as const, git: { ...git, openPr: async (a: any) => { opened = true; return { number: 43, state: "open", merged: false, title: "PR", url: "u", head: a.head }; } } as any };
+    await callTool("open_pr", { head: "feat/v2", title: "PR", issueId: issue.id }, ctx);
+    expect(opened).toBe(true);
+  });
+
+  it("update_issue_status refuses moving an issue to review WITHOUT a PR back-link (no PR-less ghosts)", async () => {
+    const { db } = seed();
+    const issue = createIssue(db, { title: "no pr yet" }); // status todo, pr_number NULL
+    const devCtx = { db, actorId: 1, actorRole: "developer" as const };
+    const out = await callTool("update_issue_status", { issueId: issue.id, status: "review" }, devCtx);
+    expect(out).toMatch(/review requires an open PR back-link/);
+    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("todo");
+    // with a back-link recorded it is allowed
+    db.run("UPDATE issues SET pr_number=9, pr_repo='dylan/thecollective' WHERE id=?", issue.id);
+    const ok = await callTool("update_issue_status", { issueId: issue.id, status: "review" }, devCtx);
+    expect(ok).toMatch(/review/);
+    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("review");
   });
 
   it("open_pr records pr_number + pr_repo and advances to review", async () => {
