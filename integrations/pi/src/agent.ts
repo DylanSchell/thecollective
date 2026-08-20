@@ -189,13 +189,8 @@ const instruction = reviewPr && scopedIssue
       : "") +
     "Issue spec under review: " + JSON.stringify(scopedIssue) + "\n" +
     "Your ONLY task is the formal review, and the ONLY possible outcome is a review comment. " +
-    "Invoke review_pr EXACTLY as a tool call when your decision is made:\n" +
-    "<invoke name=\"review_pr\"><parameter name=\"prNumber\">" + reviewPr + "</parameter>" +
-    "<parameter name=\"issueId\">" + scopedIssue.id + "</parameter>" +
-    "<parameter name=\"event\">APPROVED</parameter></invoke> — with event APPROVED if the change satisfies the spec, " +
-    "or REQUEST_CHANGES (and describe exactly what must change). " +
-    "Do NOT edit files, commit, push, merge, or take any other board action — no list_* calls beyond what the review needs. " +
-    "A chat message is not a review; the review_pr tool call IS the review."
+    "When your decision is made, call the review_pr tool EXACTLY ONCE with prNumber=" + reviewPr + ", issueId=" + scopedIssue.id + ", and event APPROVED if the change satisfies the spec, or event REQUEST_CHANGES (and describe exactly what must change in the comment). " +
+    "Do NOT echo or paste any tool-call markup into your reply — the review_pr tool call IS the review; a chat message is not a review."
   : scopedIssue
   ? "You are the " + session.role + " of The Collective. " +
     "Run your standard work cycle now. " + inboxText +
