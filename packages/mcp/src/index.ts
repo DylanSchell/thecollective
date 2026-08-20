@@ -42,7 +42,10 @@ function err(e: unknown): string {
 // deadlocks the item — the dispatcher only claims execution identities (work: 0
 // for these roles) and their queues never surface assigned issues — so issues
 // would strand indefinitely (observed: manager assigned games + bug fixes to archi).
-const NON_IMPL_ROLES = new Set<Role>(["architect", "support", "release", "manager", "team-lead"]);
+// devops is included: the devops dispatch lane only covers deploy/in_progress/
+// review — a todo implementation issue assigned to devops would NEVER be
+// dispatched (observed: #78 space-invaders feature stranded on DevOpsBot).
+const NON_IMPL_ROLES = new Set<Role>(["architect", "support", "release", "manager", "team-lead", "devops"]);
 
 export const TOOLS: CollectiveTool[] = [
   {
