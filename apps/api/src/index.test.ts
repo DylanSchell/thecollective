@@ -35,6 +35,37 @@ const req = (app: any, path: string, opts: { method?: string; token?: string; bo
 };
 
 describe("harness standard cycle (integration)", () => {
+  it("agent inbox is scoped: no self-messages, humans always, agents only on mention", async () => {
+    const { db, devon, channelId } = seedDb();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "ManagerBot", "managerbot@thecollective.com", "manager", "agent", Date.now());
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "Archi", "archi@thecollective.com", "architect", "agent", Date.now());
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "Ada", "ada@thecollective.com", "manager", "human", Date.now());
+    const mbot = db.get<{ id: number }>("SELECT id FROM users WHERE email='managerbot@thecollective.com'")!.id;
+    const archi = db.get<{ id: number }>("SELECT id FROM users WHERE email='archi@thecollective.com'")!.id;
+    const ada = db.get<{ id: number }>("SELECT id FROM users WHERE email='ada@thecollective.com'")!.id;
+    const t = Date.now();
+    // manager's own report — must NOT appear
+    db.run("INSERT INTO messages (channel_id, author_id, body, created_at) VALUES (?,?,?,?)", channelId, mbot, "**Manager cycle complete.** nothing", t + 100);
+    // agent mention of the manager — must appear
+    db.run("INSERT INTO messages (channel_id, author_id, body, created_at) VALUES (?,?,?,?)", channelId, archi, "@ManagerBot — please review PR #15", t + 200);
+    // human message — must appear
+    db.run("INSERT INTO messages (channel_id, author_id, body, created_at) VALUES (?,?,?,?)", channelId, ada, "new feature request", t + 300);
+    // agent message without mention — must NOT appear
+    db.run("INSERT INTO messages (channel_id, author_id, body, created_at) VALUES (?,?,?,?)", channelId, devon, "committed something", t + 400);
+    // thread reply — must NOT appear (top-level only)
+    const root = db.run("INSERT INTO messages (channel_id, author_id, body, created_at) VALUES (?,?,?,?)", channelId, archi, "@ManagerBot thread start", t + 500).lastInsertRowid;
+    db.run("INSERT INTO messages (channel_id, author_id, body, created_at, thread_root_id) VALUES (?,?,?,?,?)", channelId, ada, "reply in thread", t + 600, root);
+    db.run("INSERT INTO sessions (identity, role, token, status, started_at, last_seen_at) VALUES ('managerbot@thecollective.com','manager','mbot-tok','active',?,?)", Date.now(), Date.now());
+    const { app } = createApp(db);
+    const res = await (await req(app, "/api/agent/inbox", { token: "mbot-tok" })).json();
+    const bodies = (res as any[]).map((m) => m.body);
+    expect(bodies.some((b) => b.includes("cycle complete"))).toBe(false);
+    expect(bodies.some((b) => b.includes("please review PR #15"))).toBe(true);
+    expect(bodies.some((b) => b.includes("new feature request"))).toBe(true);
+    expect(bodies.some((b) => b.includes("committed something"))).toBe(false);
+    expect(bodies.some((b) => b.includes("reply in thread"))).toBe(false);
+  });
+
   it("connect -> read work -> act via tool -> shutdown", async () => {
     const { db } = seedDb();
     const { app } = createApp(db);
