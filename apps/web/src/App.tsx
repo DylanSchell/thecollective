@@ -13,6 +13,16 @@ const FEATURE_REQUEST_PATHS = new Set(["/feature-request", "/request"]);
 
 const MENTION_RE = /(@[A-Za-z][A-Za-z0-9_.-]*)/g;
 
+// Pathname routing for the top-level pages (the SPA fallback serves index.html
+// for these paths): the active tab derives from the URL, so a refresh lands on
+// the same page and browser back/forward work. "/" defaults to the Board.
+const VIEW_PATHS = ["board", "dashboard", "chat", "settings", "releases"] as const;
+type View = (typeof VIEW_PATHS)[number];
+function viewFromPath(p: string): View {
+  const seg = p.split("/")[1] ?? "";
+  return (VIEW_PATHS as readonly string[]).includes(seg) ? (seg as View) : "board";
+}
+
 function renderBody(body: string) {
   return body.split(MENTION_RE).map((part, idx) =>
     part.startsWith("@")
@@ -31,9 +41,9 @@ export function App() {
   const [ideaTitle, setIdeaTitle] = useState("");
   const [ideaDesc, setIdeaDesc] = useState("");
   const [board, setBoard] = useState<BoardDto | null>(null);
-  const [view, setView] = useState<"chat" | "board" | "dashboard" | "settings" | "releases">("dashboard");
+  const [view, setView] = useState<View>(() => viewFromPath(window.location.pathname));
   const [path, setPath] = useState<string>(window.location.pathname);
-  const navigate = (to: string) => { window.history.pushState({}, "", to); setPath(to); };
+  const navigate = (to: string) => { window.history.pushState({}, "", to); setPath(to); setView(viewFromPath(to)); };
   const [unread, setUnread] = useState<Record<number, number>>({});
   const [mentionUnread, setMentionUnread] = useState(false);
 
@@ -43,7 +53,7 @@ export function App() {
   });
 
   useEffect(() => {
-    const onPop = () => setPath(window.location.pathname);
+    const onPop = () => { const p = window.location.pathname; setPath(p); setView(viewFromPath(p)); };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -104,18 +114,18 @@ export function App() {
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh", fontFamily: "system-ui, sans-serif" }}>
       <nav style={{ display: "flex", gap: 8, padding: "8px 12px", borderBottom: "1px solid #ddd", background: "#fff", flexShrink: 0, alignItems: "center" }}>
-        <button onClick={() => setView("chat")} style={tabStyle(view === "chat")}>Chat</button>
-        <button onClick={() => setView("board")} style={tabStyle(view === "board")}>Board</button>
-        <button onClick={() => setView("dashboard")} style={tabStyle(view === "dashboard")}>Dashboard</button>
-        <button onClick={() => setView("settings")} style={tabStyle(view === "settings")}>Settings</button>
-        <button onClick={() => setView("releases")} style={tabStyle(view === "releases")}>Releases</button>
+        <button onClick={() => navigate("/chat")} style={tabStyle(view === "chat")}>Chat</button>
+        <button onClick={() => navigate("/board")} style={tabStyle(view === "board")}>Board</button>
+        <button onClick={() => navigate("/dashboard")} style={tabStyle(view === "dashboard")}>Dashboard</button>
+        <button onClick={() => navigate("/settings")} style={tabStyle(view === "settings")}>Settings</button>
+        <button onClick={() => navigate("/releases")} style={tabStyle(view === "releases")}>Releases</button>
         <button onClick={() => navigate("/feature-request")} title="Public feature request form" style={{ ...tabStyle(false), background: "#4f46e5", color: "#fff", borderColor: "#4f46e5" }}>Request a feature</button>
         <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12 }}>
           {(() => {
             const total = Object.values(unread).reduce((a, b) => a + b, 0);
             if (total === 0) return null;
             return (
-              <button onClick={() => { setUnread({}); setMentionUnread(false); channels.forEach((c) => localStorage.setItem("collective.seen." + c.id, String(Date.now()))); setView("chat"); }}
+              <button onClick={() => { setUnread({}); setMentionUnread(false); channels.forEach((c) => localStorage.setItem("collective.seen." + c.id, String(Date.now()))); navigate("/chat"); }}
                 title="Unread messages" style={{ position: "relative", border: "none", background: "none", cursor: "pointer", fontSize: 16 }}>
                 🔔
                 <span style={{ position: "absolute", top: -6, right: -10, background: mentionUnread ? "#dc2626" : "#4f46e5", color: "#fff", borderRadius: 999, fontSize: 10, padding: "1px 5px", fontWeight: 700 }}>{total}</span>
