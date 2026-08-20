@@ -369,6 +369,24 @@ describe("harness standard cycle (integration)", () => {
     db.run("UPDATE issues SET status='review', pr_number=99, pr_repo='dylan/thecollective', updated_at=? WHERE id=?", Date.now() - 11 * 60_000, real.id);
     const res = await (await req(app, "/api/dispatch/pending")).json();
     expect(res.reviewBacklog).toBe(1);
+    // the dispatcher's per-endpoint launch gate respects the global active cap
+    expect(res.maxActive).toBe(2);
+  });
+
+  it("dispatch/pending reports each worker's resolved endpoint for the per-endpoint launch gate", async () => {
+    const { db } = seedDb();
+    const now = Date.now();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "JuniorBot", "juniorbot@thecollective.com", "junior", "agent", now);
+    db.run("INSERT INTO agent_config (role, provider, model, base_url, enabled, updated_at) VALUES (?,?,?,?,?,?)",
+      "junior", "llama-swap", "qwen36-35b", "http://mac-mini-desktop.local:8080", 1, now);
+    const { app } = createApp(db);
+    const res = await (await req(app, "/api/dispatch/pending")).json();
+    const junior = res.pending.find((p) => p.identity === "juniorbot@thecollective.com");
+    expect(junior.endpoint).toBe("http://mac-mini-desktop.local:8080");
+    expect(junior.endpointBusy).toBe(false);
+    const devon = res.pending.find((p) => p.role === "developer");
+    expect(devon.endpoint).toBeTruthy(); // builtin llama-swap default
+    expect(devon.endpoint).not.toBe(junior.endpoint); // different endpoints -> can run in parallel
   });
 
   it("dispatch/pending does not count PR-less review ghosts in the backlog (they can never merge, must not freeze execution)", async () => {

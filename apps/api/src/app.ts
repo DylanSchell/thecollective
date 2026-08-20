@@ -1051,7 +1051,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const reviewBacklog = db.get<{ n: number }>(
       "SELECT COUNT(*) AS n FROM issues WHERE status = 'review' AND pr_number IS NOT NULL AND pr_repo IS NOT NULL",
     )?.n ?? 0;
-    return c.json({ reviewBacklog, pending: out });
+    return c.json({ reviewBacklog, maxActive: maxActiveAgents, pending: out });
   });
 
   // Deterministic claim: the dispatcher calls this immediately BEFORE launching a
