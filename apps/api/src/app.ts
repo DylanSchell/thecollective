@@ -802,6 +802,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           repo: dispatchable?.git_repo ?? null,
           issueId: dispatchable?.id ?? null,
           reviewPr: dispatchable?.pr_number ?? null,
+          reworkPr: null,
         };
       }
       case "developer":
@@ -842,6 +843,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           )?.git_repo ?? null,
           issueId: null,
           reviewPr: null,
+          reworkPr: null,
         };
       case "support":
         // Only unhandled reports count as dispatchable work: exclude the support
@@ -853,9 +855,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           repo: null,
           issueId: null,
           reviewPr: null,
+          reworkPr: null,
         };
       default:
-        return { work: 0, repo: null, issueId: null, reviewPr: null };
+        return { work: 0, repo: null, issueId: null, reviewPr: null, reworkPr: null };
     }
   }
 
@@ -890,7 +893,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         db.run("UPDATE issues SET status='review', claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=? AND status='in_progress'", Date.now(), it.id);
         console.log("[rework] issue " + it.id + " PR #" + it.pr_number + " head changed (" + it.reviewed_sha.slice(0, 7) + " -> " + pr.headSha.slice(0, 7) + ") — rework complete, re-entered review");
         // activity note (board truth): record WHY the lane moved (issue ref in the summary)
-        const ai = db.get<{ id: number }>("SELECT id FROM users WHERE email='admin@thecollective.com'");
+        const ai = db.get<{ id: number; email: string }>("SELECT id, email FROM users WHERE email='admin@thecollective.com'");
         logActivity(db, {
           actorId: ai?.id ?? 1, actorEmail: ai?.email ?? "admin@thecollective.com", action: "update_issue",
           summary: "Issue #" + it.id + " rework complete (PR #" + it.pr_number + " head updated after review) — re-entered review",

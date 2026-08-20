@@ -3,6 +3,7 @@ import type { Db, Issue, IssuePriority, IssueStatus } from "@collective/core";
 interface IssueRow {
   id: number; project_id: number | null; title: string; description: string;
   status: string; priority: string; assignee_id: number | null;
+  claimed_by: string | null;
   labels: string; due_date: number | null; position: number;
   release_id: number | null;
   spec: string | null; spec_rank: string | null;

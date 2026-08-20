@@ -387,10 +387,10 @@ describe("harness standard cycle (integration)", () => {
       "junior", "llama-swap", "qwen36-35b", "http://mac-mini-desktop.local:8080", 1, now);
     const { app } = createApp(db);
     const res = await (await req(app, "/api/dispatch/pending")).json();
-    const junior = res.pending.find((p) => p.identity === "juniorbot@thecollective.com");
+    const junior = res.pending.find((p: { identity: string }) => p.identity === "juniorbot@thecollective.com");
     expect(junior.endpoint).toBe("http://mac-mini-desktop.local:8080");
     expect(junior.endpointBusy).toBe(false);
-    const devon = res.pending.find((p) => p.role === "developer");
+    const devon = res.pending.find((p: { role: string }) => p.role === "developer");
     expect(devon.endpoint).toBeTruthy(); // builtin llama-swap default
     expect(devon.endpoint).not.toBe(junior.endpoint); // different endpoints -> can run in parallel
   });
