@@ -919,8 +919,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // that is no longer working (stale claim — session dead, no heartbeat) is moved
   // back to todo so it can be re-claimed. Runs on every dispatch poll.
   function recoverStuckClaims(now = Date.now()): void {
-    const claims = db.query<{ id: number; claimed_by: string; status: string }>(
-      "SELECT id, claimed_by, status FROM issues WHERE claimed_by IS NOT NULL AND status IN ('in_progress','review')",
+    const claims = db.query<{ id: number; claimed_by: string; status: string; pr_number: number | null }>(
+      "SELECT id, claimed_by, status, pr_number FROM issues WHERE claimed_by IS NOT NULL AND status IN ('in_progress','review')",
     );
     for (const cl of claims) {
       const persistedAlive = (db.get<{ last_seen_at: number | null }>(
@@ -934,6 +934,14 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       if (cl.status === "review") {
         db.run("UPDATE issues SET claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=? AND claimed_by=?", now, cl.id, cl.claimed_by);
         console.log("[recover] issue " + cl.id + " review claim by " + cl.claimed_by + " released (worker not alive) — re-dispatches");
+      } else if (cl.pr_number != null) {
+        // Rework (REQUEST_CHANGES returned the issue to in_progress with the PR
+        // back-link kept): keep the lane AND the (possibly escalated) assignee —
+        // just release the claim so the rework re-dispatches to the SAME PR.
+        // Returning it to todo would let the rank sweep undo a junior->senior
+        // escalation and the rework would start a fresh branch.
+        db.run("UPDATE issues SET claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=? AND claimed_by=?", now, cl.id, cl.claimed_by);
+        console.log("[recover] issue " + cl.id + " rework claim by " + cl.claimed_by + " released (worker not alive) — stays in_progress, re-dispatches to the same PR");
       } else {
         db.run("UPDATE issues SET status='todo', claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=?", now, cl.id);
         console.log("[recover] issue " + cl.id + " claimed by " + cl.claimed_by + " returned to todo (claim stale, persona not working)");
@@ -969,7 +977,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // junior→senior escalations keep their assignee by design).
   function enforceRankAssignments(now = Date.now()): void {
     for (const r of db.query<{ id: number; spec_rank: string }>(
-      "SELECT id, spec_rank FROM issues WHERE status='todo' AND spec_rank IN ('junior','senior')",
+      "SELECT id, spec_rank FROM issues WHERE status='todo' AND spec_rank IN ('junior','senior') AND pr_number IS NULL",
     )) {
       const before = db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id = ?", r.id)?.assignee_id ?? null;
       const after = issues.enforceRankAssignment(db, r.id);
