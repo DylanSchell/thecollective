@@ -102,9 +102,12 @@ services:
       GIT_HOST_KIND: ${GIT_HOST_KIND:-}
       GIT_HOST_BASE_URL: ${GIT_HOST_BASE_URL:-}
       GIT_HOST_DEFAULT_OWNER: ${GIT_HOST_DEFAULT_OWNER:-}
+      # per-run pi traces: HTML exports land in ~/.collective/traces on the host
+      COLLECTIVE_TRACES_DIR: /collective-traces
     volumes:
       - ${WORKSPACE_HOST_DIR:-./data/workspace}:/workspace
       - ${FORGEJO_TOKENS_HOST_FILE:-~/.collective/forgejo-agent-tokens.json}:/run/secrets/forgejo-tokens.json:ro
+      - ${COLLECTIVE_TRACES_HOST_DIR:-~/.collective/traces}:/collective-traces
     # no ports; no docker socket
 
   devops-worker:
@@ -133,11 +136,14 @@ services:
       DOCKER_HOST: unix:///var/run/docker-host.sock
       # deploy checkout of the collective's own repo (self-redeploy runbook)
       COLLECTIVE_DEPLOY_DIR: /deploy/thecollective
+      # per-run pi traces: HTML exports land in ~/.collective/traces on the host
+      COLLECTIVE_TRACES_DIR: /collective-traces
     volumes:
       - ${WORKSPACE_HOST_DIR:-./data/workspace}:/workspace
       - ${FORGEJO_TOKENS_HOST_FILE:-~/.collective/forgejo-agent-tokens.json}:/run/secrets/forgejo-tokens.json:ro
       - /var/run/docker.sock:/var/run/docker-host.sock
       - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy/thecollective:ro
+      - ${COLLECTIVE_TRACES_HOST_DIR:-~/.collective/traces}:/collective-traces
     # no ports
 
   # --- Execution-role dispatcher (spec 06 §5) ---------------------------
