@@ -795,11 +795,14 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         // = ownership, so it can only be this persona's), else the highest-
         // priority todo. Pure SQL — no LLM judgment.
         const c = candidate(
-          "SELECT i.id, p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.assignee_id = ? AND i.status IN ('todo','in_progress') AND p.git_repo IS NOT NULL ORDER BY CASE i.status WHEN 'in_progress' THEN 0 ELSE 1 END, CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
+          "SELECT i.id, p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.assignee_id = ? AND i.status IN ('todo','in_progress') AND p.git_repo IS NOT NULL " +
+            "AND (i.spec IS NOT NULL AND i.spec != '') " +
+            "ORDER BY CASE i.status WHEN 'in_progress' THEN 0 ELSE 1 END, CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
           user.id,
         );
         return {
-          work: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE assignee_id = ? AND status IN ('todo','in_progress')", user.id)?.n ?? 0,
+          // only spec'd items are dispatchable — a spec-less todo is the architect's spec work
+          work: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE assignee_id = ? AND status IN ('todo','in_progress') AND (spec IS NOT NULL AND spec != '')", user.id)?.n ?? 0,
           repo: c?.git_repo ?? null,
           issueId: c?.id ?? null,
           reviewPr: null,
@@ -946,11 +949,19 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const { identity, issueId } = c.req.valid("json");
     const user = db.get<{ id: number; email: string | null; role: string }>("SELECT id, email, role FROM users WHERE email = ? OR name = ?", identity, identity);
     if (!user) return c.json({ error: "unknown identity: " + identity }, 404);
-    const issue = db.get<{ id: number; assignee_id: number | null; status: string; claimed_by: string | null }>(
-      "SELECT id, assignee_id, status, claimed_by FROM issues WHERE id = ?", issueId,
+    const issue = db.get<{ id: number; assignee_id: number | null; status: string; claimed_by: string | null; spec: string | null }>(
+      "SELECT id, assignee_id, status, claimed_by, spec FROM issues WHERE id = ?", issueId,
     );
     if (!issue) return c.json({ error: "issue not found" }, 404);
     if (issue.assignee_id !== user.id) return c.json({ error: "not assigned to this identity" }, 409);
+    // Spec gate (deterministic): an issue WITHOUT a spec cannot move to
+    // in_progress — the architect must write one first (its one-item spec
+    // cycles). The dispatcher's candidate query already filters spec-less
+    // items; this is the hard backstop so nothing enters in_progress without a
+    // spec, no matter how it got picked.
+    if (issue.status === "todo" && (issue.spec == null || issue.spec.trim() === "")) {
+      return c.json({ error: "issue " + issueId + " has no spec — the architect must write one (update_issue spec=..., specRank=junior|senior) before it can move to in_progress" }, 409);
+    }
     const now = Date.now();
     if (issue.status === "todo") {
       const nextPos = db.get<{ m: number | null }>("SELECT MAX(position) AS m FROM issues WHERE status='in_progress'")?.m ?? 0;

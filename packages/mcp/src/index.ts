@@ -243,6 +243,8 @@ export const TOOLS: CollectiveTool[] = [
         issueId: { type: "number", description: "Id of the issue to edit" },
         title: { type: "string", description: "New title (optional)" },
         description: { type: "string", description: "New full description (optional — replaces the whole description)" },
+        spec: { type: "string", description: "Spec written by the architect (optional). An issue WITHOUT a spec cannot move to in_progress — the architect must write one first (update_issue spec=..., specRank=junior|senior)." },
+        specRank: { type: "string", enum: ["junior", "senior"], description: "Architect's junior/senior classification of the implementation (optional)" },
         status: { type: "string", enum: ["todo", "in_progress", "review", "deploy", "done"], description: "Board column (optional)" },
         priority: { type: "string", enum: ["low", "medium", "high", "urgent"], description: "Priority (optional)" },
         assigneeId: { type: "number", description: "Assignee user id (optional)" },
@@ -260,6 +262,8 @@ export const TOOLS: CollectiveTool[] = [
       const out = issues.updateIssue(ctx.db, iid, {
         title: args.title !== undefined ? String(args.title) : undefined,
         description: args.description !== undefined ? String(args.description) : undefined,
+        spec: args.spec !== undefined ? String(args.spec) : undefined,
+        specRank: args.specRank !== undefined ? String(args.specRank) as "junior" | "senior" : undefined,
         status,
         priority: args.priority as any,
         assigneeId: args.assigneeId !== undefined ? Number(args.assigneeId) : undefined,

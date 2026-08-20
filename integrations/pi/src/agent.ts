@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectSession, removeSession, writeSession } from "./session.js";
@@ -17,7 +17,9 @@ const identity = process.env.IDENTITY ?? process.argv[2] ?? "bob@thecollective.c
 // Working directory for pi's local coding tools. Point this at a project workspace
 // (e.g. a clone of an external project repo) so the agent edits THAT repo, not the
 // collective's own source tree. Defaults to the current directory.
-const workspaceDir = process.env.WORKSPACE_DIR ?? process.cwd();
+const workspaceDir = process.env.WORKSPACE_DIR && existsSync(process.env.WORKSPACE_DIR)
+  ? process.env.WORKSPACE_DIR
+  : process.cwd();
 
 async function authed<T>(token: string, path: string): Promise<T> {
   const res = await fetch(BASE + path, { headers: { Authorization: "Bearer " + token } });
@@ -204,17 +206,22 @@ const instruction = reviewPr && scopedIssue
     workspaceHint
   : "You are the " + session.role + " of The Collective. " +
     "Run your standard work cycle now. " +
-    "Inbox: " + JSON.stringify(inbox) + ". " +
-    workSummaryText +
-    (coordinationOnly
-      ? " Pick the highest-priority open issue in scope and act on it ONLY through the Collective tools " +
-        "(list_issues, update_issue_status, update_issue, post_message, list_projects, list_board, list_ideas, " +
-        "etc.): file/track issues, reply in threads, move an issue, or post a coordination report. You are " +
-        "coordination-only — you never edit source files, write product code, or make deployments. If work needs " +
-        "implementation, ensure it is assigned to an execution role. Then summarize what you did."
-      : " Pick the highest-priority open issue in scope and IMPLEMENT it hands-on in the workspace (edit files, " +
-        "commit, push, open a PR). If nothing can be implemented, take a useful coordination action " +
-        "(post a report, move an issue). Then summarize what you did.") +
+    (work.length === 1
+      // ONE deterministic work item per cycle — the agent never decides what to
+      // work on, and the inbox stays out (task-at-hand information only).
+      ? "You have been assigned exactly ONE work item this cycle — do exactly this and nothing else:\n  " +
+        ((work[0] as { hint?: string } | undefined)?.hint ?? "")
+      : "Inbox: " + inboxDigest(inbox) + ". " +
+        workSummaryText +
+        (coordinationOnly
+          ? " Pick the highest-priority open issue in scope and act on it ONLY through the Collective tools " +
+            "(list_issues, update_issue_status, update_issue, post_message, list_projects, list_board, list_ideas, " +
+            "etc.): file/track issues, reply in threads, move an issue, or post a coordination report. You are " +
+            "coordination-only — you never edit source files, write product code, or make deployments. If work needs " +
+            "implementation, ensure it is assigned to an execution role. Then summarize what you did."
+          : " Pick the highest-priority open issue in scope and IMPLEMENT it hands-on in the workspace (edit files, " +
+            "commit, push, open a PR). If nothing can be implemented, take a useful coordination action " +
+            "(post a report, move an issue). Then summarize what you did.")) +
     workspaceHint;
 
 // NOTE: do not override PI_CODING_AGENT_DIR here. pi's local-model / provider config

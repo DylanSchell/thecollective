@@ -135,6 +135,8 @@ export function workFingerprint(db: Db, items: WorkItem[]): string {
   return createHash("sha1").update(parts.join("|")).digest("hex");
 }
 
+const priorityOrder = (p: string | undefined): number => (p === "urgent" ? 0 : p === "high" ? 1 : p === "medium" ? 2 : 3);
+
 /** Issues sitting in the 'review' board column — the PR-review queue. */
 function reviewItems(db: Db): WorkItem[] {
   return listIssues(db, { status: "review" }).map((i): WorkItem => {
@@ -221,21 +223,23 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
       return [...seeds, ...unassigned, ...escalated, ...assigned, ...reviewItems(db)];
     }
     case "architect": {
-      // Architect specs ideas that have NOT been seeded into a project yet
-      // (seeding consumes the idea — createProject sets it to 'seeded').
-      const seededIds = new Set(projects.filter((p) => p.idea_id != null).map((p) => p.idea_id as number));
-      const specs = ideas.filter((i) => !seededIds.has(i.id) && i.status !== "seeded").map((i): WorkItem => ({
-        kind: "idea", id: i.id, title: i.title, hint: "Idea: flesh it out into a spec (or, if unseeded, the manager may seed it into a project first).",
-      }));
-      const ideaStage = projects.filter((p) => p.status === "idea").map((p): WorkItem => ({
-        kind: "project", id: p.id, title: p.name, hint: "Idea-stage project: write the specification (as an issue or doc), then advance it out of idea stage with update_project (status: spec).",
-      }));
-      // Reviews are NOT scheduler work anymore: the architect's review lane is
-      // dispatched by the dispatcher as a worker with the repo checked out (the
-      // review worker contract — same workspace as a dev agent; only outcome is
-      // a formal review comment). Archi's coordination runs handle spec/idea
-      // work only; the identity gate serializes the two paths.
-      return [...specs, ...ideaStage];
+      // ONE work item per cycle, deterministically picked — archi never decides
+      // what to work on. The single item is the highest-priority todo issue
+      // WITHOUT a spec: its job is to write the spec (with a junior/senior
+      // classification) so the issue can move to in_progress. Reviews are NOT
+      // here — the review lane is dispatched to archi as a worker with the repo
+      // checked out. Idea-stage projects are the manager's seeding job.
+      const specTask = listIssues(db, { status: "todo" })
+        .filter((i) => (i.spec == null || i.spec.trim() === ""))
+        .sort((a, b) => priorityOrder(a.priority) - priorityOrder(b.priority) || a.created_at - b.created_at)
+        .slice(0, 1)        .map((i): WorkItem => ({
+          kind: "issue", id: i.id, title: i.title,
+          hint: "Issue #" + i.id + " has NO SPEC. Write its spec and attach it via update_issue " +
+            "(issueId " + i.id + ", spec=<full spec text>, specRank=junior|senior) — the spec is the gate: " +
+            "an issue without a spec cannot move to in_progress, and the classification tells the manager " +
+            "whether to assign it to junior or senior (devon). Do exactly this ONE item and nothing else.",
+        }));
+      return specTask;
     }
     case "team-lead":
       return listIssues(db, { status: "todo" }).map((i): WorkItem => ({

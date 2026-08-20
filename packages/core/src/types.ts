@@ -26,6 +26,8 @@ export interface Issue {
   labels: string[]; due_date: number | null;
   position: number;
   release_id: number | null;
+  spec: string | null;
+  spec_rank: "junior" | "senior" | null;
   created_at: number; updated_at: number;
 }
 export type IssueStatus = "todo" | "in_progress" | "review" | "deploy" | "done";

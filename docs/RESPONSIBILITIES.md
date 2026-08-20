@@ -1,0 +1,97 @@
+# The Collective — Responsibilities & Standard Flows
+
+Every actor in the system, what it is allowed to do, and the standard flows
+they participate in. Deterministic actors (code) are listed first — they are
+the invariants; LLM actors (agents) operate inside the lanes those invariants
+carve out. Review this for gaps: if a flow or a rule is missing here, it is
+either not implemented or not enforced.
+
+---
+
+## 1. Deterministic actors (code — the invariants)
+
+| Actor | Where | Responsibility |
+|---|---|---|
+| **API + board** | `apps/api` | The single source of truth (SQLite). Session lifecycle, tool dispatch, every gate and sweep below. |
+| **Scheduler** | `apps/agents` (agentkit) | Peek-per-role (`/api/agent/work/peek`), change fingerprint + cooldown decide run/no-run. NO LLM in the decision. Launches coordination pi runs (manager, archi) via the executor. |
+| **Dispatcher** | `apps/workers/dispatcher.mjs` | Polls `/api/dispatch/pending` every 5 min. **While the review lane is non-empty it dispatches ONLY the review worker**; otherwise round-robins execution work across identities. Claims the item deterministically, launches one ephemeral worker container per run. |
+| **Deploy-runner** | `apps/deploy-runner` | NO LLM. Watches releases in `deploying`, executes the guarded deploy runbook, marks `deployed`/`rolled_back`. |
+| **Worker entrypoint + pi bridge** | `apps/workers/agent-entrypoint.sh`, `integrations/pi` | Per-run container-local workspace: clones `WORKSPACE_REPO` clean at `/workspace/<repo>` (default branch), fetches the PR head for review runs, cwd inside the repo. Connects its own session, heartbeats, ends the session on every exit path (incl. SIGTERM/SIGINT from deploys), exports a trace per run. |
+| **Forgejo** | external | PRs, reviews, merges. Branch protection on `main`: PRs-only, `required_approvals = 1`, status check. |
+| **llama-swap** | external | Model endpoint routing per role (e.g. junior on its own endpoint). |
+
+### Gates & sweeps (all in the API)
+
+| Gate / sweep | Rule |
+|---|---|
+| Identity gate | One live session per persona. Stale rows superseded on next connect; 60s liveness sweep (2.5 min window, tied to the 45s heartbeat); boot sweep. A run can never wedge an identity. |
+| **Spec gate** | **An issue without a `spec` cannot move to `in_progress`.** `/api/dispatch/claim` refuses it; the dispatcher's candidate query filters spec-less items (they are archi's spec work). |
+| Wrong-role guard | `assign_issue` refuses implementation lanes for `{architect, support, release, manager, team-lead, devops}` — their queues can never surface assigned implementation work. |
+| Idea consumption | `create_issue(ideaId)` marks the idea `seeded` — one idea can never be double-processed. |
+| Review hold-off | Dispatcher: `reviewBacklog > 0` → dispatch only the review worker; execution resumes when the lane drains. |
+| PR-less sweep | Review item with no `pr_number`/`pr_repo` back-link → bounced to todo after a 10-min grace (assignee kept). A review that can never merge must not freeze the lane. |
+| Claim recovery | `in_progress` claim whose persona died → back to todo. `review` claim whose reviewer died → released but **stays in review** (re-dispatches). |
+| Merged-PR reconciliation | Review item whose PR is already merged → routed `deploy`/`done` deterministically. |
+| Session-end hook | Claimed `in_progress` item without a PR → advanced to review on session end (archi arbitration; the PR-less sweep backstops). |
+| Inbox scoping | Humans always; agents only on `@mention`; 24h window; done-issue topic filter; 240-char bodies. Scoped workers and one-item runs get **no inbox**. |
+| Session default repo | Git tools resolve the repo from the actor's claimed issue or review-lane item — no model guessing (`list_prs` etc.). |
+| `open_pr` repo chain | Explicit `repo` → `issueId` → claimed in_progress issue → provider default; explicit error with guidance otherwise. |
+| `review_pr` verdict advance | REQUEST_CHANGES → issue returns to todo (assignee kept) so the dev fixes and re-pushes. APPROVED → stays in review for the manager's merge. |
+| Review body default | Forgejo rejects empty review bodies → meaningful default per event. |
+
+---
+
+## 2. LLM actors (agents)
+
+| Agent | Role | Queue (what it is given) | May do | Never does |
+|---|---|---|---|---|
+| **ManagerBot** | manager | Unseeded ideas; unassigned todos; escalations; issues assigned to it; reviews-to-merge (merge job). | Seed ideas → projects; create issues; assign unassigned (guided by the spec's junior/senior classification); merge approved PRs; post coordination reports; reply to humans. | Implementation, reviews, deploys. |
+| **Archi** | architect | **Exactly ONE item per cycle, deterministically picked** — either a dispatched review worker (repo checked out, PR head fetched) or the highest-priority spec-less todo (write `spec` + `spec_rank`). | Reviews (only outcome: `review_pr` APPROVED/REQUEST_CHANGES); writes specs with a junior/senior classification. | Decide its own workload; edit code; merge; deploy; assign. |
+| **Devon** | developer (senior) | Scoped claimed issue (repo + spec + assigned). | Implement in the per-run workspace, commit, push, `open_pr`. | Coordinate. |
+| **JuniorBot** | junior | Scoped claimed issue (same contract). | Same as devon. | Decide what to work on (the dispatcher claims). |
+| **SupportBot** | support | Unhandled #support reports (no reply yet). | Triage: file issues, reply in threads. | Implementation, board moves beyond triage. |
+| **DevOpsBot** | devops | Deploy-lane items (`deploy`/`in_progress`/`review` with git repo). | Deploy releases via the runbook (host docker socket). | Implementation — the guard refuses todo assignments to devops. |
+| *(ReleaseBot)* | release | Releases (grouping, readiness). | Group issues into releases, trigger deploys. | Implementation. |
+
+---
+
+## 3. Standard flows
+
+### F1 — Feature request → shipped
+1. Human or supportbot files an **idea** (or supportbot files an issue from #support).
+2. **Manager** seeds the idea into a project (`create_project`) and creates the task issue (`create_issue` — consumes the idea).
+3. **Archi** (one-item cycle) writes the **spec** + junior/senior classification (`update_issue spec=…, specRank=…`).
+4. **Manager** assigns the issue to junior or senior per the classification.
+5. **Dispatcher** (spec gate passed) claims it → launches a worker with a fresh container-local checkout of the project repo, scoped to the issue, no inbox.
+6. **Devon/Junior** implements, commits, pushes, `open_pr(issueId)` → board advances to **review** with the PR back-link.
+7. **Dispatcher** (hold-off) launches the **archi review worker** — same workspace contract, PR head checked out.
+8. **Archi** inspects the real code and submits `review_pr`:
+   - APPROVED → stays in review → **manager** merges (approval gate: CI green + formal review) → routed to **deploy** → **DevOpsBot** deploys → **done**.
+   - REQUEST_CHANGES → issue returns to todo (assignee kept) → dev fixes and re-pushes → new review.
+
+### F2 — Bug report (support path)
+Human posts in #support → supportbot triages → files an issue → same as F1 from step 3 (spec → assign → implement → review → merge → deploy).
+
+### F3 — Escalation
+An unassigned implementation issue that stays unassigned across N manager cycles is escalated deterministically: the manager's peek surfaces a first-class escalation item (post in #management + assign this cycle).
+
+### F4 — Recovery (deterministic, no LLM)
+- Worker crashes mid-run → liveness sweep reaps the session → claim recovery returns the issue to todo (or releases the review claim) → re-dispatched.
+- PR-less review ghost → swept back to todo → re-implemented.
+- Merged-but-unrouted PR → reconciliation routes it to deploy/done.
+- Zombie session (SIGKILL/OOM) → 60s liveness sweep.
+- Review REQUEST_CHANGES loop → closed by the verdict advance (issue leaves review).
+
+### F5 — Self-improvement
+Any agent may file issues about the platform itself. They flow through F1 and the deploy-runner rebuilds api/agents/dispatcher/deploy-runner from `origin/main` — the loop has shipped real fixes (fallback instructions, feature-request form, review body defaults).
+
+---
+
+## 4. Invariants worth re-checking during your review
+
+1. **Spec gate**: enforced at claim-time + dispatcher query. NOT yet enforced at `update_issue_status` (a manual/agent lane move to in_progress still bypasses it) — currently the only in_progress entry is the claim, so this is complete in practice.
+2. **`spec_rank` is advisory**: archi classifies, the manager assigns by judgment. There is no deterministic rule "senior spec → devon, junior spec → juniorbot".
+3. **Concurrency**: workspaces are per-run and concurrency-safe, but the dispatcher still launches **one worker at a time** (identity/endpoint gates serialize). Scaling = more personas or a parallel dispatcher.
+4. **Manager's merge job is LLM-judged** (it reads `get_pr_status` and decides to merge); the fallback is the merged-PR reconciliation sweep.
+5. **Release role** is defined but the release flows are the least exercised surface.
+6. **Operator interventions** are still the backstop for anything the deterministic sweeps cannot classify (documented each time they occur).

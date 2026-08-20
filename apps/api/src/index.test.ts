@@ -383,7 +383,10 @@ describe("harness standard cycle (integration)", () => {
   it("dispatch/pending reports execution-role work + review backlog for the dispatcher", async () => {
     const { db, devon } = seedDb();
     const { app } = createApp(db);
+    // the seeded issue is spec-less -> not dispatchable; spec it + add a task
+    db.run("UPDATE issues SET spec='written' WHERE title='Implement chat via the CLI'");
     createIssue(db, { title: "assigned task", assigneeId: devon });
+    db.run("UPDATE issues SET spec='written' WHERE title='assigned task'");
     const res = await (await req(app, "/api/dispatch/pending")).json();
     expect(typeof res.reviewBacklog).toBe("number");
     const rows = res.pending;
@@ -405,6 +408,22 @@ describe("harness standard cycle (integration)", () => {
     expect(archiRow.reviewPr).toBeNull();
   });
 
+  it("dispatch/claim refuses spec-less issues (spec is the in_progress gate)", async () => {
+    const { db, devon } = seedDb();
+    const { app } = createApp(db);
+    // spec-less assigned todo -> claim 409
+    const noSpec = createIssue(db, { title: "no spec", assigneeId: devon });
+    const r1 = await req(app, "/api/dispatch/claim", { body: { identity: "devon@thecollective.com", issueId: noSpec.id } });
+    expect(r1.status).toBe(409);
+    expect(await r1.text()).toContain("has no spec");
+    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", noSpec.id)!.status).toBe("todo");
+    // with a spec -> claim succeeds
+    db.run("UPDATE issues SET spec='written' WHERE id=?", noSpec.id);
+    const r2 = await req(app, "/api/dispatch/claim", { body: { identity: "devon@thecollective.com", issueId: noSpec.id } });
+    expect(r2.status).toBe(200);
+    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", noSpec.id)!.status).toBe("in_progress");
+  });
+
   it("dispatch/pending surfaces review-lane work for the architect with the PR back-link", async () => {
     const { db } = seedDb();
     const { app } = createApp(db);
@@ -416,7 +435,7 @@ describe("harness standard cycle (integration)", () => {
     db.run("UPDATE issues SET status='review', pr_number=16, pr_repo='thecollective/aircade' WHERE id=?", id);
     const res = await (await req(app, "/api/dispatch/pending")).json();
     expect(res.reviewBacklog).toBe(1);
-    const archiRow = res.pending.find((r: any) => r.identity === "archi@thecollective.com");
+    const archiRow = res.pending.find((r: any) => r.identity === "archi@thecollective.com")!;
     expect(archiRow.work).toBe(1);
     expect(archiRow.issueId).toBe(id);
     expect(archiRow.reviewPr).toBe(16);
@@ -650,6 +669,7 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     const proj = db.run("INSERT INTO projects (name, status, git_host, git_repo, created_at, updated_at) VALUES (?,?,?,?,?,?)",
       "Platform", "in_progress", "forgejo", "dylan/thecollective", Date.now(), Date.now());
     const issue = createIssue(db, { title: "Scoped work", priority: "high", assigneeId: devon, projectId: Number(proj.lastInsertRowid) });
+    db.run("UPDATE issues SET spec='written' WHERE id=?", issue.id);
     const res = await req(app, "/api/dispatch/claim", { body: { identity: "devon@thecollective.com", issueId: issue.id } });
     expect(res.status).toBe(200);
     const row = db.get<{ status: string; claimed_by: string | null }>("SELECT status, claimed_by FROM issues WHERE id = ?", issue.id)!;
@@ -683,6 +703,7 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     const { db, devon } = seedDb();
     const { app } = createApp(db, { git: null });
     const issue = createIssue(db, { title: "Crashed work", assigneeId: devon });
+    db.run("UPDATE issues SET spec='written' WHERE id=?", issue.id);
     // claim it, then leave NO live session (simulates a worker crash with no heartbeat)
     await req(app, "/api/dispatch/claim", { body: { identity: "devon@thecollective.com", issueId: issue.id } });
     let row = db.get<{ status: string; claimed_by: string | null }>("SELECT status, claimed_by FROM issues WHERE id = ?", issue.id)!;
@@ -698,6 +719,7 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     const { db, devon } = seedDb();
     const { app } = createApp(db, { git: null });
     const issue = createIssue(db, { title: "Done-but-no-PR", assigneeId: devon });
+    db.run("UPDATE issues SET spec='written' WHERE id=?", issue.id);
     await req(app, "/api/dispatch/claim", { body: { identity: "devon@thecollective.com", issueId: issue.id } });
     const sess = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
     await req(app, "/api/agent/session/end", { method: "POST", token: sess.token });

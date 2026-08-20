@@ -5,6 +5,7 @@ interface IssueRow {
   status: string; priority: string; assignee_id: number | null;
   labels: string; due_date: number | null; position: number;
   release_id: number | null;
+  spec: string | null; spec_rank: string | null;
   created_at: number; updated_at: number;
 }
 
@@ -15,6 +16,8 @@ function rowToIssue(row: IssueRow): Issue {
     labels: safeParseLabels(row.labels), due_date: row.due_date ?? null,
     position: row.position ?? 0,
     release_id: row.release_id ?? null,
+    spec: row.spec ?? null,
+    spec_rank: (row.spec_rank as "junior" | "senior" | null) ?? null,
     created_at: row.created_at, updated_at: row.updated_at,
   };
 }
@@ -77,6 +80,10 @@ export interface IssueUpdate {
   labels?: string[];
   dueDate?: number | null;
   releaseId?: number | null;
+  /** Spec written by the architect — a gate for moving to in_progress. */
+  spec?: string | null;
+  /** Architect's junior/senior classification for the implementation. */
+  specRank?: "junior" | "senior" | null;
 }
 
 /** Generic issue update: only the provided fields are changed. */
@@ -89,6 +96,8 @@ export function updateIssue(db: Db, id: number, patch: IssueUpdate): Issue | und
   if (patch.assigneeId !== undefined) { sets.push("assignee_id = ?"); params.push(patch.assigneeId); }
   if (patch.labels !== undefined) { sets.push("labels = ?"); params.push(JSON.stringify(patch.labels)); }
   if (patch.dueDate !== undefined) { sets.push("due_date = ?"); params.push(patch.dueDate); }
+  if (patch.spec !== undefined) { sets.push("spec = ?"); params.push(patch.spec); }
+  if (patch.specRank !== undefined) { sets.push("spec_rank = ?"); params.push(patch.specRank); }
   if (patch.releaseId !== undefined) { sets.push("release_id = ?"); params.push(patch.releaseId); }
   // Lane change: land at the END of the target lane (manual reorder can fine-tune).
   if (patch.status !== undefined) {
