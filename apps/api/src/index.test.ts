@@ -593,4 +593,54 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     expect(row.status).toBe("review");
     expect(row.claimed_by).toBeNull();
   });
+
+  it("feature-request form creates a real todo issue on a public project (issue #63)", async () => {
+    const { db } = seedDb();
+    const now = Date.now();
+    db.run("INSERT INTO projects (name, deployable, created_at, updated_at) VALUES ('Aircade',1,?,?)", now, now);
+    db.run("INSERT INTO projects (name, deployable, created_at, updated_at) VALUES ('Internal',0,?,?)", now, now);
+    const { app } = createApp(db);
+
+    // unknown project -> 422
+    const bad = await req(app, "/api/feature-requests", { body: { projectId: 999, description: "A brand new feature worth adding here" } });
+    expect(bad.status).toBe(422);
+
+    // non-public project -> 422
+    const internal = db.get<{ id: number }>("SELECT id FROM projects WHERE name='Internal'")!.id;
+    const notPublic = await req(app, "/api/feature-requests", { body: { projectId: internal, description: "A brand new feature worth adding here" } });
+    expect(notPublic.status).toBe(422);
+
+    // description too short -> 422
+    const pub = db.get<{ id: number }>("SELECT id FROM projects WHERE name='Aircade'")!.id;
+    const short = await req(app, "/api/feature-requests", { body: { projectId: pub, description: "hi" } });
+    expect(short.status).toBe(422);
+
+    // honeypot filled -> 422
+    const bot = await req(app, "/api/feature-requests", { body: { projectId: pub, description: "A brand new feature worth adding here", company: "spam" } });
+    expect(bot.status).toBe(422);
+
+    // valid submission -> creates a todo issue, unassigned, medium priority
+    const res = await req(app, "/api/feature-requests", { body: {
+      projectId: pub, description: "Add dark mode to the whole app", requesterName: "Ada", requesterEmail: "ada@x.com",
+    } });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.id).toBeTruthy();
+    const issue = db.get<{ status: string; priority: string; assignee_id: number | null; project_id: number; title: string; description: string }>("SELECT * FROM issues WHERE id = ?", body.id)!;
+    expect(issue.status).toBe("todo");
+    expect(issue.priority).toBe("medium");
+    expect(issue.assignee_id).toBeNull();
+    expect(issue.project_id).toBe(pub);
+    expect(issue.title).toContain("Feature request");
+    expect(issue.description).toContain("Ada <ada@x.com>");
+    expect(issue.description).toContain("Add dark mode");
+
+    // throttle: repeated rapid submissions from the same IP are blocked gracefully
+    let throttled = 0;
+    for (let i = 0; i < 10; i++) {
+      const r = await req(app, "/api/feature-requests", { body: { projectId: pub, description: "Another brand new feature worth adding" } });
+      if (r.status === 429) throttled++;
+    }
+    expect(throttled).toBeGreaterThan(0);
+  });
 });

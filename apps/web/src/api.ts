@@ -55,6 +55,22 @@ export interface AgentConfigPatchRow {
   role: string; provider?: string | null; model?: string | null; base_url?: string | null; enabled?: boolean | number;
 }
 
+export interface FeatureRequestInput {
+  projectId: number;
+  description: string;
+  requesterName?: string;
+  requesterEmail?: string;
+  // honeypot: hidden field that must stay empty — bots fill it, humans never see it
+  company?: string;
+}
+
+export interface FeatureRequestResult {
+  id: number;
+  projectId: number;
+  title: string;
+  url: string;
+}
+
 export const api = {
   channels: (): Promise<ChannelDto[]> => fetch(`${BASE}/channels`).then((r) => j<ChannelDto[]>(r)),
   messages: (id: number): Promise<(MessageDto & { author: string })[]> => fetch(`${BASE}/channels/${id}/messages`).then((r) => j(r)),
@@ -109,4 +125,17 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ rows, resetRoles }),
     }).then((r) => j(r)),
+
+  // Public feature-request form (issue #63). Parses the server's error message so
+  // the form can show a friendly validation message instead of a raw status text.
+  submitFeatureRequest: async (body: FeatureRequestInput): Promise<FeatureRequestResult> => {
+    const res = await fetch(`${BASE}/feature-requests`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(((data as { error?: string }).error) ?? `${res.status} ${res.statusText}`);
+    return data as FeatureRequestResult;
+  },
 };
