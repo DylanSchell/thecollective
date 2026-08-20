@@ -190,16 +190,6 @@ export function canEditStatus(db: Db, id: number, next: IssueStatus): boolean {
 }
 
 export {
-  STUCK_THRESHOLD,
-  getMergeAttempt,
-  recordMergeAttempt,
-  clearMergeAttempt,
-  isMergeStuck,
-  classifyMergeError,
-  type MergeAttemptRow,
-} from "./merge-tracking.js";
-
-export {
   UNASSIGNED_THRESHOLD,
   getUnassignedTrack,
   clearUnassignedTrack,

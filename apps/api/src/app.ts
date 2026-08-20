@@ -8,7 +8,7 @@ import * as chat from "@collective/chat";
 import * as projects from "@collective/projects";
 import { ROLES, ROLE_CAPABILITIES, can } from "@collective/auth";
 import * as configStore from "@collective/config";
-import { TOOLS, callTool, type ToolCtx } from "@collective/mcp";
+import { TOOLS, callTool, maybeMergeApprovedReview, type ToolCtx } from "@collective/mcp";
 import * as issues from "@collective/issues";
 import * as releases from "@collective/releases";
 import { gitHostFromEnv } from "@collective/gitproviders";
@@ -85,6 +85,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // Persisted-only rows (no in-memory entry — e.g. the API restarted while
     // the run was mid-turn): sweep the table directly.
     db.run("UPDATE sessions SET status='ended', ended_at=? WHERE status='active' AND last_seen_at < ?", now, now - sessionLivenessMs);
+    // Deterministic merge sweep on a fast cadence (every 60s): merges are a
+    // pure function of board + git-host state (open + formally approved + CI
+    // not failing), so they must not wait for the dispatcher's 5-min poll — an
+    // APPROVED review merges within the next tick.
+    sweepMergeableReviewItems().catch((e) => console.log("[merge] sweep error: " + ((e as Error).message || e)));
   }, 60_000);
   staleSweep.unref?.();
 
@@ -328,11 +333,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.patch("/api/issues/:id", zValidator("json", UpdateIssueInput), (c) => {
     const patch = c.req.valid("json");
     const id = Number(c.req.param("id"));
-    // Deterministic deploy lane (issue #47): only a verified merge_pr may move
+    // Deterministic deploy lane (issue #47): only a verified merge may move
     // an issue to deploy, and a merged deploy item stays owned by devops until
-    // shipped. Reject agent/UI edits that would violate this.
+    // shipped — the merge sweep performs it, no agent judgment call. Reject agent/UI edits that would violate this.
     if (patch.status !== undefined && !issues.canEditStatus(db, id, patch.status)) {
-      return c.json({ error: "deploy is a deterministic lane: only a verified merge_pr may move an issue to deploy" }, 409);
+      return c.json({ error: "deploy is a deterministic lane: only a verified merge may move an issue to deploy" }, 409);
     }
     const out = issues.updateIssue(db, id, patch);
     return out ? c.json(out) : c.json({ error: "not found" }, 404);
@@ -722,11 +727,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.get("/api/agent/issue/:id", (c) => {
     const s = bearer(c);
     if (!s) return c.json({ error: "unauthorized" }, 401);
-    const row = db.get<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; git_repo: string | null }>(
-      "SELECT i.id, i.title, i.description, i.status, i.priority, p.name AS project, p.git_repo FROM issues i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = ?",
+    const row = db.get<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; git_repo: string | null; pr_number: number | null }>(
+      "SELECT i.id, i.title, i.description, i.status, i.priority, p.name AS project, p.git_repo, i.pr_number FROM issues i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = ?",
       Number(c.req.param("id")),
     );
-    return c.json(row ?? { error: "not found" }, row ? 200 : 404);
+    return c.json(row ? { id: row.id, title: row.title, description: row.description, status: row.status, priority: row.priority, project: row.project, prNumber: row.pr_number } : { error: "not found" }, row ? 200 : 404);
   });
 
   app.post("/api/agent/session/end", (c) => {
@@ -741,11 +746,14 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         // Clean-cycle end (deterministic): any issue this persona claimed and left
         // in_progress with no PR was either finished-without-link or could not be
         // implemented. Advance it to review so the architect arbitrates (review ->
-        // todo when more spec is needed) instead of it stuck in in_progress.
+        // todo when more spec is needed) instead of it stuck in in_progress. A
+        // REWORK item (in_progress WITH an open PR back-link — REQUEST_CHANGES
+        // returned it) is deliberately NOT advanced: it is mid-rework, and claim
+        // recovery re-dispatches the dev to keep pushing to the same PR.
         const who = sess.email ?? sess.name;
         if (who) {
           const moved = db.run(
-            "UPDATE issues SET status='review', claimed_by=NULL, claimed_at=NULL, position=(SELECT COALESCE(MAX(position),0)+1 FROM issues WHERE status='review'), updated_at=? WHERE status='in_progress' AND claimed_by = ?",
+            "UPDATE issues SET status='review', claimed_by=NULL, claimed_at=NULL, position=(SELECT COALESCE(MAX(position),0)+1 FROM issues WHERE status='review'), updated_at=? WHERE status='in_progress' AND claimed_by = ? AND pr_number IS NULL",
             Date.now(), who,
           );
           if (Number(moved.changes) > 0) console.log("[session] advanced claimed in_progress item(s) to review for " + who);
@@ -762,7 +770,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // repo of the FIRST dispatchable item (from its project) so the dispatcher can
   // launch the worker into the right workspace. Falls back to a static per-identity
   // repo map in the dispatcher when no item has a project repo.
-  function dispatchableWork(identityEmail: string, role: string): { work: number; repo: string | null; issueId: number | null; reviewPr: number | null } {
+  async function dispatchableWork(identityEmail: string, role: string): Promise<{ work: number; repo: string | null; issueId: number | null; reviewPr: number | null }> {
     const user = db.get<{ id: number }>("SELECT id FROM users WHERE email = ?", identityEmail);
     if (!user) return { work: 0, repo: null, issueId: null, reviewPr: null };
     const candidate = (sql: string, ...params: (string | number)[]): { id: number; git_repo: string | null } | null =>
@@ -774,17 +782,33 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       // dev agent) + the PR number to inspect; the only outcome is a formal
       // review comment (APPROVED / REQUEST_CHANGES). Only items with a PR
       // back-link are dispatchable — a PR-less ghost can never be reviewed and
-      // is swept back to todo by the PR-less sweep.
+      // is swept back to todo by the PR-less sweep. An item whose PR is ALREADY
+      // formally approved is NOT review work: the merge sweep owns it (an
+      // approved PR must never be re-reviewed — a fresh review could flip it to
+      // REQUEST_CHANGES for no reason).
       case "architect": {
-        const review = db.get<{ id: number; git_repo: string | null; pr_number: number | null }>(
-          "SELECT i.id, COALESCE(p.git_repo, i.pr_repo) AS git_repo, i.pr_number FROM issues i JOIN projects p ON p.id = i.project_id " +
-            "WHERE i.status='review' AND i.pr_number IS NOT NULL AND i.pr_repo IS NOT NULL ORDER BY i.created_at ASC LIMIT 1",
+        const review = db.get<{ id: number; git_repo: string | null; pr_number: number | null; pr_repo: string | null }>(
+          "SELECT i.id, COALESCE(p.git_repo, i.pr_repo) AS git_repo, i.pr_number, i.pr_repo FROM issues i JOIN projects p ON p.id = i.project_id " +
+            "WHERE i.status='review' AND i.pr_number IS NOT NULL AND i.pr_repo IS NOT NULL AND i.claimed_by IS NULL ORDER BY i.created_at ASC LIMIT 1",
         );
+        // Skip an already-approved PR (the merge sweep handles it) and look for
+        // the next review candidate — a review must only be dispatched for a PR
+        // that has not yet received a formal approval.
+        let dispatchable: { id: number; git_repo: string | null; pr_number: number | null } | null = null;
+        if (review) {
+          const [o2, r2] = (review.pr_repo ?? "").split("/", 2);
+          try {
+            const st = o2 && r2 ? await gitWorkspace?.getPrStatus({ owner: o2, repo: r2, prNumber: review.pr_number! }) : undefined;
+            if (!st || st.reviewState !== "approved") dispatchable = review;
+          } catch {
+            dispatchable = review; // can't verify — let the review worker look
+          }
+        }
         return {
-          work: db.get<{ n: number }>("SELECT COUNT(*) n FROM issues WHERE status='review' AND pr_number IS NOT NULL AND pr_repo IS NOT NULL")?.n ?? 0,
-          repo: review?.git_repo ?? null,
-          issueId: review?.id ?? null,
-          reviewPr: review?.pr_number ?? null,
+          work: dispatchable ? 1 : 0,
+          repo: dispatchable?.git_repo ?? null,
+          issueId: dispatchable?.id ?? null,
+          reviewPr: dispatchable?.pr_number ?? null,
         };
       }
       case "developer":
@@ -830,6 +854,35 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         };
       default:
         return { work: 0, repo: null, issueId: null, reviewPr: null };
+    }
+  }
+
+  // Deterministic merge sweep (no LLM — the manager no longer merges): a
+  // review-lane issue whose PR is OPEN and formally APPROVED (required_approvals
+  // gate) can be merged — that is a completely deterministic process, decided by
+  // board + git-host state, not by an agent. The policy lives in
+  // maybeMergeApprovedReview (shared with review_pr, which merges immediately on
+  // an APPROVED verdict); this sweep is the retry/backstop on the 60s cadence +
+  // every dispatch poll. Items under an active review claim are skipped (a
+  // reviewer must never race a merge); recoverStuckClaims runs first and
+  // releases claims of finished workers, so an APPROVED review merges on the
+  // next tick. Failed merges are logged and retried — never escalated to an LLM.
+  async function sweepMergeableReviewItems(): Promise<void> {
+    if (!gitWorkspace) return;
+    const items = db.query<{ id: number; pr_number: number; pr_repo: string | null }>(
+      "SELECT id, pr_number, pr_repo FROM issues WHERE status='review' AND pr_number IS NOT NULL AND pr_repo IS NOT NULL AND claimed_by IS NULL",
+    );
+    for (const it of items) {
+      try {
+        const out = await maybeMergeApprovedReview(db, gitWorkspace, { issueId: it.id });
+        if (out.merged) {
+          console.log("[merge] issue " + it.id + " (approved PR #" + it.pr_number + ") merged — routed to " + (out.routed?.status ?? "done"));
+        } else if (out.reason && out.reason !== "not-approved") {
+          console.log("[merge] issue " + it.id + " (PR #" + it.pr_number + ") not merged: " + out.reason);
+        }
+      } catch (e) {
+        console.log("[merge] merge attempt failed for issue " + it.id + " (PR #" + it.pr_number + "): " + ((e as Error).message || e));
+      }
     }
   }
 
@@ -911,12 +964,13 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     }
   }
   app.get("/api/dispatch/pending", async (c) => {
-    await reconcileMergedReviewItems();
     recoverStuckClaims(Date.now());
+    await sweepMergeableReviewItems();
+    await reconcileMergedReviewItems();
     sweepPrlessReview(Date.now());
-    const out = AGENT_USERS
+    const out = await Promise.all(AGENT_USERS
       .filter((u) => !COORDINATION_ROLES.has(u.role) || u.role === "architect")
-      .map((u) => {
+      .map(async (u) => {
         const resolved = configStore.resolveAgentConfig(db, u.role);
         // Endpoint busy: another live session is on this identity's resolved
         // endpoint at the per-endpoint cap — the dispatcher should skip it
@@ -931,8 +985,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           (db.get<{ last_seen_at: number | null }>(
             "SELECT last_seen_at FROM sessions WHERE identity = ? AND status='active' ORDER BY id DESC LIMIT 1", u.email,
           )?.last_seen_at ?? 0) >= Date.now() - maxAgentIdleMs;
-        return { identity: u.email, role: u.role, endpoint: resolved.base_url, endpointBusy: busy, identityBusy, ...dispatchableWork(u.email, u.role) };
-      });
+        return { identity: u.email, role: u.role, endpoint: resolved.base_url, endpointBusy: busy, identityBusy, ...(await dispatchableWork(u.email, u.role)) };
+      }));
     // Review backlog: while anything sits in the review column the dispatcher
     // must hold off launching new execution work, so the manager + architect get
     // the single agent slot to finish the review pipeline (dispatch -> review ->

@@ -107,14 +107,6 @@ export const SCHEMA_SQL = [
     created_at INTEGER NOT NULL,
     deployed_at INTEGER
   )`,
-  `CREATE TABLE IF NOT EXISTS merge_attempts (
-    issue_id INTEGER PRIMARY KEY,
-    pr_number INTEGER NOT NULL,
-    head_sha TEXT,
-    attempts INTEGER NOT NULL DEFAULT 1,
-    last_error TEXT,
-    last_attempt_at INTEGER NOT NULL
-  )`,
   `CREATE TABLE IF NOT EXISTS issues_mirror (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     owner TEXT NOT NULL,
@@ -168,14 +160,6 @@ export const MIGRATION_SQL = [
   `ALTER TABLE issues ADD COLUMN pr_repo TEXT`,
   `ALTER TABLE issues ADD COLUMN spec TEXT`,
   `ALTER TABLE issues ADD COLUMN spec_rank TEXT`,
-  `CREATE TABLE IF NOT EXISTS merge_attempts (
-    issue_id INTEGER PRIMARY KEY,
-    pr_number INTEGER NOT NULL,
-    head_sha TEXT,
-    attempts INTEGER NOT NULL DEFAULT 1,
-    last_error TEXT,
-    last_attempt_at INTEGER NOT NULL
-  )`,
   `CREATE TABLE IF NOT EXISTS issues_mirror (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     owner TEXT NOT NULL,

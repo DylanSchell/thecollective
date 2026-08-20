@@ -141,10 +141,14 @@ const workSummaryText = workSummary(workspaceProject, work);
 // (ISSUE_ID passed by the dispatcher). Implement exactly that issue — no LLM pick.
 const scopedIssueId = process.env.ISSUE_ID ? Number(process.env.ISSUE_ID) : null;
 const scopedIssue = scopedIssueId
-  ? await authed<{ id: number; title: string; description: string; status: string; priority: string; project: string | null }>(
+  ? await authed<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; prNumber: number | null }>(
       session.token, "/api/agent/issue/" + scopedIssueId,
     ).catch(() => null)
   : null;
+// Rework run: the claimed issue is in_progress WITH an open PR back-link —
+// REQUEST_CHANGES returned it with the PR intact, so this run must push fixes
+// to the SAME PR, not open a new one (open_pr refuses duplicates deterministically).
+const reworkPr = scopedIssue && !reviewPr ? scopedIssue.prNumber : null;
 // Role-aware instructions: coordination roles act ONLY through the Collective tools (file/track
 // issues, reply in threads, move an issue) — they never edit source. Execution roles keep the
 // implement-issue framing (edit files, commit, push, open a PR).
@@ -195,6 +199,17 @@ const instruction = reviewPr && scopedIssue
         "assigned to an execution role and follow up in the thread. Then summarize what you did and end your " +
         "cycle. If you CANNOT act on it (blocked on missing requirements, credentials, or out of scope): post " +
         "a message in #management explaining exactly why, then end your cycle — the orchestrator will move it " +
+        "forward."
+      : reworkPr
+      ? "Implement the REWORK for this issue: its open pull request #" + reworkPr + " had changes requested by review " +
+        "(see the 'Review feedback' section in the issue description for exactly what must change). " +
+        "Fetch the PR's branch (git fetch origin, then list_prs to find the head branch — or git fetch " +
+        "origin pull/" + reworkPr + "/head:<branch>), check it out, implement the requested changes, commit, " +
+        "and push to THE SAME branch. Do NOT open a new pull request — open_pr refuses while this issue " +
+        "already has an open PR; the board re-enters review on its own after the review approves the updated PR. " +
+        "Then summarize what you did and end your cycle. " +
+        "If you CANNOT do the rework (blocked on missing requirements, credentials, or out of scope): post a " +
+        "message in #management explaining exactly why, then end your cycle — the orchestrator will move it " +
         "forward."
       : "Implement exactly this issue, hands-on in the workspace (edit files, commit, push). When done, open a " +
         "pull request with the open_pr tool, passing issueId=" + scopedIssue.id +

@@ -229,7 +229,7 @@ export const TOOLS: CollectiveTool[] = [
       const status = args.status as any;
       const iid = Number(args.issueId);
       if (!issues.canEditStatus(ctx.db, iid, status)) {
-        return text({ error: "deploy is a deterministic lane: only a verified merge_pr may move an issue to deploy, and merged deploy items stay owned by devops until shipped" });
+        return text({ error: "deploy is a deterministic lane: only a verified merge may move an issue to deploy, and merged deploy items stay owned by devops until shipped" });
       }
       return text(issues.updateIssueStatus(ctx.db, iid, status) ?? "not found");
     },
@@ -257,7 +257,7 @@ export const TOOLS: CollectiveTool[] = [
       const iid = Number(args.issueId);
       const status = args.status as any;
       if (status !== undefined && !issues.canEditStatus(ctx.db, iid, status)) {
-        return text({ error: "deploy is a deterministic lane: only a verified merge_pr may move an issue to deploy, and merged deploy items stay owned by devops until shipped" });
+        return text({ error: "deploy is a deterministic lane: only a verified merge may move an issue to deploy, and merged deploy items stay owned by devops until shipped" });
       }
       const out = issues.updateIssue(ctx.db, iid, {
         title: args.title !== undefined ? String(args.title) : undefined,
@@ -390,6 +390,27 @@ export const TOOLS: CollectiveTool[] = [
       if (!owner || !repo) {
         return 'ERROR: could not determine repo owner/name — pass repo="owner/name" (or issueId=<N>); this run has no claimed in_progress issue with a project repo.';
       }
+      // Duplicate-PR guard (deterministic): if the issue already has an OPEN PR
+      // back-link, a new PR must not be created — the change is a rework of that
+      // PR (REQUEST_CHANGES returns the issue to in_progress with the back-link
+      // intact). The dev must push to the existing PR's branch instead; the
+      // board re-enters review on its own.
+      if (args.issueId !== undefined) {
+        const dup = ctx.db.get<{ pr_number: number | null; pr_repo: string | null }>(
+          "SELECT pr_number, pr_repo FROM issues WHERE id = ? AND status IN ('todo','in_progress')", Number(args.issueId),
+        );
+        if (dup?.pr_number && dup.pr_repo) {
+          const [dOwner, dRepo] = dup.pr_repo.split("/", 2);
+          try {
+            const existing = dOwner && dRepo ? await ctx.git.getPr({ owner: dOwner, repo: dRepo, prNumber: dup.pr_number }) : null;
+            if (existing && existing.merged !== true && existing.state === "open") {
+              return "ERROR: issue #" + args.issueId + " already has an OPEN PR #" + dup.pr_number + " (" + dup.pr_repo +
+                ") awaiting rework — do NOT create a new PR. Push your fixes to that PR's branch: git fetch origin, find the " +
+                "head branch (list_prs), check it out, commit + push. The board re-enters review automatically.";
+            }
+          } catch { /* git lookup failed — allow open_pr (never block a legit first PR on a transient) */ }
+        }
+      }
       const pr = await ctx.git.openPr({
         head: String(args.head),
         base: args.base ? String(args.base) : undefined,
@@ -460,108 +481,6 @@ export const TOOLS: CollectiveTool[] = [
       });
       ctx.db.run("UPDATE projects SET git_host = ?, git_repo = ?, updated_at = ? WHERE id = ?", ctx.git.kind, repo.fullName, Date.now(), project.id);
       return text({ projectId: project.id, repo: repo.fullName, cloneUrl: repo.cloneUrl });
-    },
-  },
-  {
-    name: "merge_pr",
-    description: "Merge an open pull request (manager: merge reviewed, CI-green PRs). Pass issueId when the PR closes a Collective issue — the repo is resolved from the issue's project, so the manager does not need to know the repo.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        prNumber: { type: "number", description: "Pull request number to merge" },
-        issueId: { type: "number", description: "Collective issue id the PR closes (resolves owner/repo from the issue's project)" },
-        owner: { type: "string", description: "Repo owner (optional; resolved from the git remote/default or issueId)" },
-        repo: { type: "string", description: "Repo name (optional; resolved from the git remote/default or issueId)" },
-      },
-      required: ["prNumber"],
-      additionalProperties: false,
-    },
-    async run(args, ctx) {
-      assertCan(ctx.actorRole, "git.submit");
-      if (!ctx.git) return "ERROR: git host not configured";
-      const owner = args.owner ? String(args.owner) : undefined;
-      const repo = args.repo ? String(args.repo) : undefined;
-      const { owner: o2, repo: r2 } = resolveRepoFromIssue(ctx.db, args.issueId ? Number(args.issueId) : undefined);
-      // Issue-derived repo is authoritative (see review_pr): the PR lives on the
-      // issue's project repo, so explicit args must not mis-route the merge.
-      const prNumber = Number(args.prNumber);
-      // Deterministic issue resolution: when the manager merges a PR without
-      // passing issueId, resolve the issue from the pr_number back-link that
-      // open_pr recorded — the LLM must not be the gatekeeper of this transition.
-      const repoHint = r2 ?? (repo ? String(repo) : null);
-      const resolvedId =
-        args.issueId !== undefined
-          ? Number(args.issueId)
-          : (ctx.db.get<{ id: number }>(
-              "SELECT id FROM issues WHERE pr_number = ? AND status != 'done' AND (pr_repo IS NULL OR pr_repo = '' OR ? IS NULL OR pr_repo = ? OR pr_repo LIKE '%/' || ?) ORDER BY id DESC LIMIT 1",
-              prNumber,
-              repoHint,
-              repoHint,
-              repoHint,
-            )?.id ?? undefined);
-      // Best-effort head sha for stuck-work tracking (issue #44): if the PR head
-      // changed since the last failed attempt, the streak resets — a fresh commit
-      // re-runs CI/review, so a prior failure no longer counts toward "stuck".
-      let headSha: string | undefined;
-      if (resolvedId !== undefined) {
-        try {
-          const prs = await ctx.git.listPrs({ owner: o2 ?? owner, repo: r2 ?? repo, state: "all" });
-          headSha = prs.find((p) => p.number === prNumber)?.headSha;
-        } catch { /* head tracking is best-effort */ }
-      }
-      try {
-        const pr = await ctx.git.mergePr({ prNumber, owner: o2 ?? owner, repo: r2 ?? repo });
-        if (resolvedId !== undefined) issues.clearMergeAttempt(ctx.db, resolvedId); // a successful merge clears the streak
-        // Deterministic deploy-lane transition (issue #47): a successful merge is
-        // the ONLY event that may move an issue into the deploy lane. Route the
-        // issue purely from board state — deployable project -> deploy (auto-owned
-        // by devops), otherwise -> done. No agent judgment call.
-        let routed: { status: string; assigneeId: number | null } | null = null;
-        // Hosts differ on post-merge state (github: "merged"; forgejo: "closed" +
-        // merged=true) — trust the merged flag, never `state === "merged"`.
-        if (resolvedId !== undefined && (pr.merged === true || pr.state === "merged")) {
-          const iid = resolvedId;
-          const proj = ctx.db.get<{ deployable: number }>(
-            "SELECT p.deployable FROM projects p JOIN issues i ON i.project_id = p.id WHERE i.id = ?",
-            iid,
-          );
-          const devops = ctx.db.get<{ id: number }>("SELECT id FROM users WHERE role = 'devops' ORDER BY id LIMIT 1");
-          const out = issues.routeMergedIssue(ctx.db, iid, {
-            deployable: proj?.deployable === 1,
-            devopsUserId: devops?.id ?? 0,
-          });
-          if (out) routed = { status: out.status, assigneeId: out.assignee_id };
-        }
-        return text({ prNumber: pr.number, prTitle: pr.title, state: pr.state, url: pr.url, routed, resolvedIssueId: resolvedId ?? null });
-      } catch (e) {
-        // Stuck-work detector (issue #44): surface a repeated failed merge as an
-        // ESCALATION signal instead of a per-cycle retry, and classify ghost PRs
-        // (branch already in target) so the manager closes + reconciles them.
-        const error = e instanceof Error ? e.message : String(e);
-        let attempts = 0;
-        if (resolvedId !== undefined) {
-          issues.recordMergeAttempt(ctx.db, { issueId: resolvedId, prNumber, headSha, error });
-          attempts = issues.getMergeAttempt(ctx.db, resolvedId)?.attempts ?? 0;
-        }
-        const ghost = issues.classifyMergeError(error) === "ghost";
-        const stuck = resolvedId !== undefined ? issues.isMergeStuck(ctx.db, resolvedId) : false;
-        const escalate = stuck || ghost;
-        return text({
-          prNumber,
-          merged: false,
-          error,
-          ghost,
-          stuck,
-          attempts,
-          escalate,
-          resolvedIssueId: resolvedId ?? null,
-          hint: escalate
-            ? "STUCK: do not retry per-cycle. Escalate ONCE to #management with this exact error and the PR number. " +
-              (ghost ? "The branch is already in the target branch (ghost PR) — close the PR and reconcile the issue (done if the work landed, reopen as todo otherwise). " : "") +
-              "Back off and await operator/manager direction rather than retrying every cycle."
-            : undefined,
-        });
-      }
     },
   },
   {
@@ -706,7 +625,7 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "review_pr",
-    description: "Submit a formal review on a pull request (architect). Event APPROVED or REQUEST_CHANGES; this is the approval gate the manager checks before merging. Pass issueId to resolve the repo from the issue's project.",
+    description: "Submit a formal review on a pull request (architect). Event APPROVED or REQUEST_CHANGES. APPROVED deterministically merges the PR (open + approved = merge); REQUEST_CHANGES returns the issue to in_progress for rework with the feedback attached. Pass issueId to resolve the repo from the issue's project.",
     inputSchema: {
       type: "object",
       properties: {
@@ -729,40 +648,104 @@ export const TOOLS: CollectiveTool[] = [
       // Issue-derived repo is authoritative: the PR was opened against the
       // issue's project repo, so explicit owner/repo args must not be able to
       // mis-route the review (e.g. passing the bare repo name as owner).
+      const reviewBody = args.body ? String(args.body) : args.event === "APPROVED"
+        ? "Formal approval — verified against the issue spec."
+        : args.event === "REQUEST_CHANGES"
+          ? "Requested changes — see review comments."
+          : "Review comment.";
       const pr = await ctx.git.reviewPr({
         prNumber: Number(args.prNumber),
         event: args.event as "APPROVED" | "REQUEST_CHANGES" | "COMMENT",
         // Forgejo rejects empty review bodies; default to a meaningful summary
         // so a body-less APPROVED/REQUEST_CHANGES call still lands.
-        body: args.body ? String(args.body) : args.event === "APPROVED"
-          ? "Formal approval — verified against the issue spec."
-          : args.event === "REQUEST_CHANGES"
-            ? "Requested changes — see review comments."
-            : "Review comment.",
+        body: reviewBody,
         owner: o2 ?? owner,
         repo: r2 ?? repo,
       });
+      const issueId = args.issueId ? Number(args.issueId) : undefined;
+      const advance = advanceIssueAfterReview(ctx.db, issueId, args.event ? String(args.event) : undefined, reviewBody, Number(args.prNumber));
+      // Immediate deterministic merge (no LLM): an APPROVED verdict IS the
+      // approval gate — the moment it lands, the PR may be merged by pure
+      // board+git state (open + approved + CI not failing). Best-effort with
+      // the reviewer's git; the API merge sweep (operator token, 60s cadence +
+      // dispatch polls) is the authoritative retry path, so a token that cannot
+      // merge, a pending CI, or a transient failure never blocks the review
+      // result — the sweep merges it within the next tick.
+      let merge: { merged: boolean; reason?: string; routed?: { status: string } } = { merged: false };
+      if (args.event === "APPROVED" && issueId) {
+        try { merge = await maybeMergeApprovedReview(ctx.db, ctx.git, { issueId }); }
+        catch (e) { merge = { merged: false, reason: (e as Error).message }; }
+      }
       return text({
         prNumber: Number(args.prNumber),
         reviewId: pr.id, state: pr.state, user: pr.user,
-        issue: ("issue " + args.issueId + " review " + args.event + (advanceIssueAfterReview(ctx.db, args.issueId ? Number(args.issueId) : undefined, args.event ? String(args.event) : undefined))),
+        issue: ("issue " + args.issueId + " review " + args.event + advance),
+        ...(merge.merged ? { autoMerged: true, routedTo: merge.routed?.status ?? "done" } : {}),
       });
     },
   },
 ];
 
 // The review verdict must move the issue deterministically (rules in code, not
-// the prompt): REQUEST_CHANGES sends it back to todo (assignee kept) so the dev
-// picks it up, fixes, and pushes a new revision — without this the item would
-// sit in review forever and the hold-off would spin the review loop on an
-// unchanged PR. APPROVED leaves it in review for the manager's merge job.
-function advanceIssueAfterReview(db: Db, issueId: number | undefined, event: string | undefined): string {
+// the prompt): REQUEST_CHANGES sends it back to IN_PROGRESS (assignee + the PR
+// back-link kept) with the review feedback attached as a note on the issue —
+// the dev's rework run sees the open PR and what to change, and open_pr refuses
+// to create a duplicate. APPROVED leaves it in review: the deterministic merge
+// policy (maybeMergeApprovedReview) merges it the moment it is open + approved.
+function advanceIssueAfterReview(db: Db, issueId: number | undefined, event: string | undefined, body?: string, prNumber?: number): string {
   if (event !== "REQUEST_CHANGES" || !issueId) return "";
+  const note = "## Review feedback (REQUEST_CHANGES — PR #" + prNumber + ")\n" +
+    (body && body.trim() ? body.trim() : "See the PR review comments.");
+  // The rework note carries the LATEST feedback only: strip any prior feedback
+  // section so repeated rework cycles never grow the description unbounded.
+  const cur = db.get<{ description: string }>("SELECT description FROM issues WHERE id=?", issueId);
+  const base = (cur?.description ?? "").replace(/## Review feedback \(REQUEST_CHANGES[^]*$/, "").trimEnd();
   const r = db.run(
-    "UPDATE issues SET status='todo', claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=? AND status='review'",
-    Date.now(), issueId,
+    "UPDATE issues SET status='in_progress', claimed_by=NULL, claimed_at=NULL, description=?, updated_at=? WHERE id=? AND status='review'",
+    (base + "\n\n" + note).trim(), Date.now(), issueId,
   );
-  return Number(r.changes) > 0 ? "; issue #" + issueId + " returned to todo for revision" : "";
+  return Number(r.changes) > 0
+    ? "; issue #" + issueId + " returned to in_progress for rework (open PR #" + prNumber + ", changes requested)"
+    : "";
+}
+
+/**
+ * THE deterministic merge policy (no LLM): a review-lane issue whose PR is
+ * OPEN and formally APPROVED (the required_approvals gate) can be merged —
+ * that decision is pure board + git-host state. CI blocks only when FAILING;
+ * unknown/pending (no CI configured) does not hold the merge. A successful
+ * merge is the only event that may enter the deploy lane, so the issue is
+ * routed deploy|done deterministically via routeMergedIssue. Idempotent: a
+ * merged/closed PR is a no-op. Shared by review_pr (immediately after an
+ * APPROVED verdict lands) and the API merge sweep (retry/backstop on the 60s
+ * cadence + every dispatch poll).
+ */
+export async function maybeMergeApprovedReview(
+  db: Db,
+  git: GitWorkspace,
+  opts: { issueId: number },
+): Promise<{ merged: boolean; reason?: string; routed?: { status: string } }> {
+  const row = db.get<{ pr_number: number | null; pr_repo: string | null; deployable: number }>(
+    "SELECT i.pr_number, i.pr_repo, COALESCE(p.deployable,0) AS deployable FROM issues i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = ?",
+    opts.issueId,
+  );
+  if (!row?.pr_number || !row.pr_repo) return { merged: false, reason: "no-pr-backlink" };
+  const [owner, repo] = row.pr_repo.split("/", 2);
+  if (!owner || !repo) return { merged: false, reason: "no-pr-backlink" };
+  const pr = await git.getPr({ owner, repo, prNumber: row.pr_number });
+  if (pr.merged === true || pr.state === "merged") return { merged: false, reason: "already-merged" };
+  if (pr.state !== "open" || pr.draft) return { merged: false, reason: "not-open" };
+  const st = await git.getPrStatus({ owner, repo, prNumber: row.pr_number });
+  if (st.reviewState !== "approved") return { merged: false, reason: "not-approved" };
+  if (st.state === "failure" || st.state === "error") return { merged: false, reason: "ci-failing" };
+  const merged = await git.mergePr({ owner, repo, prNumber: row.pr_number });
+  if (merged.merged !== true && merged.state !== "merged") return { merged: false, reason: "merge-rejected" };
+  const devops = db.get<{ id: number }>("SELECT id FROM users WHERE role='devops' ORDER BY id LIMIT 1");
+  const out = issues.routeMergedIssue(db, opts.issueId, {
+    deployable: row.deployable === 1,
+    devopsUserId: devops?.id ?? 0,
+  });
+  return { merged: true, routed: out ? { status: out.status } : undefined };
 }
 
 export const TOOL_MAP: Record<string, CollectiveTool> = Object.fromEntries(TOOLS.map((t) => [t.name, t]));
