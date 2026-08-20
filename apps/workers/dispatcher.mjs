@@ -1,7 +1,13 @@
-// Execution-role dispatcher: launches an agent-worker container for the first
-// identity with dispatchable work, one at a time (the API gate serializes runs).
+// Execution-role dispatcher: launches agent-worker containers for identities
+// with dispatchable work, one per ENDPOINT (Spec 05 per-endpoint serialization):
+// agents on DIFFERENT endpoints (devon on llama-swap, junior on mac-mini qwen)
+// run in parallel; agents on the SAME endpoint serialize. The API's connect
+// gate is the authoritative per-endpoint arbiter; this launch gate mirrors it
+// so we never spawn a worker that will 409 immediately — and the docker-ps
+// check covers the launch-to-connect window (a container that is up but whose
+// session has not connected yet).
 // Polls GET /api/dispatch/pending; needs host docker (socket mount) + the deploy
-// checkout (compose project + .env). See spec 06 / docs/specs/01.
+// checkout (compose project + .env). See spec 06 / docs/specs/01 + docs/specs/05.
 import { execFile, spawn } from "node:child_process";
 
 const API = process.env.DSH_API ?? "http://api:3000";
@@ -30,6 +36,31 @@ function workerRunning() {
   });
 }
 
+/** Names of the running worker containers (agent + devops). */
+function runningWorkers() {
+  return new Promise((resolve) => {
+    execFile("docker", ["ps", "--format", "{{.Names}}", "--filter", "name=agent-worker-run", "--filter", "name=devops-worker-run"], (err, stdout) => {
+      resolve(err ? [] : stdout.trim().split("\n").filter(Boolean));
+    });
+  });
+}
+
+/**
+ * Endpoints of the running worker containers, read from the DSH_DISPATCH_ENDPOINT
+ * env the dispatcher stamps at launch. Unknown/missing (e.g. a container launched
+ * before this fix) is skipped: its session HAS connected by now, so the API's
+ * per-worker endpointBusy flag already accounts for it.
+ */
+function endpointsOfRunning(names) {
+  return Promise.all(names.map((n) => new Promise((resolve) => {
+    execFile("docker", ["inspect", n, "--format", "{{range .Config.Env}}{{println .}}{{end}}"], (err, stdout) => {
+      if (err) return resolve(null);
+      const line = stdout.split("\n").find((l) => l.startsWith("DSH_DISPATCH_ENDPOINT="));
+      resolve(line ? line.slice("DSH_DISPATCH_ENDPOINT=".length) : null);
+    });
+  }))).then((eps) => eps.filter(Boolean));
+}
+
 console.log("[dispatcher] running | api=" + API + " tick=" + TICK + "ms");
 // Round-robin across identities with work: a single identity with a long queue
 // (e.g. devon: 9 items) must not starve everyone else (devopsbot deploys,
@@ -46,7 +77,7 @@ let lastIdentity = "";
 const RETRY_AFTER_FAILURE_MS = Number(process.env.DISPATCH_RETRY_MS ?? 15 * 1000);
 const WORKER_MIN_RUN_MS = Number(process.env.DISPATCH_MIN_RUN_MS ?? 60 * 1000);
 
-function launch(identity, repo, role, issueId, reviewPr) {
+function launch(identity, repo, role, issueId, reviewPr, endpoint) {
   // Devops work (deploy/release of in-flight work) needs the HOST docker socket,
   // so route devops identities to the devops-worker service; everything else gets
   // the standard agent-worker. Fire-and-forget: the worker runs detached; quick
@@ -61,8 +92,11 @@ function launch(identity, repo, role, issueId, reviewPr) {
   // Review task: the worker checks out the PR head (entrypoint) and the bridge
   // runs the review contract — the only outcome is a formal review comment.
   if (reviewPr) args.push("-e", "REVIEW_PR=" + reviewPr);
+  // Endpoint stamp: lets the per-endpoint launch gate read a running worker's
+  // endpoint via docker inspect (startup window before its session connects).
+  if (endpoint) args.push("-e", "DSH_DISPATCH_ENDPOINT=" + endpoint);
   args.push(service, "/app/apps/workers/agent-entrypoint.sh", identity);
-  console.log("[dispatcher] launching " + identity + " via " + service + (repo ? " (repo " + repo + ")" : "") + (issueId ? " (issue " + issueId + ")" : "") + (reviewPr ? " (review PR #" + reviewPr + ")" : ""));
+  console.log("[dispatcher] launching " + identity + " via " + service + (repo ? " (repo " + repo + ")" : "") + (issueId ? " (issue " + issueId + ")" : "") + (reviewPr ? " (review PR #" + reviewPr + ")" : "") + (endpoint ? " (endpoint " + endpoint + ")" : ""));
   const child = spawn("docker", args, { cwd: COMPOSE, stdio: ["ignore", "inherit", "inherit"], detached: true });
   child.on("error", (e) => console.error("[dispatcher] spawn error: " + e.message));
   child.unref();
@@ -99,38 +133,66 @@ while (true) {
     // completes; other execution resumes once the review column drains.
     const reviewWorkers = workers.filter((r) => r.role === "architect" && r.issueId != null && r.reviewPr != null);
     const execWorkers = workers.filter((r) => !(r.role === "architect" && r.issueId != null));
-    const eligible = reviewBacklog > 0 ? (reviewWorkers.length > 0 ? reviewWorkers : []) : execWorkers;
-    if (reviewBacklog > 0 && reviewWorkers.length === 0) {
-      console.log("[dispatcher] " + reviewBacklog + " item(s) in review — review worker not available (busy?); holding off execution work");
-    } else if (eligible.length > 0 && !(await workerRunning())) {
+    // Review backlog: while a PR-backed review item sits in the review column the
+    // dispatcher prefers the review worker so the pipeline (dispatch -> review ->
+    // merge) completes instead of being starved by back-to-back devon runs. When
+    // the review worker is NOT available (archi busy/at endpoint cap) execution is
+    // allowed again — per-endpoint parallelism (Spec 05) means a junior run on the
+    // mac-mini endpoint never delays archi's review on llama-swap; the launch gate
+    // below still keeps same-endpoint work off the busy review slot.
+    const eligible = reviewBacklog > 0
+      ? (reviewWorkers.length > 0 ? reviewWorkers : execWorkers)
+      : execWorkers;
+    if (reviewBacklog > 0 && reviewWorkers.length === 0 && execWorkers.length > 0) {
+      console.log("[dispatcher] " + reviewBacklog + " item(s) in review — review worker not available; execution allowed on other endpoints");
+    } else if (reviewBacklog > 0 && reviewWorkers.length === 0) {
+      console.log("[dispatcher] " + reviewBacklog + " item(s) in review — no review worker and no execution work; waiting");
+    } else if (eligible.length === 0) {
+      console.log("[dispatcher] no dispatchable work — waiting");
+    }
+    if (eligible.length > 0) {
       // Rotate: prefer an identity other than the one we just launched. If we
       // come back around to the same identity, that's fine — it means everyone
       // else had no work (or busy endpoints) this cycle.
       const others = eligible.filter((r) => r.identity !== lastIdentity);
       const job = (others.length > 0 ? others : eligible)[0];
       lastIdentity = job.identity;
-      // Claim the picked item BEFORE launching, so the board shows it in_progress
-      // (deterministic, no LLM) and the worker is scoped to exactly that issue.
-      if (await claim(job.identity, job.issueId)) {
-        launch(job.identity, job.repo ?? REPO_MAP[job.identity] ?? "", job.role, job.issueId, job.reviewPr ?? null);
-        // Fire-and-forget launch. A worker that fails fast (endpoint busy 409,
-        // auth error) exits within seconds; check shortly after and if nothing
-        // is running, treat it as a failed attempt and retry the next identity
-        // soon instead of sleeping a full tick. Long-running workers are left
-        // alone — the next poll picks up after they finish.
-        await sleep(WORKER_MIN_RUN_MS);
-        const running = await workerRunning();
-        if (!running) {
-          console.log("[dispatcher] " + job.identity + " worker not running after " + Math.round(WORKER_MIN_RUN_MS / 1000) + "s — likely failed; retrying next identity in " + Math.round(RETRY_AFTER_FAILURE_MS / 1000) + "s");
-          waitMs = RETRY_AFTER_FAILURE_MS;
-        } else {
-          console.log("[dispatcher] " + job.identity + " worker is running — normal cycle, next poll in " + Math.round(TICK / 1000) + "s");
-        }
-      } else {
+      // Per-endpoint launch gate (Spec 05): mirror the API's connect gate. A
+      // worker may launch only if (a) no RUNNING container is already on its
+      // endpoint (the launch-to-connect window the API cannot see yet) and
+      // (b) the global active cap is not reached. Different endpoints -> parallel.
+      const running = await runningWorkers();
+      const runningEndpoints = await endpointsOfRunning(running);
+      const maxActive = Number(res.maxActive ?? 2);
+      const endpointFree = !runningEndpoints.includes(job.endpoint);
+      const underCap = maxActive <= 0 || running.length < maxActive;
+      if (!endpointFree || !underCap) {
+        console.log("[dispatcher] not launching " + job.identity + " (" + (job.endpoint ?? "?") + "): " +
+          (endpointFree ? "at active cap (" + maxActive + ")" : "endpoint in use (" + runningEndpoints.join(", ") + ")") +
+          " — waiting");
         waitMs = RETRY_AFTER_FAILURE_MS;
+      } else {
+        // Claim the picked item BEFORE launching, so the board shows it in_progress
+        // (deterministic, no LLM) and the worker is scoped to exactly that issue.
+        if (await claim(job.identity, job.issueId)) {
+          launch(job.identity, job.repo ?? REPO_MAP[job.identity] ?? "", job.role, job.issueId, job.reviewPr ?? null, job.endpoint);
+          // Fire-and-forget launch. A worker that fails fast (endpoint busy 409,
+          // auth error) exits within seconds; check shortly after and if nothing
+          // is running, treat it as a failed attempt and retry the next identity
+          // soon instead of sleeping a full tick. Long-running workers are left
+          // alone — the next poll picks up after they finish.
+          await sleep(WORKER_MIN_RUN_MS);
+          const running2 = await workerRunning();
+          if (!running2) {
+            console.log("[dispatcher] " + job.identity + " worker not running after " + Math.round(WORKER_MIN_RUN_MS / 1000) + "s — likely failed; retrying next identity in " + Math.round(RETRY_AFTER_FAILURE_MS / 1000) + "s");
+            waitMs = RETRY_AFTER_FAILURE_MS;
+          } else {
+            console.log("[dispatcher] " + job.identity + " worker is running — normal cycle, next poll in " + Math.round(TICK / 1000) + "s");
+          }
+        } else {
+          waitMs = RETRY_AFTER_FAILURE_MS;
+        }
       }
-    } else if (workers.length > 0) {
-      console.log("[dispatcher] work available but a worker is already running — waiting");
     }
   } catch (e) {
     console.error("[dispatcher] " + (e instanceof Error ? e.message : String(e)));
