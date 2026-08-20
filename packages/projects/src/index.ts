@@ -153,6 +153,10 @@ function reviewItems(db: Db): WorkItem[] {
         "Architect: submit a FORMAL review with review_pr (prNumber " + (row?.pr_number ?? "<pr number>") +
         ", issueId " + i.id + " — pass ONLY issueId for repo resolution, never owner/repo) — " +
         "APPROVED or REQUEST_CHANGES; a chat message is not a review. " +
+        "Invoke the tool EXACTLY as a tool call, e.g. <invoke name=\"review_pr\">" +
+        "<parameter name=\"prNumber\">" + (row?.pr_number ?? "<pr number>") + "</parameter>" +
+        "<parameter name=\"issueId\">" + i.id + "</parameter>" +
+        "<parameter name=\"event\">APPROVED</parameter></invoke> — do not describe or quote the call in prose, just invoke it. " +
         "review_pr auto-advances the issue out of review; do NOT call update_issue_status for " +
         "review/deploy transitions (the deterministic lane wrapper handles them and update_issue_status " +
         "to deploy is gated). " +

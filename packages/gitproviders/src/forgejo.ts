@@ -144,9 +144,12 @@ export class ForgejoProvider implements GitHostProvider {
   }
 
   async reviewPr(owner: string, repo: string, prNumber: number, event: "APPROVED" | "REQUEST_CHANGES" | "COMMENT", body?: string): Promise<{ id: number; state: string; user: string }> {
+    // Forgejo rejects reviews with an EMPTY body ("review event requires a body").
+    // Fall back to a non-empty default so a body-less review call still lands.
+    const reviewBody = body && body.trim() ? body : event === "APPROVED" ? "Approved." : event === "REQUEST_CHANGES" ? "Requested changes." : "Review comment.";
     const data = await request(this.repoPath(owner, repo) + "/pulls/" + prNumber + "/reviews", this.cfg.token, {
       method: "POST",
-      body: JSON.stringify({ event, body: body ?? "" }),
+      body: JSON.stringify({ event, body: reviewBody }),
     });
     return {
       id: data.id ?? 0,
