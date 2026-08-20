@@ -1,6 +1,11 @@
 import { ContinuousAgentScheduler, OpenAICompatibleProvider, StubProvider } from "@collective/agentkit";
 import { runOneShot } from "./one-shot.js";
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+// pnpm runs package scripts from the package dir, but `agent:pi` is a workspace
+// ROOT script — spawn from the repo root so the recursive exec resolves it.
+const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 /**
  * The Collective continuous agent runtime.
@@ -65,7 +70,7 @@ const PI_EXECUTOR = process.env.PI_EXECUTOR !== "0";
 const executor = PI_EXECUTOR
   ? async (identity: string): Promise<void> => {
       const child = spawn("pnpm", ["agent:pi"], {
-        cwd: process.cwd(),
+        cwd: process.env.PI_BRIDGE_CWD ?? REPO_ROOT,
         stdio: "inherit",
         env: { ...process.env, IDENTITY: identity },
       });
