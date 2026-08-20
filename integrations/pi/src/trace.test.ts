@@ -10,14 +10,21 @@ describe("tracePlan (per-run pi trace capture)", () => {
     expect(p.enabled).toBe(true);
     expect(p.tracesDir).toMatch(/\.collective\/traces$/);
     expect(p.sessionsDir).toBe(join(p.tracesDir, "sessions"));
-    expect(p.sessionId).toBe("devon");
+    expect(p.sessionId.startsWith("devon-")).toBe(true);
   });
 
-  it("honors COLLECTIVE_TRACES_DIR and sanitizes the session id", () => {
+  it("honors COLLECTIVE_TRACES_DIR and sanitizes the session id prefix", () => {
     const p = tracePlan("JuniorBot@thecollective.com", { COLLECTIVE_TRACES_DIR: "/collective-traces" });
     expect(p.tracesDir).toBe("/collective-traces");
     expect(p.sessionsDir).toBe("/collective-traces/sessions");
-    expect(p.sessionId).toBe("juniorbot");
+    expect(p.sessionId.startsWith("juniorbot-")).toBe(true);
+  });
+
+  it("gives every run a UNIQUE session id (pi resumes an existing id, appending runs)", () => {
+    const a = tracePlan("managerbot@x.com", {}, new Date(1000));
+    const b = tracePlan("managerbot@x.com", {}, new Date(2000));
+    expect(a.sessionId).not.toBe(b.sessionId);
+    expect(a.sessionId.endsWith("-1000")).toBe(true);
   });
 
   it("disables tracing for empty / 0 / none values (back-compat with --no-session)", () => {
