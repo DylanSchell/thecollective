@@ -50,6 +50,44 @@ describe("callTool dispatch + role checks", () => {
   });
 });
 
+describe("deterministic role guards", () => {
+  function seed() {
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Archi','archi@t','architect','agent',0)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@t','developer','agent',0)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Mgr','mgr@t','manager','agent',0)");
+    return { db, ctx: { db, actorId: 3, actorRole: "manager" as const } };
+  }
+
+  it("assign_issue refuses assigning implementation work to the architect", async () => {
+    const { db, ctx } = seed();
+    const i = createIssue(db, { title: "Implement X" }); // status todo
+    const out = await callTool("assign_issue", { issueId: i.id, assigneeId: 1 }, ctx); // 1 = archi
+    expect(out).toMatch(/refused/);
+    expect(out).toMatch(/architect/);
+    expect(db.get("SELECT assignee_id FROM issues WHERE id = ?", i.id).assignee_id).toBeNull();
+  });
+
+  it("assign_issue still allows assigning to a developer", async () => {
+    const { db, ctx } = seed();
+    const i = createIssue(db, { title: "Implement X" });
+    const out = await callTool("assign_issue", { issueId: i.id, assigneeId: 2 }, ctx); // 2 = devon
+    expect(out).not.toMatch(/refused/);
+    expect(db.get("SELECT assignee_id FROM issues WHERE id = ?", i.id).assignee_id).toBe(2);
+  });
+
+  it("create_issue consumes an idea (marks seeded) when ideaId is passed", async () => {
+    const { db, ctx } = seed();
+    db.run("INSERT INTO ideas (title, description, status, submitted_by, created_at) VALUES ('Game idea','d','open',1,0)");
+    const idea = db.get("SELECT id FROM ideas") as { id: number };
+    const out = await callTool("create_issue", { title: "Implement game", ideaId: idea.id }, ctx);
+    expect(out).not.toMatch(/ERROR/);
+    const st = db.get("SELECT status FROM ideas WHERE id = ?", idea.id) as { status: string };
+    expect(st.status).toBe("seeded");
+  });
+});
+
 describe("tool input schemas are well-specified", () => {
   const schema = (name: string) => TOOLS.find((t) => t.name === name)!.inputSchema;
 
