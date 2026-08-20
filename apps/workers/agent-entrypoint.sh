@@ -75,6 +75,21 @@ if [ -n "${WORKSPACE_REPO:-}" ] && [ -n "${TOKEN:-}" ] && [ -n "${HOST:-}" ]; th
   export WORKSPACE_DIR="$REPO_DIR"
   export PI_PROJECT_DIR="$REPO_DIR"
   export CONTEXT_MODE_PROJECT_DIR="$REPO_DIR"
+  # AGit guard (deterministic): Forgejo auto-creates a PR for every refs/for/...
+  # push — silent duplicates that never register a board back-link (observed: a
+  # confused model pushed 8+ AGit topics for one issue). Reject refs/for pushes
+  # so open_pr is the ONLY PR-creation path. Written every run (fresh clone or
+  # pristine reset) so it can never rot.
+  cat > "$REPO_DIR/.git/hooks/pre-push" <<'HOOK'
+#!/bin/sh
+while read _local_ref _local_sha _remote_ref _remote_sha; do
+  case "$_remote_ref" in
+    refs/for/*) echo "refusing refs/for/... push — open_pr is the only PR-creation path" >&2; exit 1 ;;
+  esac
+done
+exit 0
+HOOK
+  chmod +x "$REPO_DIR/.git/hooks/pre-push"
 fi
 
 # 1c. Review runs (REVIEW_PR=<number>): the reviewer inspects the PR's actual
@@ -97,7 +112,25 @@ if [ -n "${REVIEW_PR:-}" ] && [ -n "${WORKSPACE_DIR:-}" ] && [ -d "$WORKSPACE_DI
   fi
 fi
 
-# 2. Standard pi cycle (the pi bridge wires the session + Collective tools).
+# 1d. Rework runs (REWORK_PR=<number>): a rework must push fixes to the PR's
+# EXISTING feature branch — check it out (like the review path) so the model's
+# only sane move is fix -> push to that branch; the git-truth sweep re-enters
+# review when the head changes. Resolve the real branch name via the Forgejo
+# API (falls back to a local rework-pr-<n> branch named from the PR ref).
+if [ -n "${REWORK_PR:-}" ] && [ -n "${WORKSPACE_DIR:-}" ] && [ -d "$WORKSPACE_DIR/.git" ] && [ -n "${TOKEN:-}" ] && [ -n "${GIT_HOST_BASE_URL:-}" ]; then
+  REWORK_BRANCH=""
+  REWORK_HEAD_REF=$(curl -s -m 15 -H "Authorization: token $TOKEN" "${GIT_HOST_BASE_URL%/}/api/v1/repos/${WORKSPACE_REPO}/pulls/${REWORK_PR}" 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const p=JSON.parse(d);process.stdout.write(p.head?.ref||"")}catch{}})' 2>/dev/null || true)
+  if [ -n "$REWORK_HEAD_REF" ] && [ "$REWORK_HEAD_REF" != "main" ]; then
+    if git -C "$WORKSPACE_DIR" fetch -q origin "pull/${REWORK_PR}/head:refs/remotes/origin/${REWORK_HEAD_REF}" 2>/dev/null; then
+      git -C "$WORKSPACE_DIR" checkout -q -f "$REWORK_HEAD_REF" 2>/dev/null && REWORK_BRANCH="$REWORK_HEAD_REF" && echo "[workspace] rework PR #${REWORK_PR} head branch '${REWORK_HEAD_REF}' checked out — push fixes to THIS branch, do NOT create a new PR" || true
+    fi
+  fi
+  if [ -z "$REWORK_BRANCH" ]; then
+    if git -C "$WORKSPACE_DIR" fetch -q origin "pull/${REWORK_PR}/head:rework-pr-${REWORK_PR}" 2>/dev/null; then
+      git -C "$WORKSPACE_DIR" checkout -q -f "rework-pr-${REWORK_PR}" 2>/dev/null && echo "[workspace] rework PR #${REWORK_PR} checked out as local 'rework-pr-${REWORK_PR}' (could not resolve head branch)" || true
+    fi
+  fi
+fi
 # Mark this as an in-stack worker so the bridge writes pi's provider config
 # (models.json/settings.json) — the image no longer ships the llama-swap
 # provider extension. The host wrapper must NOT do this (it has its own ~/.pi).
