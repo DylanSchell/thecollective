@@ -317,22 +317,8 @@ const heartbeat = setInterval(() => {
 }, 45_000);
 heartbeat.unref();
 
-// Total-cycle watchdog: a degenerate worker (LLM loop that keeps generating
-// and heartbeating after its task is done) would otherwise hold the identity
-// busy forever — heartbeats keep last_seen fresh so the stale-supersede never
-// fires, and the only recovery is a manual kill. Bound the whole run with a
-// generous cap (default 45 min, 2x the longest legit generation observed) and
-// clean up gracefully (session/end) instead of wedging the identity.
-const maxSeconds = Number(process.env.WORKER_MAX_SECONDS ?? 45 * 60);
-const watchdog = setTimeout(() => {
-  console.warn("worker exceeded " + maxSeconds + "s — terminating pi (deterministic cycle cap)");
-  pi.kill("SIGTERM");
-}, maxSeconds * 1000);
-watchdog.unref();
-
 async function cleanup() {
   clearInterval(heartbeat);
-  clearTimeout(watchdog);
   removeSession(sessionFile);
   // End the Collective session and WAIT for it (bounded) so a failed worker
   // cannot leave a zombie 'active' row that blocks the per-identity gate
