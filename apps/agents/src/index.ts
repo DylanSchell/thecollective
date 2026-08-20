@@ -1,5 +1,6 @@
 import { ContinuousAgentScheduler, OpenAICompatibleProvider, StubProvider } from "@collective/agentkit";
 import { runOneShot } from "./one-shot.js";
+import { spawn } from "node:child_process";
 
 /**
  * The Collective continuous agent runtime.
@@ -54,9 +55,35 @@ function parseIdentities(): string[] {
 const identities = parseIdentities();
 const llm = chooseProvider();
 
+// Standard-agent execution: delegate each scheduled cycle to the pi bridge
+// (integrations/pi, `pnpm agent:pi`) instead of the legacy in-process agentkit
+// tool-loop, so every LLM session is a real pi session that exports an HTML
+// trace to the host (~/.collective/traces) — the same runtime + traces as the
+// dispatcher's execution workers. The bridge connects/ends its own session;
+// the scheduler only decides WHEN (peek fingerprint / cooldown).
+const PI_EXECUTOR = process.env.PI_EXECUTOR !== "0";
+const executor = PI_EXECUTOR
+  ? async (identity: string): Promise<void> => {
+      const child = spawn("pnpm", ["agent:pi"], {
+        cwd: process.cwd(),
+        stdio: "inherit",
+        env: { ...process.env, IDENTITY: identity },
+      });
+      const code = await new Promise<number>((resolve) => {
+        child.on("close", resolve);
+        child.on("error", (e) => {
+          console.error("[agents] pi spawn failed:", e.message);
+          resolve(1);
+        });
+      });
+      if (code !== 0) throw new Error("pi agent run exited with code " + code);
+    }
+  : undefined;
+
 console.log("[agents] continuous runtime | api=" + DSH_API + " tick=" + TICK_MS + "ms cooldown=" + COOLDOWN_MS + "ms runOnce=" + RUN_ONCE);
 console.log("[agents] identities: " + identities.join(", "));
 console.log("[agents] llm: " + (llm.stub ? "stub" : "openai-compatible"));
+console.log("[agents] executor: " + (PI_EXECUTOR ? "pi (standard agent, traces on)" : "agentkit tool-loop (legacy)"));
 
 if (process.argv.includes("--once") || process.env.AGENT_MODE === "once") {
   const out = await runOneShot();
@@ -70,6 +97,7 @@ const scheduler = new ContinuousAgentScheduler({
   identities,
   tickMs: TICK_MS,
   cooldownMs: COOLDOWN_MS,
+  executor,
   onTick: (report) => {
     for (const run of report.runs) {
       if (run.acted) {

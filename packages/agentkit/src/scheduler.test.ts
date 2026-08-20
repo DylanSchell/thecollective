@@ -41,6 +41,29 @@ describe("ContinuousAgentScheduler", () => {
     expect(report.runs[0].output).toContain("issue#1");
   });
 
+  it("delegates to the executor when configured, without opening a scheduler-side session", async () => {
+    const calls: string[] = [];
+    (globalThis as any).fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      calls.push(u);
+      const method = (init?.method ?? "GET") as string;
+      if (u.endsWith("/api/agent/work/peek") && method === "POST") {
+        return { ok: true, json: async () => ({ items: work, fp: "fp" }) } as any;
+      }
+      throw new Error("unexpected call " + method + " " + u);
+    });
+    const ran: string[] = [];
+    const s = new ContinuousAgentScheduler({
+      apiBase: "http://x", llm: new StubProvider(),
+      identities: ["devon@thecollective.com"], tickMs: 1000, cooldownMs: 0,
+      executor: async (id) => { ran.push(id); },
+    });
+    const report = await s.tick();
+    expect(ran).toEqual(["devon@thecollective.com"]);
+    expect(report.runs[0].acted).toBe(true);
+    expect(calls.some((u) => u.endsWith("/api/agent/session"))).toBe(false);
+  });
+
   it("skips when there is no pending work — via peek, without opening a session", async () => {
     const calls: string[] = [];
     (globalThis as any).fetch = vi.fn(async (url: string, init?: RequestInit) => {
