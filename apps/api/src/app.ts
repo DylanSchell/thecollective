@@ -39,11 +39,13 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   const webDist = opts.webDist !== undefined ? opts.webDist : (process.env.WEB_DIST || null);
   const sessionTtlMs = opts.sessionTtlMs !== undefined ? opts.sessionTtlMs : Number(process.env.SESSION_TTL_MS || 24 * 3600 * 1000);
   // Cap on concurrently active agent sessions. llama-swap can multiplex two
-  // slower generations better than it can serialize long agents, and two slots
-  // let a dispatcher worker run alongside the manager/architect scheduler (the
-  // review loop no longer starves behind a single long execution). Tune with
-  // MAX_ACTIVE_AGENTS (default 2).
-  const maxActiveAgents = opts.maxActiveAgents !== undefined ? opts.maxActiveAgents : Number(process.env.MAX_ACTIVE_AGENTS || 2);
+  // slower generations better than it can serialize long agents. Three slots
+  // cover the current topology: devon (llama-swap exec) + junior (mac-mini exec)
+  // run in parallel while the architect's coordination/review session sits on
+  // llama-swap. The per-endpoint cap (below) keeps same-endpoint exec work
+  // serialized, so raising this never means two devon-class runs at once.
+  // Tune with MAX_ACTIVE_AGENTS (default 3).
+  const maxActiveAgents = opts.maxActiveAgents !== undefined ? opts.maxActiveAgents : Number(process.env.MAX_ACTIVE_AGENTS || 3);
   // Per-endpoint concurrency cap (Spec 05): agents on DIFFERENT resolved endpoints
   // run in parallel; agents on the SAME endpoint serialize. This lets devon
   // (llama-swap) and junior (mac-mini qwen36-35b) run side-by-side while two

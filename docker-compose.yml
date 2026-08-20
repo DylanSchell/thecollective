@@ -27,7 +27,7 @@ services:
       WEB_DIST: /app/apps/web/dist
       # Concurrent agent slots: 2 lets a dispatcher worker run alongside the
       # manager/architect scheduler (review loop no longer starves).
-      MAX_ACTIVE_AGENTS: ${MAX_ACTIVE_AGENTS:-2}
+      MAX_ACTIVE_AGENTS: ${MAX_ACTIVE_AGENTS:-3}
       # Git host config (from .env)
       GIT_HOST_KIND: ${GIT_HOST_KIND:-}
       GIT_HOST_BASE_URL: ${GIT_HOST_BASE_URL:-}

@@ -370,7 +370,7 @@ describe("harness standard cycle (integration)", () => {
     const res = await (await req(app, "/api/dispatch/pending")).json();
     expect(res.reviewBacklog).toBe(1);
     // the dispatcher's per-endpoint launch gate respects the global active cap
-    expect(res.maxActive).toBe(2);
+    expect(res.maxActive).toBe(3);
   });
 
   it("dispatch/pending reports each worker's resolved endpoint for the per-endpoint launch gate", async () => {
