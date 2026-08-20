@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectSession, removeSession, writeSession } from "./session.js";
 import { endpointEnvOverrides, type ResolvedConfigLike } from "./endpoint.js";
+import { tracePlan, latestSessionFile, htmlPathFor, type TracePlan } from "./trace.js";
 import {
   matchProject, boardIssues, scopedIssues, workSummary,
   type CollectiveProject, type CollectiveIssue, type BoardResponse,
@@ -149,7 +151,21 @@ const instruction = scopedIssue
 // lives in its config dir (default ~/.pi/agent); redirecting it would discard the
 // user's model setup and make pi fall back to its default (credit-based) provider.
 console.log("--- invoking pi ---");
-const piArgs = ["-e", EXTENSION, "--system-prompt", systemPrompt, "-p", instruction, "--no-session"];
+// Every pi agent run leaves a trace: pi's session JSONL (--session-dir/--session-id)
+// plus an HTML export rendered after the run, stored on the host under
+// ~/.collective/traces (COLLECTIVE_TRACES_DIR overrides; in-stack workers mount
+// a host dir there). Opt out with COLLECTIVE_TRACES_DIR=0/off/none (back-compat
+// with the old always --no-session behavior).
+const trace = tracePlan(identity, process.env);
+const piArgs = ["-e", EXTENSION, "--system-prompt", systemPrompt, "-p", instruction];
+if (trace.enabled) {
+  mkdirSync(trace.sessionsDir, { recursive: true });
+  piArgs.push("--session-dir", trace.sessionsDir, "--session-id", trace.sessionId);
+  console.log("trace: enabled | session-dir", trace.sessionsDir, "| html ->", trace.tracesDir);
+} else {
+  piArgs.push("--no-session");
+  console.log("trace: disabled (COLLECTIVE_TRACES_DIR off)");
+}
 // Execution roles get hands-on local tools (read/bash/edit/write). Without
 // --approve, pi runs in a cautious "investigate" mode and refuses to edit files
 // or run commands — so approve project-local files for the run.
@@ -210,8 +226,38 @@ pi.on("error", (err) => {
 });
 pi.on("close", (code) => {
   if (code !== 0) console.warn("pi exited with code", code);
-  void cleanup().then(() => process.exit(code ?? 0));
+  void (async () => {
+    // Render the run's trace to HTML before the ephemeral container exits.
+    if (trace.enabled) await exportTrace(trace);
+    await cleanup();
+    process.exit(code ?? 0);
+  })();
 });
+
+/**
+ * Export the run's session to an HTML trace (pi --export <session> <out>).
+ * Pure offline render of the JSONL — no LLM call. The HTML lands flat in the
+ * traces dir; the raw JSONL stays under tracesDir/sessions.
+ */
+async function exportTrace(trace: TracePlan): Promise<void> {
+  const sessionFile = latestSessionFile(trace.sessionsDir, trace.sessionId);
+  if (!sessionFile) {
+    console.warn("[trace] no session file found for", trace.sessionId, "— nothing to export");
+    return;
+  }
+  const htmlPath = htmlPathFor(trace.tracesDir, sessionFile);
+  console.log("[trace] exporting", sessionFile, "->", htmlPath);
+  const exporter = spawn("pi", ["--export", sessionFile, htmlPath], { stdio: "inherit" });
+  const code = await new Promise<number>((resolve) => {
+    exporter.on("close", resolve);
+    exporter.on("error", (err) => {
+      console.error("failed to start pi --export:", err.message);
+      resolve(1);
+    });
+  });
+  if (code === 0) console.log("[trace] html exported ->", htmlPath);
+  else console.warn("[trace] pi --export exited with code", code);
+}
 
 // Heartbeat: keep the session's last_seen fresh while pi waits on a long LLM
 // generation, so the API never mistakes a healthy-but-slow turn for a dead
