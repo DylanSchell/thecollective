@@ -1,4 +1,7 @@
 import { describe, it, expect } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { GitWorkspace, resolveRepoRoot } from "./index.js";
 import type { GitHostProvider } from "@collective/gitproviders";
 
@@ -23,6 +26,18 @@ function fakeProvider(): GitHostProvider {
 describe("GitWorkspace", () => {
   it("resolveRepoRoot finds the repo root", () => {
     expect(resolveRepoRoot(process.cwd()).endsWith("thecollective")).toBe(true);
+  });
+
+  it("resolveOwnerRepo falls back to the session default repo when there is no git remote", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nows-"));
+    try {
+      const ws = new GitWorkspace(dir, fakeProvider(), "thecollective/aircade");
+      const { owner, repo } = await (ws as any).resolveOwnerRepo();
+      expect(owner).toBe("thecollective");
+      expect(repo).toBe("aircade");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("derives a conventional-commit branch name", async () => {

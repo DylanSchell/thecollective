@@ -148,6 +148,7 @@ function reviewItems(db: Db): WorkItem[] {
       : "the open PR for this issue (find it via list_prs)";
     return {
       kind: "review", id: i.id,
+      repo: row?.pr_repo ?? undefined,
       title: "Review: " + i.title,
       hint: "Issue #" + i.id + " is in review — " + prRef + " is awaiting review. " +
         "Architect: submit a FORMAL review with review_pr (prNumber " + (row?.pr_number ?? "<pr number>") +

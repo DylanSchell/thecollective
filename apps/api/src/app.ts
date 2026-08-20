@@ -602,14 +602,36 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // Per-identity Forgejo tokens (agents act as themselves, not as the operator):
   // mounted at FORGEJO_TOKENS_FILE (compose), keyed by email local-part.
   const forgejoTokensFile = process.env.FORGEJO_TOKENS_FILE;
-  function actorGit(actorEmail?: string | null): GitWorkspace | null {
-    if (!forgejoTokensFile || !actorEmail) return gitWorkspace;
+  // Deterministic per-session default repo ("owner/name") so PR tools never make
+  // the model guess: the actor's claimed in_progress issue wins (execution
+  // workers), else the first review-lane item for their role (coordination — the
+  // API container has no git remote, so this is what lets list_prs etc. resolve
+  // the repo without explicit args).
+  function sessionDefaultRepo(s: Session): string | undefined {
+    if (s.email || s.name) {
+      const claimed = db.get<{ git_repo: string | null }>(
+        "SELECT p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id " +
+          "WHERE i.status='in_progress' AND i.claimed_by IS NOT NULL AND (i.claimed_by = ? OR i.claimed_by = ?) " +
+          "AND p.git_repo IS NOT NULL ORDER BY i.id DESC LIMIT 1",
+        s.email ?? "", s.name ?? "",
+      );
+      if (claimed?.git_repo) return claimed.git_repo;
+    }
     try {
-      const user = actorEmail.split("@")[0];
+      const work = projects.getPendingWork(db, s.role);
+      const review = work.find((w) => w.kind === "review") as { repo?: string } | undefined;
+      if (review?.repo) return review.repo;
+    } catch { /* pending work must never break tool calls */ }
+    return undefined;
+  }
+  function actorGit(s: Session): GitWorkspace | null {
+    if (!forgejoTokensFile || !s.email) return gitWorkspace;
+    try {
+      const user = s.email.split("@")[0];
       const tokens = JSON.parse(readFileSync(forgejoTokensFile, "utf8")) as Record<string, string>;
       const token = tokens[user];
       if (!token) return gitWorkspace;
-      return gitOpsFromEnv(process.env, { token });
+      return gitOpsFromEnv(process.env, { token, defaultRepo: sessionDefaultRepo(s) });
     } catch {
       return gitWorkspace;
     }
@@ -623,7 +645,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     }
     const { name, args } = c.req.valid("json");
     const result = await callTool(name, args ?? {}, {
-      db, actorId: s.userId, actorRole: s.role, git: actorGit(s.email),
+      db, actorId: s.userId, actorRole: s.role, git: actorGit(s),
       actorName: s.name, actorEmail: s.email ?? undefined,
     } satisfies ToolCtx);
     logActivity(db, { actorId: s.userId, actorEmail: s.email, actorRole: s.role, action: name, summary: summarizeTool(name, args) });
