@@ -60,6 +60,15 @@ services:
       IDENTITIES: ${IDENTITIES:-managerbot@thecollective.com,archi@thecollective.com}
       TICK_MS: ${TICK_MS:-60000}
       COOLDOWN_MS: ${COOLDOWN_MS:-120000}
+      # Standard-agent execution: coordination cycles run through the pi bridge
+      # (same runtime as the dispatcher's workers), exporting an HTML trace to
+      # ~/.collective/traces on the host. PI_EXECUTOR=0 restores the legacy
+      # in-process agentkit tool-loop (no traces).
+      PI_EXECUTOR: ${PI_EXECUTOR:-1}
+      PI_PROVIDER: llama-swap
+      LLAMA_SWAP_URL: ${LLAMA_SWAP_URL:-http://host.docker.internal:8080}
+      PI_MODEL: ${LLM_MODEL:-deepseek-v4-flash-0731}
+      COLLECTIVE_TRACES_DIR: /collective-traces
       # LLM config (OpenAI-compatible endpoint). Default points at a host llama-swap.
       # Override LLM_BASE_URL / LLM_MODEL / LLM_API_KEY in .env as needed.
       LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:8080/v1}
@@ -67,6 +76,8 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       DSH_LLM_KEY: ${DSH_LLM_KEY:-}
+    volumes:
+      - ${COLLECTIVE_TRACES_HOST_DIR:-~/.collective/traces}:/collective-traces
       DSH_LLM_MODEL: ${DSH_LLM_MODEL:-}
       STUB_LLM: ${STUB_LLM:-}
     command: ["pnpm", "--filter", "@collective/agents", "start"]

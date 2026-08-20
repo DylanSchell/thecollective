@@ -26,6 +26,15 @@ export interface SchedulerOptions {
    * loop from going permanently blind on a stale queue. Default 600_000 (10 min).
    */
   forceCheckMs?: number;
+  /**
+   * Optional external executor. When provided, replaces the built-in tool-loop:
+   * the scheduler still decides WHEN (peek fingerprint / cooldown / change gate),
+   * but the actual cycle is delegated — e.g. to the standard pi bridge child,
+   * which connects its own session, runs the standard agent, exports an HTML
+   * trace, and ends the session. No scheduler-side session is opened in this
+   * mode, so the executor's session is the one that gets traced.
+   */
+  executor?: (identity: string) => Promise<void>;
   /** Max tool-call turns per run. Default 8. */
   maxTurns?: number;
   /** Liveness heartbeat interval while a cycle is running. Default 30s — keeps
@@ -93,6 +102,13 @@ export class ContinuousAgentScheduler {
       return { identity, acted: false, skipped: "no-change" };
     }
     this.lastPeekFp.set(identity, fp);
+    // External executor mode: the scheduler only decides WHEN. The executor (e.g.
+    // the pi bridge) connects its own session — so every LLM session produced by
+    // the run is traced — then ends it. No scheduler-side session/slot is held.
+    if (this.opts.executor) {
+      await this.opts.executor(identity);
+      return { identity, acted: true, output: "executor: delegated to standard agent run" };
+    }
     const session = await client.connect(identity);
     try {
       const inbox = await client.inbox(session.token);
