@@ -777,9 +777,30 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       console.log("[recover] issue " + cl.id + " claimed by " + cl.claimed_by + " returned to todo (claim stale, persona not working)");
     }
   }
+  // Deterministic PR-less review sweep (no LLM): the system advances claimed
+  // in_progress items to review when a session ends without a PR (archi then
+  // arbitrates), and open_pr sets the pr back-link. An item sitting in review
+  // WITHOUT a pr back-link is a PR-less ghost (manual lane move, or a
+  // session-end advance that never produced a PR) — it can never merge, so it
+  // would freeze the whole review hold-off forever (observed: #74 sat in review
+  // for hours while the dispatcher held off ALL execution work). Bounce it back
+  // to todo after a grace period a fresh open_pr write could still be racing;
+  // the assignee is kept so the dispatcher re-claims and re-attempts.
+  function sweepPrlessReview(now = Date.now()): void {
+    const GHOST_GRACE_MS = 10 * 60_000;
+    const ghosts = db.query<{ id: number }>(
+      "SELECT id FROM issues WHERE status='review' AND (pr_number IS NULL OR pr_repo IS NULL) AND updated_at < ?",
+      now - GHOST_GRACE_MS,
+    );
+    for (const g of ghosts) {
+      db.run("UPDATE issues SET status='todo', claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=?", now, g.id);
+      console.log("[reconcile] issue " + g.id + " in review with no PR — returned to todo (PR-less ghost)");
+    }
+  }
   app.get("/api/dispatch/pending", async (c) => {
     await reconcileMergedReviewItems();
     recoverStuckClaims(Date.now());
+    sweepPrlessReview(Date.now());
     const out = AGENT_USERS
       .filter((u) => !COORDINATION_ROLES.has(u.role))
       .map((u) => {

@@ -290,6 +290,36 @@ describe("harness standard cycle (integration)", () => {
     expect(row[0].last_seen_at).toBeGreaterThan(Date.now() - 5_000);
   });
 
+  it("dispatch/pending sweeps PR-less review ghosts back to todo (no freeze)", async () => {
+    const { db, devon } = seedDb();
+    const { app } = createApp(db);
+    const ghost = createIssue(db, { title: "PR-less ghost", assigneeId: devon });
+    db.run("UPDATE issues SET status='review', pr_number=NULL, pr_repo=NULL, updated_at=? WHERE id=?", Date.now() - 11 * 60_000, ghost.id);
+    const res = await (await req(app, "/api/dispatch/pending")).json();
+    expect(res.reviewBacklog).toBe(0);
+    const row = db.query<{ status: string; assignee_id: number | null }>("SELECT status, assignee_id FROM issues WHERE id=?", ghost.id)[0];
+    expect(row.status).toBe("todo");
+    expect(row.assignee_id).toBe(devon); // kept so the dispatcher re-claims
+  });
+
+  it("dispatch/pending keeps a review item with a pr back-link in review", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const real = createIssue(db, { title: "has PR" });
+    db.run("UPDATE issues SET status='review', pr_number=99, pr_repo='dylan/thecollective', updated_at=? WHERE id=?", Date.now() - 11 * 60_000, real.id);
+    const res = await (await req(app, "/api/dispatch/pending")).json();
+    expect(res.reviewBacklog).toBe(1);
+  });
+
+  it("dispatch/pending respects the grace period for fresh review items", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const fresh = createIssue(db, { title: "fresh review" });
+    db.run("UPDATE issues SET status='review', pr_number=NULL, pr_repo=NULL, updated_at=? WHERE id=?", Date.now() - 60_000, fresh.id);
+    const res = await (await req(app, "/api/dispatch/pending")).json();
+    expect(res.reviewBacklog).toBe(1); // under the 10-min grace: stays in review
+  });
+
   it("dispatch/pending reports execution-role work + review backlog for the dispatcher", async () => {
     const { db, devon } = seedDb();
     const { app } = createApp(db);
