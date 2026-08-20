@@ -23,7 +23,12 @@ export interface TracePlan {
   tracesDir: string;
   /** Where pi writes the raw session JSONL (tracesDir/sessions). */
   sessionsDir: string;
-  /** pi session id for this run (identity local-part, sanitized). */
+  /**
+   * pi session id for this run. UNIQUE per run (identity + timestamp): pi
+   * resumes an existing session id, which would append every subsequent run
+   * of the identity into ONE file and feed the model the whole accumulated
+   * history — polluting context and blurring run boundaries in the traces.
+   */
   sessionId: string;
 }
 
@@ -38,7 +43,7 @@ const DISABLED = new Set(["", "0", "false", "off", "none", "disabled"]);
  *   already hosts forgejo-agent-tokens.json). In-stack workers override this
  *   with a mounted /collective-traces.
  */
-export function tracePlan(identity: string, env: Record<string, string | undefined>): TracePlan {
+export function tracePlan(identity: string, env: Record<string, string | undefined>, now: Date = new Date()): TracePlan {
   const raw = env.COLLECTIVE_TRACES_DIR;
   const tracesDir = raw === undefined || raw === "" ? join(homedir(), ".collective", "traces") : raw;
   // Unset -> default on. Explicit disable values -> off. Everything else -> on.
@@ -48,7 +53,10 @@ export function tracePlan(identity: string, env: Record<string, string | undefin
     enabled,
     tracesDir,
     sessionsDir: join(tracesDir, "sessions"),
-    sessionId: local,
+    // Unique per run: pi resumes an existing session-id, appending later runs
+    // to the same file (observed: 7 runs / 93 min accumulated in one managerbot
+    // trace). A per-run id yields one fresh session (and one trace) per run.
+    sessionId: local + "-" + now.getTime(),
   };
 }
 
