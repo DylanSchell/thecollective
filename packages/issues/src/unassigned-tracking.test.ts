@@ -10,7 +10,7 @@ function makeDb(): Db {
 function issue(id: number, assignee: number | null): Issue {
   return {
     id, project_id: 1, title: "issue-" + id, description: "", status: "todo",
-    priority: "medium", assignee_id: assignee, labels: [], due_date: null,
+    priority: "medium", assignee_id: assignee, claimed_by: null, ci_error: null, labels: [], due_date: null,
     position: 0, release_id: null, created_at: 1, updated_at: 1, spec: null, spec_rank: null,
   };
 }

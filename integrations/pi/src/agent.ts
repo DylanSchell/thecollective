@@ -144,7 +144,7 @@ const workSummaryText = workSummary(workspaceProject, work);
 // (ISSUE_ID passed by the dispatcher). Implement exactly that issue — no LLM pick.
 const scopedIssueId = process.env.ISSUE_ID ? Number(process.env.ISSUE_ID) : null;
 const scopedIssue = scopedIssueId
-  ? await authed<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; prNumber: number | null }>(
+  ? await authed<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; prNumber: number | null; ciError: string | null }>(
       session.token, "/api/agent/issue/" + scopedIssueId,
     ).catch(() => null)
   : null;
@@ -213,6 +213,9 @@ const instruction = reviewPr && scopedIssue
       : reworkPr
       ? "Implement the REWORK for this issue: its open pull request #" + reworkPr + " had changes requested by review " +
         "(see the 'Review feedback' section in the issue description for exactly what must change). " +
+        (scopedIssue && scopedIssue.ciError
+          ? "The previous build FAILED CI — the merge gate refuses a failing build, so fix the code so the build passes. CI failure (deterministic, recorded by the merge sweep):\n" + scopedIssue.ciError + "\n"
+          : "") +
         "Fetch the PR's branch (git fetch origin, then list_prs to find the head branch — or git fetch " +
         "origin pull/" + reworkPr + "/head:<branch>), check it out, implement the requested changes, commit, " +
         "and push to THE SAME branch. Do NOT open a new pull request — open_pr refuses while this issue " +

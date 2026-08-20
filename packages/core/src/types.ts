@@ -29,6 +29,7 @@ export interface Issue {
   spec: string | null;
   spec_rank: "junior" | "senior" | null;
   claimed_by: string | null; // identity email of the worker that CLAIMED this item (the live worker, not the assignee)
+  ci_error: string | null; // deterministic CI-failure note (set by the merge sweep on a red build; cleared when the PR is green again)
   created_at: number; updated_at: number;
 }
 export type IssueStatus = "todo" | "in_progress" | "review" | "deploy" | "done";

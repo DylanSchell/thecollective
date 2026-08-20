@@ -784,7 +784,7 @@ export async function maybeMergeApprovedReview(
   db: Db,
   git: GitWorkspace,
   opts: { issueId: number },
-): Promise<{ merged: boolean; reason?: string; routed?: { status: string } }> {
+): Promise<{ merged: boolean; reason?: string; ciError?: string | null; headSha?: string | null; routed?: { status: string } }> {
   const row = db.get<{ pr_number: number | null; pr_repo: string | null; deployable: number }>(
     "SELECT i.pr_number, i.pr_repo, COALESCE(p.deployable,0) AS deployable FROM issues i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = ?",
     opts.issueId,
@@ -793,11 +793,26 @@ export async function maybeMergeApprovedReview(
   const [owner, repo] = row.pr_repo.split("/", 2);
   if (!owner || !repo) return { merged: false, reason: "no-pr-backlink" };
   const pr = await git.getPr({ owner, repo, prNumber: row.pr_number });
-  if (pr.merged === true || pr.state === "merged") return { merged: false, reason: "already-merged" };
-  if (pr.state !== "open" || pr.draft) return { merged: false, reason: "not-open" };
+  if (pr.merged === true || pr.state === "merged") {
+    clearCiError(db, opts.issueId);
+    return { merged: false, reason: "already-merged" };
+  }
+  if (pr.state !== "open" || pr.draft) {
+    clearCiError(db, opts.issueId);
+    return { merged: false, reason: "not-open" };
+  }
   const st = await git.getPrStatus({ owner, repo, prNumber: row.pr_number });
+  if (st.state === "failure" || st.state === "error") {
+    // Red build: deterministic rejection. Record the failure (the rework prompt
+    // carries it) and let the merge sweep return the item to the implementer.
+    const ciError = buildCiErrorText(st);
+    db.run("UPDATE issues SET ci_error=?, updated_at=? WHERE id=?", ciError, Date.now(), opts.issueId);
+    return { merged: false, reason: "ci-failing", ciError, headSha: pr.headSha ?? null };
+  }
+  // The PR's CI is green (success/pending/unknown): any recorded CI failure is
+  // stale — clear it so the rework prompt never cites an old failure.
+  clearCiError(db, opts.issueId);
   if (st.reviewState !== "approved") return { merged: false, reason: "not-approved" };
-  if (st.state === "failure" || st.state === "error") return { merged: false, reason: "ci-failing" };
   const merged = await git.mergePr({ owner, repo, prNumber: row.pr_number });
   if (merged.merged !== true && merged.state !== "merged") return { merged: false, reason: "merge-rejected" };
   const devops = db.get<{ id: number }>("SELECT id FROM users WHERE role='devops' ORDER BY id LIMIT 1");
@@ -806,6 +821,17 @@ export async function maybeMergeApprovedReview(
     devopsUserId: devops?.id ?? 0,
   });
   return { merged: true, routed: out ? { status: out.status } : undefined };
+}
+
+function clearCiError(db: Db, issueId: number): void {
+  db.run("UPDATE issues SET ci_error=NULL WHERE id=?", issueId);
+}
+
+function buildCiErrorText(st: { state: string; statuses: { context: string; state: string; targetUrl?: string; description?: string }[] }): string {
+  const bad = st.statuses.filter((s) => s.state === "failure" || s.state === "error");
+  const src = bad.length ? bad : st.statuses;
+  const text = src.map((s) => `[${s.state}] ${s.context}${s.description ? ": " + s.description : ""}${s.targetUrl ? " (" + s.targetUrl + ")" : ""}`).join("\n");
+  return text || "CI status: " + st.state;
 }
 
 export const TOOL_MAP: Record<string, CollectiveTool> = Object.fromEntries(TOOLS.map((t) => [t.name, t]));

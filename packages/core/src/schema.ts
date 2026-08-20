@@ -55,6 +55,7 @@ export const SCHEMA_SQL = [
     spec TEXT,
     spec_rank TEXT,
     reviewed_sha TEXT,
+    ci_error TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
@@ -162,6 +163,7 @@ export const MIGRATION_SQL = [
   `ALTER TABLE issues ADD COLUMN spec TEXT`,
   `ALTER TABLE issues ADD COLUMN spec_rank TEXT`,
   `ALTER TABLE issues ADD COLUMN reviewed_sha TEXT`,
+  `ALTER TABLE issues ADD COLUMN ci_error TEXT`,
   `CREATE TABLE IF NOT EXISTS issues_mirror (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     owner TEXT NOT NULL,
