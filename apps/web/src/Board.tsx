@@ -57,6 +57,8 @@ export function Board() {
   // In-lane drop target: which column + which index the dragged card would land at.
   const [dropPos, setDropPos] = useState<{ status: string; index: number } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Detail view popup: which issue is being viewed.
+  const [detailIssue, setDetailIssue] = useState<IssueDto | null>(null);
 
   const load = useCallback((q: BoardQuery) => {
     api.board(q).then(setBoard).catch(console.error);
@@ -237,6 +239,7 @@ export function Board() {
                     <div draggable
                       onDragStart={() => { setDragId(i.id); setDropPos(null); }}
                       onDragEnd={() => { setDragId(null); setDropPos(null); }}
+                      onClick={() => setDetailIssue(i)}
                       onDragOver={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -259,6 +262,12 @@ export function Board() {
                           </span>
                         )}
                       </div>
+                      {/* Spec badge */}
+                      {i.spec && i.spec.trim() !== "" && (
+                        <span title="Has a spec" style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "#fef3c7", color: "#92400e", fontWeight: 600 }}>
+                          spec
+                        </span>
+                      )}
                       {i.labels.length > 0 && (
                         <div style={{ display: "flex", gap: 4, marginTop: 6, flexWrap: "wrap" }}>
                           {i.labels.map((l) => (
@@ -284,6 +293,83 @@ export function Board() {
         })}
       </div>
       {!board && <p style={{ color: "#888" }}>Loading board…</p>}
+
+      {/* Detail view popup */}
+      {detailIssue && (
+        <div
+          onClick={() => setDetailIssue(null)}
+          style={{
+            position: "fixed", inset: 0, background: "rgba(0,0,0,0.4)",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            zIndex: 1000,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "#fff", borderRadius: 12, padding: 24, maxWidth: 640,
+              width: "90%", maxHeight: "80vh", overflowY: "auto",
+              boxShadow: "0 8px 32px rgba(0,0,0,.2)",
+            }}
+          >
+            {/* Header */}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 18 }}>{detailIssue.title}</h3>
+                <div style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 999, background: PRIORITY_COLORS[detailIssue.priority] ?? "#94a3b8", color: "#fff" }}>{detailIssue.priority}</span>
+                  <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 999, background: "#e2e8f0", color: "#475569" }}>{detailIssue.status}</span>
+                  {detailIssue.labels.length > 0 && detailIssue.labels.map((l) => (
+                    <span key={l} style={{ fontSize: 11, padding: "1px 8px", borderRadius: 999, background: "#e0e7ff", color: "#4338ca" }}>{l}</span>
+                  ))}
+                  {detailIssue.spec && detailIssue.spec.trim() !== "" && (
+                    <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "#fef3c7", color: "#92400e", fontWeight: 600 }}>spec</span>
+                  )}
+                </div>
+              </div>
+              <button
+                onClick={() => setDetailIssue(null)}
+                style={{ background: "none", border: "none", fontSize: 20, cursor: "pointer", color: "#64748b", lineHeight: 1 }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Description */}
+            <div style={{ marginBottom: 16 }}>
+              <strong style={{ fontSize: 13, color: "#64748b" }}>Description</strong>
+              <div style={{ fontSize: 13, whiteSpace: "pre-wrap", marginTop: 4, lineHeight: 1.5 }}>{detailIssue.description || "(no description)"}</div>
+            </div>
+
+            {/* Metadata */}
+            <div style={{ display: "flex", gap: 16, fontSize: 12, color: "#64748b", marginBottom: 16, flexWrap: "wrap" }}>
+              <span>Created: {fmtDate(detailIssue.created_at)}</span>
+              <span>Updated: {fmtDate(detailIssue.updated_at)}</span>
+              {detailIssue.assignee_id != null && (
+                <span>Assignee: {userById.get(detailIssue.assignee_id)?.name ?? "unknown"}</span>
+              )}
+              {detailIssue.due_date != null && (
+                <span style={{ color: isOverdue(detailIssue) ? "#dc2626" : "#64748b" }}>Due: {fmtDate(detailIssue.due_date)}</span>
+              )}
+            </div>
+
+            {/* Spec */}
+            {detailIssue.spec && detailIssue.spec.trim() !== "" ? (
+              <div>
+                <strong style={{ fontSize: 13, color: "#64748b" }}>Spec</strong>
+                <div style={{
+                  fontSize: 13, whiteSpace: "pre-wrap", marginTop: 4, lineHeight: 1.5,
+                  padding: 12, background: "#f8fafc", borderRadius: 8, border: "1px solid #e2e8f0",
+                }}>
+                  {detailIssue.spec}
+                </div>
+              </div>
+            ) : (
+              <div style={{ fontSize: 13, color: "#94a3b8", fontStyle: "italic" }}>No spec yet</div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
