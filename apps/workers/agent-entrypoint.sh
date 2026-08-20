@@ -72,6 +72,19 @@ if [ -n "${WORKSPACE_REPO:-}" ] && [ -n "${TOKEN:-}" ] && [ -n "${HOST:-}" ]; th
   export CONTEXT_MODE_PROJECT_DIR="$REPO_DIR"
 fi
 
+# 1c. Review runs (REVIEW_PR=<number>): the reviewer inspects the PR's actual
+# code, so fetch the PR head and check it out (the default branch stays
+# pristine; the review compares HEAD against origin/main via git). Forgejo
+# exposes refs/pull/<n>/head. If the fetch fails (no such PR), stay on main and
+# let the review instruction fall back to inspecting the repo + the PR data.
+if [ -n "${REVIEW_PR:-}" ] && [ -n "${WORKSPACE_DIR:-}" ] && [ -d "$WORKSPACE_DIR/.git" ]; then
+  if git -C "$WORKSPACE_DIR" fetch -q origin "pull/${REVIEW_PR}/head:review-pr-${REVIEW_PR}" 2>/dev/null; then
+    git -C "$WORKSPACE_DIR" checkout -q -f "review-pr-${REVIEW_PR}" 2>/dev/null && echo "[workspace] PR #${REVIEW_PR} head checked out for review" || true
+  else
+    echo "[workspace] could not fetch PR #${REVIEW_PR} head — reviewing on main"
+  fi
+fi
+
 # 2. Standard pi cycle (the pi bridge wires the session + Collective tools).
 cd /app
 exec pnpm agent:pi "$IDENTITY"

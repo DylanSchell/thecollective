@@ -116,10 +116,15 @@ services:
       # per-run pi traces: HTML exports land in ~/.collective/traces on the host
       COLLECTIVE_TRACES_DIR: /collective-traces
     volumes:
-      - ${WORKSPACE_HOST_DIR:-./data/workspace}:/workspace
       - ${FORGEJO_TOKENS_HOST_FILE:-~/.collective/forgejo-agent-tokens.json}:/run/secrets/forgejo-tokens.json:ro
       - ${COLLECTIVE_TRACES_HOST_DIR:-~/.collective/traces}:/collective-traces
     # no ports; no docker socket
+    # NOTE: no /workspace volume. Every run gets a FRESH container-local
+    # workspace: the entrypoint clones WORKSPACE_REPO into /workspace/<repo>
+    # (clean default branch) and the container teardown removes it. Workspaces
+    # are NEVER shared between agents/runs — multiple dev agents can run
+    # concurrently without cross-talk. Only traces (host debugging) and tokens
+    # are mounted.
 
   devops-worker:
     build: .
@@ -150,12 +155,14 @@ services:
       # per-run pi traces: HTML exports land in ~/.collective/traces on the host
       COLLECTIVE_TRACES_DIR: /collective-traces
     volumes:
-      - ${WORKSPACE_HOST_DIR:-./data/workspace}:/workspace
       - ${FORGEJO_TOKENS_HOST_FILE:-~/.collective/forgejo-agent-tokens.json}:/run/secrets/forgejo-tokens.json:ro
       - /var/run/docker.sock:/var/run/docker-host.sock
       - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy/thecollective:ro
       - ${COLLECTIVE_TRACES_HOST_DIR:-~/.collective/traces}:/collective-traces
     # no ports
+    # NOTE: no /workspace volume — same per-run container-local workspace as
+    # agent-worker (the deploy checkout mount above is the read-only platform
+    # repo for the self-redeploy runbook, separate from the run workspace).
 
   # --- Execution-role dispatcher (spec 06 §5) ---------------------------
   # Long-running; polls /api/dispatch/pending and launches an ephemeral

@@ -396,9 +396,31 @@ describe("harness standard cycle (integration)", () => {
     // manager is scheduler-driven and excluded
     const managerRow = rows.find((r: any) => r.identity === "managerbot@thecollective.com");
     expect(managerRow).toBeUndefined();
-    // architect is scheduler-driven (review/spec only) and excluded from execution dispatch
+    // architect is now dispatchable for REVIEW-lane work (worker with the repo
+    // checked out); with no review items it reports work 0
     const archiRow = rows.find((r: any) => r.identity === "archi@thecollective.com");
-    expect(archiRow).toBeUndefined();
+    expect(archiRow).toBeDefined();
+    expect(archiRow.work).toBe(0);
+    expect(archiRow.issueId).toBeNull();
+    expect(archiRow.reviewPr).toBeNull();
+  });
+
+  it("dispatch/pending surfaces review-lane work for the architect with the PR back-link", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Archi','archi@thecollective.com','architect','agent',?)", Date.now());
+    db.run("INSERT INTO projects (name, git_repo, deployable, created_at, updated_at) VALUES ('Aircade', 'thecollective/aircade', 1, ?, ?)", Date.now(), Date.now());
+    const proj = db.get<{ id: number }>("SELECT id FROM projects ORDER BY id DESC LIMIT 1")!;
+    // put an issue in review with a PR back-link (like a just-opened PR)
+    const { id } = createIssue(db, { title: "awaiting review", projectId: proj.id });
+    db.run("UPDATE issues SET status='review', pr_number=16, pr_repo='thecollective/aircade' WHERE id=?", id);
+    const res = await (await req(app, "/api/dispatch/pending")).json();
+    expect(res.reviewBacklog).toBe(1);
+    const archiRow = res.pending.find((r: any) => r.identity === "archi@thecollective.com");
+    expect(archiRow.work).toBe(1);
+    expect(archiRow.issueId).toBe(id);
+    expect(archiRow.reviewPr).toBe(16);
+    expect(archiRow.repo).toBe("thecollective/aircade");
   });
 
   it("work/peek resolves pending work deterministically without opening a session", async () => {

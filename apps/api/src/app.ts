@@ -762,17 +762,31 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // repo of the FIRST dispatchable item (from its project) so the dispatcher can
   // launch the worker into the right workspace. Falls back to a static per-identity
   // repo map in the dispatcher when no item has a project repo.
-  function dispatchableWork(identityEmail: string, role: string): { work: number; repo: string | null; issueId: number | null } {
+  function dispatchableWork(identityEmail: string, role: string): { work: number; repo: string | null; issueId: number | null; reviewPr: number | null } {
     const user = db.get<{ id: number }>("SELECT id FROM users WHERE email = ?", identityEmail);
-    if (!user) return { work: 0, repo: null, issueId: null };
+    if (!user) return { work: 0, repo: null, issueId: null, reviewPr: null };
     const candidate = (sql: string, ...params: (string | number)[]): { id: number; git_repo: string | null } | null =>
       db.get<{ id: number; git_repo: string | null }>(sql, ...params) ?? null;
     switch (role) {
-      // Architect is a scheduler-driven review/spec role (see COORDINATION_ROLES),
-      // never an execution worker — it must not be launched into a repo workspace
-      // where it could do implementation work instead of reviewing.
-      case "architect":
-        return { work: 0, repo: null, issueId: null };
+      // Architect is BOTH a scheduler-driven spec/idea role AND the reviewer of
+      // the review lane. Reviews are dispatched like implementation work: the
+      // review worker gets the repo checked out (same workspace contract as a
+      // dev agent) + the PR number to inspect; the only outcome is a formal
+      // review comment (APPROVED / REQUEST_CHANGES). Only items with a PR
+      // back-link are dispatchable — a PR-less ghost can never be reviewed and
+      // is swept back to todo by the PR-less sweep.
+      case "architect": {
+        const review = db.get<{ id: number; git_repo: string | null; pr_number: number | null }>(
+          "SELECT i.id, COALESCE(p.git_repo, i.pr_repo) AS git_repo, i.pr_number FROM issues i JOIN projects p ON p.id = i.project_id " +
+            "WHERE i.status='review' AND i.pr_number IS NOT NULL AND i.pr_repo IS NOT NULL ORDER BY i.created_at ASC LIMIT 1",
+        );
+        return {
+          work: db.get<{ n: number }>("SELECT COUNT(*) n FROM issues WHERE status='review' AND pr_number IS NOT NULL AND pr_repo IS NOT NULL")?.n ?? 0,
+          repo: review?.git_repo ?? null,
+          issueId: review?.id ?? null,
+          reviewPr: review?.pr_number ?? null,
+        };
+      }
       case "developer":
       case "marketing":
       case "documentation":
@@ -788,6 +802,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           work: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE assignee_id = ? AND status IN ('todo','in_progress')", user.id)?.n ?? 0,
           repo: c?.git_repo ?? null,
           issueId: c?.id ?? null,
+          reviewPr: null,
         };
       }
       case "devops":
@@ -797,6 +812,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
             "SELECT i.id, p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.status IN ('deploy','in_progress','review') AND p.git_repo IS NOT NULL ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
           )?.git_repo ?? null,
           issueId: null,
+          reviewPr: null,
         };
       case "support":
         // Only unhandled reports count as dispatchable work: exclude the support
@@ -807,9 +823,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           )?.n ?? 0,
           repo: null,
           issueId: null,
+          reviewPr: null,
         };
       default:
-        return { work: 0, repo: null, issueId: null };
+        return { work: 0, repo: null, issueId: null, reviewPr: null };
     }
   }
 
@@ -849,8 +866,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // that is no longer working (stale claim — session dead, no heartbeat) is moved
   // back to todo so it can be re-claimed. Runs on every dispatch poll.
   function recoverStuckClaims(now = Date.now()): void {
-    const claims = db.query<{ id: number; claimed_by: string }>(
-      "SELECT id, claimed_by FROM issues WHERE status='in_progress' AND claimed_by IS NOT NULL",
+    const claims = db.query<{ id: number; claimed_by: string; status: string }>(
+      "SELECT id, claimed_by, status FROM issues WHERE claimed_by IS NOT NULL AND status IN ('in_progress','review')",
     );
     for (const cl of claims) {
       const persistedAlive = (db.get<{ last_seen_at: number | null }>(
@@ -858,8 +875,16 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       )?.last_seen_at ?? 0) >= now - maxAgentIdleMs;
       const memAlive = [...SESSIONS.values()].some((s) => (s.email === cl.claimed_by || s.name === cl.claimed_by) && now - s.lastSeen < maxAgentIdleMs);
       if (persistedAlive || memAlive) continue;
-      db.run("UPDATE issues SET status='todo', claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=?", now, cl.id);
-      console.log("[recover] issue " + cl.id + " claimed by " + cl.claimed_by + " returned to todo (claim stale, persona not working)");
+      // in_progress: back to todo for re-claim. review: release the claim but
+      // STAY in the review lane (a dead review worker must not strand the PR;
+      // the lane re-dispatches the review).
+      if (cl.status === "review") {
+        db.run("UPDATE issues SET claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=? AND claimed_by=?", now, cl.id, cl.claimed_by);
+        console.log("[recover] issue " + cl.id + " review claim by " + cl.claimed_by + " released (worker not alive) — re-dispatches");
+      } else {
+        db.run("UPDATE issues SET status='todo', claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=?", now, cl.id);
+        console.log("[recover] issue " + cl.id + " claimed by " + cl.claimed_by + " returned to todo (claim stale, persona not working)");
+      }
     }
   }
   // Deterministic PR-less review sweep (no LLM): the system advances claimed
@@ -887,7 +912,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     recoverStuckClaims(Date.now());
     sweepPrlessReview(Date.now());
     const out = AGENT_USERS
-      .filter((u) => !COORDINATION_ROLES.has(u.role))
+      .filter((u) => !COORDINATION_ROLES.has(u.role) || u.role === "architect")
       .map((u) => {
         const resolved = configStore.resolveAgentConfig(db, u.role);
         // Endpoint busy: another live session is on this identity's resolved
@@ -933,10 +958,17 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       console.log("[dispatch] claimed issue " + issueId + " for " + identity);
     } else if (issue.status === "in_progress" && issue.claimed_by === identity) {
       db.run("UPDATE issues SET claimed_at=?, updated_at=? WHERE id=?", now, now, issueId);
+    } else if (issue.status === "review" && issue.claimed_by == null) {
+      // Review task (architect review worker): stay in the review lane — the
+      // lane drives the dispatcher's review hold-off AND the manager's merge
+      // job — but record the claim so the item is scoped to one review run and
+      // not re-picked while the worker is in flight. Released by
+      // recoverStuckClaims if the review worker dies.
+      db.run("UPDATE issues SET claimed_by=?, claimed_at=?, updated_at=? WHERE id=? AND claimed_by IS NULL", identity, now, now, issueId);
     } else {
       return c.json({ error: "issue not claimable in state " + issue.status }, 409);
     }
-    return c.json({ ok: true, issueId, status: "in_progress" });
+    return c.json({ ok: true, issueId, status: issue.status === "review" ? "review" : "in_progress" });
   });
 
   // ---------- Dashboard / observability ----------
