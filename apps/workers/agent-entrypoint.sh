@@ -36,6 +36,11 @@ git config --global user.email "${GIT_COMMITTER_EMAIL:-$IDENTITY}"
 # shared workspace volume (and a stale clone of another project can't hijack the
 # run). The effective WORKSPACE_DIR is re-exported to the repo directory so the
 # workspace-scoping logic matches the right project.
+#
+# Workspaces are per-run container-local (no volume): a fresh clone every run,
+# torn down with the container. WORKSPACE_DIR must EXIST for all roles (even
+# repo-less ones like support) — the bridge spawns pi with cwd=$WORKSPACE_DIR.
+mkdir -p "$WORKSPACE_DIR"
 if [ -n "${WORKSPACE_REPO:-}" ] && [ -n "${TOKEN:-}" ] && [ -n "${HOST:-}" ]; then
   REPO_NAME="${WORKSPACE_REPO##*/}"
   REPO_DIR="$WORKSPACE_DIR/$REPO_NAME"

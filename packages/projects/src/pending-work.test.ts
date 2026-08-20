@@ -82,9 +82,9 @@ describe("getPendingWork role-matched queue", () => {
     const w = getPendingWork(db, "manager");
     expect(w.some((i) => i.kind === "issue" && i.title === "mgr-task")).toBe(true);
   });
-  it("architect sees unseeded ideas (open or accepted) and idea-stage projects", () => {
+  it("architect peek is the spec-task pool only (no ideas / idea-stage projects — seeding is the manager's job)", () => {
     const w = getPendingWork(db, "architect");
-    expect(w.map((i) => i.kind + ":" + i.title).sort()).toEqual(["idea:idea-accepted", "idea:idea-open", "project:proj-idea"]);
+    expect(w.map((i) => i.kind + ":" + i.title)).toEqual(["issue:issue-todo"]);
   });
 
   it("seeded ideas leave both the manager and architect queues", () => {
@@ -158,9 +158,28 @@ describe("getPendingWork role-matched queue", () => {
     const w = getPendingWork(db, "architect");
     // reviews are NOT scheduler work anymore: the architect's review lane is
     // dispatched by the dispatcher as a worker with the repo checked out. The
-    // coordination peek is spec/idea work only.
+    // coordination peek is the spec-task pool only.
     expect(w.every((x) => x.kind !== "review")).toBe(true);
-    expect(w.some((x) => x.kind === "idea" || x.kind === "project")).toBe(true);
+    expect(w.every((x) => x.kind === "issue" && x.hint.includes("NO SPEC"))).toBe(true);
+  });
+
+  it("architect peek returns exactly ONE spec task per cycle — the highest-priority spec-less todo", () => {
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'has spec','','todo','low',1,1)");
+    const withSpec = db.get<{ id: number }>("SELECT id FROM issues WHERE title='has spec'")!.id;
+    db.run("UPDATE issues SET spec='written' WHERE id=?", withSpec);
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'low first','','todo','low',2,2)");
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'urgent pick','','todo','urgent',3,3)");
+    const w = getPendingWork(db, "architect");
+    expect(w).toHaveLength(1);
+    expect(w[0].id).toBe(db.get<{ id: number }>("SELECT id FROM issues WHERE title='urgent pick'")!.id);
+    expect(w[0].hint).toContain("NO SPEC");
+    expect(w[0].hint).toContain("specRank=junior|senior");
+  });
+
+  it("architect peek is empty when every todo has a spec", () => {
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'specced','','todo','high',1,1)");
+    db.run("UPDATE issues SET spec='written'");
+    expect(getPendingWork(db, "architect")).toHaveLength(0);
   });
   it("createProject/updateProject manage the deployable flag", () => {
     const p = createProject(db, { name: "ship", deployable: true });
