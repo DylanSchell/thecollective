@@ -360,17 +360,36 @@ export const TOOLS: CollectiveTool[] = [
     async run(args, ctx) {
       assertCan(ctx.actorRole, "git.submit");
       if (!ctx.git) return "ERROR: git host not configured";
-      // Accept "owner/name" or "name"; when only a name is given the provider's
-      // defaultOwner (GIT_HOST_DEFAULT_OWNER) is used.
+      // Deterministic repo resolution — the model should never have to guess.
+      // Priority: explicit "owner/name" arg -> issueId (issue's project repo) ->
+      // the actor's claimed in_progress issue (what this run is actually working
+      // on) -> provider default owner. Only then error with exact guidance.
       const repoArg = args.repo ? String(args.repo) : undefined;
-      const [owner, name] = repoArg && repoArg.includes("/") ? repoArg.split("/", 2) : [undefined, repoArg];
+      const [argOwner, argName] = repoArg && repoArg.includes("/") ? repoArg.split("/", 2) : [undefined, repoArg];
+      const iid = args.issueId !== undefined ? Number(args.issueId) : undefined;
+      const fromIssue = resolveRepoFromIssue(ctx.db, iid);
+      const claimed = !fromIssue.repo && (ctx.actorEmail || ctx.actorName)
+        ? ctx.db.get<{ git_repo: string | null }>(
+            "SELECT p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id " +
+              "WHERE i.status='in_progress' AND i.claimed_by IS NOT NULL AND (i.claimed_by = ? OR i.claimed_by = ?) " +
+              "AND p.git_repo IS NOT NULL ORDER BY i.id DESC LIMIT 1",
+            ctx.actorEmail ?? "", ctx.actorName ?? "",
+          )
+        : undefined;
+      const claimedRepo = claimed?.git_repo;
+      const [claimedOwner, claimedName] = claimedRepo ? claimedRepo.split("/", 2) : [undefined, undefined];
+      const owner = argOwner ?? fromIssue.owner ?? claimedOwner;
+      const repo = argName ?? fromIssue.repo ?? claimedName;
+      if (!owner || !repo) {
+        return 'ERROR: could not determine repo owner/name — pass repo="owner/name" (or issueId=<N>); this run has no claimed in_progress issue with a project repo.';
+      }
       const pr = await ctx.git.openPr({
         head: String(args.head),
         base: args.base ? String(args.base) : undefined,
         title: String(args.title),
         body: args.body ? String(args.body) : undefined,
         owner,
-        repo: name,
+        repo,
       });
       // Deterministic advance: a PR opened for a claimed issue is the "done"
       // signal — move it to review (archi arbitrates) and clear the claim.
