@@ -145,10 +145,21 @@ const scopedIssue = scopedIssueId
 // focused on the work — the inbox is coordination chatter the worker does not
 // need (it can list_messages if it wants context), and a full inbox serialized
 // into the instruction is pure context pollution. Unscoped runs (coordination
-// agents picking work, fallback path) keep the already-scoped inbox.
+// agents picking work, fallback path) keep the already-scoped, time-boxed
+// inbox, capped to a compact digest (the API truncates bodies to 240 chars).
+const INBOX_PROMPT_MAX = 8;
+function inboxDigest(raw: unknown[]): string {
+  const items = (raw as any[]).slice(0, INBOX_PROMPT_MAX).map((m) => ({
+    channel: m.channel,
+    author: m.author,
+    body: String(m.body ?? ""),
+  }));
+  const extra = (raw as any[]).length - items.length;
+  return JSON.stringify(items) + (extra > 0 ? " (+" + extra + " older within window)" : "");
+}
 const inboxText = scopedIssue && !coordinationOnly
   ? ""
-  : "Inbox: " + JSON.stringify(inbox) + ". ";
+  : "Inbox: " + inboxDigest(inbox) + ". ";
 const instruction = scopedIssue
   ? "You are the " + session.role + " of The Collective. " +
     "Run your standard work cycle now. " + inboxText +
