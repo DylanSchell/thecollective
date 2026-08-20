@@ -53,6 +53,22 @@ function gsh(args, cwd) {
   });
 }
 
+/**
+ * Deterministic freshness (stale-build fix): the project deploy checkout must
+ * reflect origin/main BEFORE a build — a merge may have landed since the last
+ * deploy, and building the stale checkout shipped pre-merge code while the
+ * HTTP-200 verify marked the issue done (observed: PR #19's flappy bird never
+ * reached the site). This workspace is a BUILD SOURCE (dev work happens in
+ * per-run worker clones), so reset --hard is safe and correct: fetch, checkout
+ * main, align to origin/main. Any divergence from a prior run is discarded.
+ */
+async function refreshCheckout(workDir) {
+  await gsh(["fetch", "origin", "main"], workDir);
+  await gsh(["checkout", "main"], workDir);
+  await gsh(["reset", "--hard", "origin/main"], workDir);
+  return gsh(["rev-parse", "--short", "HEAD"], workDir);
+}
+
 /** Guarded docker wrapper: refuse operations that target protected containers. */
 function guard(containerName) {
   if (PROTECTED.includes(containerName)) {
@@ -104,6 +120,10 @@ async function deployLaneIssue(issue) {
 
   try {
     // Build from the project checkout (deploy mount is ro — docker reads it).
+    // Refresh first: never ship a stale checkout (merge may have landed since
+    // the last deploy).
+    const head = await refreshCheckout(workDir);
+    console.log("[deploy-runner] issue #" + issue.id + " building at " + head);
     await sh(["build", "-t", image, workDir]);
     // Recreate the container on the project's host port (container name = repo name).
     guard(name);
@@ -168,6 +188,8 @@ async function deployRelease(release) {
     const port = project?.deploy_port ?? null;
     if (!port) throw new Error("release #" + release.id + " project has no deploy_port");
     const image = "thecollective/" + name + ":local";
+    const head = await refreshCheckout(workDir);
+    console.log("[deploy-runner] release #" + release.id + " building at " + head);
     await sh(["build", "-t", image, workDir]);
     guard(name);
     await sh(["rm", "-f", name]).catch(() => undefined);
