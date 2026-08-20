@@ -64,6 +64,16 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   interface Session { userId: number; role: Role; email: string | null; name: string; startedAt: number; lastSeen: number; endpoint: string; }
   const SESSIONS = new Map<string, Session>(); // token -> session
 
+  // Periodic stale-session sweep (self-heal): a hard-killed run (OOM/SIGKILL,
+  // or a bridge crash between connect and pi spawn) leaves a zombie 'active'
+  // row + in-memory entry. Without a timer the only recovery is the 15-min
+  // idle expiry on the next connect — a phantom lockout. Sweep every 60s so
+  // the identity re-arms in under a minute. Live runs are unaffected: the
+  // bridge heartbeats every 45s, so a healthy session's lastSeen is always
+  // fresh.
+  const staleSweep = setInterval(() => pruneSessions(), 60_000);
+  staleSweep.unref?.();
+
   // Boot hygiene WITHOUT killing live work: sessions are persisted state, not
   // process memory. A worker can be mid-turn across an API restart (platform
   // self-deploy), so a fresh last_seen_at means it is STILL WORKING — only end
@@ -668,6 +678,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const s = bearer(c);
     if (!s) return c.json({ error: "unauthorized" }, 401);
     s.lastSeen = Date.now();
+    // Persist too: the boot sweep + connect gate read last_seen_at from the
+    // row, so an in-memory-only heartbeat would let a healthy-but-slow run be
+    // mistaken for dead across an API restart (self-deploy mid-turn).
+    const token = c.req.header("Authorization")?.replace(/^Bearer\s+/i, "");
+    if (token) touchSession(db, token);
     return c.json({ ok: true });
   });
 
