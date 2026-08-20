@@ -28,6 +28,7 @@ export interface Issue {
   release_id: number | null;
   spec: string | null;
   spec_rank: "junior" | "senior" | null;
+  claimed_by: string | null; // identity email of the worker that CLAIMED this item (the live worker, not the assignee)
   created_at: number; updated_at: number;
 }
 export type IssueStatus = "todo" | "in_progress" | "review" | "deploy" | "done";

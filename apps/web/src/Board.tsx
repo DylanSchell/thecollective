@@ -15,7 +15,34 @@ const COLUMNS: { status: string; title: string }[] = [
 const WIP_LIMITS: Record<string, number> = { todo: 0, in_progress: 1, review: 2, deploy: 0, done: 0 };
 
 interface User { id: number; name: string; role: string; email: string | null; }
-interface SessionRow { id: number; identity: string; role: string; status: string; started_at: number; ended_at: number | null; }
+interface SessionRow { id: number; identity: string; role: string; status: string; started_at: number; ended_at: number | null; last_seen_at: number | null; }
+
+// Avatar palette: deterministic color per identity (stable across renders).
+const AVATAR_COLORS = ["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6"];
+const avatarColor = (identity: string) => {
+  let h = 0;
+  for (let i = 0; i < identity.length; i++) h = (h * 31 + identity.charCodeAt(i)) >>> 0;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length];
+};
+const avatarInitials = (identity: string) =>
+  identity.split("@")[0].replace(/[^a-zA-Z]/g, "").slice(0, 2).toUpperCase() || "?";
+
+// LIVE WORKERS ONLY: the board avatar shows the agent that is running RIGHT NOW
+// on the item — the issue's claimed_by identity, gated on that identity having
+// an active session with a FRESH heartbeat (bridge heartbeats every 45s). A
+// finished or dead worker stops heartbeating -> its session goes stale -> the
+// avatar disappears. This is NOT the assignee (an escalated rework can sit
+// assigned to devon while nobody runs it; a review item stays assigned to its
+// dev while archi reviews it).
+const LIVE_HEARTBEAT_MS = 120_000; // ~2x the 45s bridge heartbeat
+const liveClaimersFrom = (sessions: SessionRow[]): Set<string> => {
+  const now = Date.now();
+  return new Set(
+    sessions
+      .filter((s) => s.status === "active" && s.last_seen_at != null && now - s.last_seen_at < LIVE_HEARTBEAT_MS)
+      .map((s) => s.identity),
+  );
+};
 
 const fmtDate = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const isOverdue = (i: IssueDto) => i.due_date != null && i.due_date < Date.now() && i.status !== "done";
@@ -53,15 +80,9 @@ export function Board() {
   }, [all]);
 
   const userById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
-  const liveUserIds = useMemo(() => {
-    const byEmail = new Map(users.filter((u) => u.email).map((u) => [u.email, u.id]));
-    const ids = new Set<number>();
-    for (const s of sessions) {
-      const id = byEmail.get(s.identity);
-      if (id != null) ids.add(id);
-    }
-    return ids;
-  }, [sessions, users]);
+  // LIVE claimers: identities with an active session + fresh heartbeat. An
+  // avatar shows on a card only while that agent is actually running.
+  const liveClaimers = useMemo(() => liveClaimersFrom(sessions), [sessions]);
 
   const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(null), 4000); };
 
@@ -205,7 +226,11 @@ export function Board() {
               {col.issues.length === 0 && <div style={{ color: "#94a3b8", fontSize: 12, textAlign: "center", padding: "20px 0" }}>Drop issues here</div>}
               {col.issues.map((i, idx) => {
                 const u = i.assignee_id != null ? userById.get(i.assignee_id) : undefined;
-                const beingWorked = i.assignee_id != null && liveUserIds.has(i.assignee_id) && (col.status === "in_progress" || col.status === "review");
+                // Avatar = the LIVE WORKER (the claim), only while running — NOT the
+                // assignee (an escalated rework can sit on devon while nobody runs it;
+                // a review item stays assigned to its dev while archi reviews it).
+                const claimer = i.claimed_by;
+                const live = claimer != null && liveClaimers.has(claimer);
                 return (
                   <div key={i.id}>
                     {showDropLine(col.status, idx) && <div style={dropLine} />}
@@ -221,14 +246,16 @@ export function Board() {
                         const before = e.clientY < rect.top + rect.height / 2;
                         setDropPos({ status: col.status, index: before ? idx : idx + 1 });
                       }}
-                      style={{ ...cardStyle(i, dragId === i.id), borderColor: beingWorked ? "#22c55e" : undefined }}>
+                      style={{ ...cardStyle(i, dragId === i.id) }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                         <span style={{ width: 8, height: 8, borderRadius: 8, background: PRIORITY_COLORS[i.priority] ?? "#94a3b8", flexShrink: 0 }} />
                         <span style={{ fontSize: 13, fontWeight: 500 }}>{i.title}</span>
-                        {beingWorked && (
-                          <span style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, color: "#16a34a", fontWeight: 700 }}>
-                            <span style={{ width: 7, height: 7, borderRadius: 7, background: "#22c55e", animation: "livepulse 1.5s infinite" }} />
-                            working
+                        {live && (
+                          <span title={claimer + " is working on this right now"} style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                            <span style={{ width: 8, height: 8, borderRadius: 8, background: "#22c55e", animation: "livepulse 1.5s infinite" }} />
+                            <span style={{ width: 22, height: 22, borderRadius: "50%", background: avatarColor(claimer), color: "#fff", fontSize: 10, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                              {avatarInitials(claimer)}
+                            </span>
                           </span>
                         )}
                       </div>
