@@ -606,7 +606,19 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         "WHERE m.thread_root_id IS NULL AND m.created_at >= ?" + scope + " ORDER BY m.created_at DESC LIMIT 20",
       Date.now() - windowMs, ...params,
     );
-    return c.json(msgs);
+    // Topic filter: coordination chatter about COMPLETED tasks is noise even
+    // inside the window (cycle reports, 'implemented issue #N' notices — the
+    // board says they are done). A message stays if it references no issue
+    // (human intent, free-form coordination) or references at least one issue
+    // that is NOT done. PR references ('PR #N') deliberately don't count — they
+    // name live work and their issue numbers would collide with unrelated
+    // done issues.
+    const doneIssueIds = new Set(issues.listIssues(db, {}).filter((i) => i.status === "done").map((i) => i.id));
+    const scoped = msgs.filter((m) => {
+      const refs = [...m.body.matchAll(/issue\s*#(\d+)/gi)].map((x) => Number(x[1]));
+      return refs.length === 0 || refs.some((id) => !doneIssueIds.has(id));
+    });
+    return c.json(scoped);
   });
 
   app.get("/api/agent/work", (c) => {
