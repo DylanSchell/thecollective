@@ -106,7 +106,12 @@ const sessionFile = writeSession(session);
 //  - execution roles (developer, junior, marketing, documentation, devops) also keep pi's
 //    local coding tools (read/bash/edit/write) so they can write code/sites/docs in the repo
 const COORDINATION_ONLY = new Set(["manager", "team-lead", "architect", "support", "release"]);
-const coordinationOnly = COORDINATION_ONLY.has(session.role);
+// Review runs (REVIEW_PR set): the architect reviews a PR in a worker with the
+// repo checked out — it needs LOCAL tools to inspect the actual code, so the
+// run acts like an execution worker, NOT coordination-only. The review
+// contract in the instruction is the enforcement (only outcome = review_pr).
+const reviewPr = process.env.REVIEW_PR ? Number(process.env.REVIEW_PR) : null;
+const coordinationOnly = COORDINATION_ONLY.has(session.role) && !reviewPr;
 const BRIDGE_GUIDANCE = coordinationOnly
   ? "\n\nIMPORTANT — You are connected to The Collective as a remote coordination agent through its tools interface. " +
     "Operate ONLY through the Collective tools provided to you (list_issues, update_issue_status, post_message, " +
@@ -119,12 +124,12 @@ const BRIDGE_GUIDANCE = coordinationOnly
 
 const systemPrompt = (session.systemPrompt ?? "") + BRIDGE_GUIDANCE;
 
-const workspaceHint = workspaceDir !== process.cwd()
+const workspaceHint = reviewPr ? "" : (workspaceDir !== process.cwd()
   ? " Your local coding tools operate on the project workspace at " + workspaceDir +
     ". Use them to do the hands-on work: inspect the repo, implement the issue, commit, push, " +
     "and open a pull request with the open_pr Collective tool when the change is ready for review. " +
     "Prefer real work over status messages."
-  : "";
+  : "");
 // Scoped work: when we know which project the workspace belongs to, direct the
 // agent at THAT project's open issues instead of the global pending feed.
 // Prefer issues assigned to this agent; fall back to the project's open issues.
@@ -160,7 +165,22 @@ function inboxDigest(raw: unknown[]): string {
 const inboxText = scopedIssue && !coordinationOnly
   ? ""
   : "Inbox: " + inboxDigest(inbox) + ". ";
-const instruction = scopedIssue
+const instruction = reviewPr && scopedIssue
+  ? "You are the architect of The Collective, formally reviewing pull request #" + reviewPr + " for issue #" + scopedIssue.id + " (" + scopedIssue.title + ").\n" +
+    "The repository is checked out at " + workspaceDir + ". The PR head is checked out for you " +
+    "(branch review-pr-" + reviewPr + "), with origin/main available for comparison — use git to inspect the actual change: " +
+    "git diff origin/main...HEAD, git log origin/main..HEAD, and read the changed files. " +
+    "Your review must be based on the real code, not the description.\n" +
+    "Issue spec under review: " + JSON.stringify(scopedIssue) + "\n" +
+    "Your ONLY task is the formal review, and the ONLY possible outcome is a review comment. " +
+    "Invoke review_pr EXACTLY as a tool call when your decision is made:\n" +
+    "<invoke name=\"review_pr\"><parameter name=\"prNumber\">" + reviewPr + "</parameter>" +
+    "<parameter name=\"issueId\">" + scopedIssue.id + "</parameter>" +
+    "<parameter name=\"event\">APPROVED</parameter></invoke> — with event APPROVED if the change satisfies the spec, " +
+    "or REQUEST_CHANGES (and describe exactly what must change). " +
+    "Do NOT edit files, commit, push, merge, or take any other board action — no list_* calls beyond what the review needs. " +
+    "A chat message is not a review; the review_pr tool call IS the review."
+  : scopedIssue
   ? "You are the " + session.role + " of The Collective. " +
     "Run your standard work cycle now. " + inboxText +
     "The orchestrator has claimed THIS issue for you (it is already in_progress on the board): " +

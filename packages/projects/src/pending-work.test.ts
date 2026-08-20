@@ -153,11 +153,14 @@ describe("getPendingWork role-matched queue", () => {
     expect(review[0].hint).toContain('<parameter name="prNumber">77</parameter>');
     expect(review[0].hint).toContain('<parameter name="issueId">' + review[0].id + "</parameter>");
   });
-  it("architect sees review-status issues ahead of spec work", () => {
+  it("architect scheduler peek no longer lists reviews (review lane is dispatched to a worker)", () => {
     db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-review','','review','high',1,1)");
     const w = getPendingWork(db, "architect");
-    expect(w[0].kind).toBe("review");
-    expect(w[0].title).toContain("issue-review");
+    // reviews are NOT scheduler work anymore: the architect's review lane is
+    // dispatched by the dispatcher as a worker with the repo checked out. The
+    // coordination peek is spec/idea work only.
+    expect(w.every((x) => x.kind !== "review")).toBe(true);
+    expect(w.some((x) => x.kind === "idea" || x.kind === "project")).toBe(true);
   });
   it("createProject/updateProject manage the deployable flag", () => {
     const p = createProject(db, { name: "ship", deployable: true });

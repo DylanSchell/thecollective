@@ -200,6 +200,18 @@ describe("deterministic pr_number back-link + merge resolution", () => {
     expect(out).toMatch(/issueId=<N>/);
   });
 
+  it("review_pr REQUEST_CHANGES returns the issue to todo; APPROVED keeps it in review", async () => {
+    const { db, issue } = seed({ status: "review" });
+    const git = { ...fakeGit, reviewPr: async () => ({ id: 7, state: "approved", user: "archi" }) };
+    const archiCtx = (d: any) => ({ db: d, actorId: 2, actorRole: "architect" as const, git: git as any });
+    const out1 = JSON.parse(await callTool("review_pr", { prNumber: 42, issueId: issue.id, event: "REQUEST_CHANGES" }, archiCtx(db)));
+    expect(out1.issue).toContain("returned to todo");
+    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("todo");
+    expect(db.get<{ claimed_by: string | null }>("SELECT claimed_by FROM issues WHERE id=?", issue.id)!.claimed_by).toBeNull();
+    const out2 = JSON.parse(await callTool("review_pr", { prNumber: 42, issueId: issue.id, event: "APPROVED" }, archiCtx(db)));
+    expect(out2.issue).toContain("review APPROVED");
+  });
+
   it("open_pr records pr_number + pr_repo and advances to review", async () => {
     const { db, issue } = seed();
     db.run("UPDATE issues SET status='todo', pr_number=NULL, pr_repo=NULL WHERE id=?", issue.id);

@@ -46,7 +46,7 @@ let lastIdentity = "";
 const RETRY_AFTER_FAILURE_MS = Number(process.env.DISPATCH_RETRY_MS ?? 15 * 1000);
 const WORKER_MIN_RUN_MS = Number(process.env.DISPATCH_MIN_RUN_MS ?? 60 * 1000);
 
-function launch(identity, repo, role, issueId) {
+function launch(identity, repo, role, issueId, reviewPr) {
   // Devops work (deploy/release of in-flight work) needs the HOST docker socket,
   // so route devops identities to the devops-worker service; everything else gets
   // the standard agent-worker. Fire-and-forget: the worker runs detached; quick
@@ -58,8 +58,11 @@ function launch(identity, repo, role, issueId) {
   // Scoped work (deterministic): the API claimed THE item; the worker implements
   // exactly that issue instead of picking its own (no LLM judgment in the pick).
   if (issueId) args.push("-e", "ISSUE_ID=" + issueId);
+  // Review task: the worker checks out the PR head (entrypoint) and the bridge
+  // runs the review contract — the only outcome is a formal review comment.
+  if (reviewPr) args.push("-e", "REVIEW_PR=" + reviewPr);
   args.push(service, "/app/apps/workers/agent-entrypoint.sh", identity);
-  console.log("[dispatcher] launching " + identity + " via " + service + (repo ? " (repo " + repo + ")" : "") + (issueId ? " (issue " + issueId + ")" : ""));
+  console.log("[dispatcher] launching " + identity + " via " + service + (repo ? " (repo " + repo + ")" : "") + (issueId ? " (issue " + issueId + ")" : "") + (reviewPr ? " (review PR #" + reviewPr + ")" : ""));
   const child = spawn("docker", args, { cwd: COMPOSE, stdio: ["ignore", "inherit", "inherit"], detached: true });
   child.on("error", (e) => console.error("[dispatcher] spawn error: " + e.message));
   child.unref();
@@ -90,22 +93,26 @@ while (true) {
     // Skip identities whose resolved endpoint is busy (another live session at
     // the per-endpoint cap) — launching them would 409 immediately.
     const workers = rows.filter((r) => r.work > 0 && !r.endpointBusy && !r.identityBusy);
-    if (reviewBacklog > 0) {
-      // Leave the slot to the manager + architect so the review pipeline
-      // (dispatch -> formal review -> merge) can complete; resume execution
-      // work once the review column drains.
-      console.log("[dispatcher] " + reviewBacklog + " item(s) in review — holding off execution work");
-    } else if (workers.length > 0 && !(await workerRunning())) {
+    // Review-lane dispatch: reviews are now dispatched work (archi's review
+    // worker gets the repo checked out). While anything sits in review, the
+    // dispatcher runs ONLY the review worker so the pipeline (review -> merge)
+    // completes; other execution resumes once the review column drains.
+    const reviewWorkers = workers.filter((r) => r.role === "architect" && r.issueId != null && r.reviewPr != null);
+    const execWorkers = workers.filter((r) => !(r.role === "architect" && r.issueId != null));
+    const eligible = reviewBacklog > 0 ? (reviewWorkers.length > 0 ? reviewWorkers : []) : execWorkers;
+    if (reviewBacklog > 0 && reviewWorkers.length === 0) {
+      console.log("[dispatcher] " + reviewBacklog + " item(s) in review — review worker not available (busy?); holding off execution work");
+    } else if (eligible.length > 0 && !(await workerRunning())) {
       // Rotate: prefer an identity other than the one we just launched. If we
       // come back around to the same identity, that's fine — it means everyone
       // else had no work (or busy endpoints) this cycle.
-      const others = workers.filter((r) => r.identity !== lastIdentity);
-      const job = (others.length > 0 ? others : workers)[0];
+      const others = eligible.filter((r) => r.identity !== lastIdentity);
+      const job = (others.length > 0 ? others : eligible)[0];
       lastIdentity = job.identity;
       // Claim the picked item BEFORE launching, so the board shows it in_progress
       // (deterministic, no LLM) and the worker is scoped to exactly that issue.
       if (await claim(job.identity, job.issueId)) {
-        launch(job.identity, job.repo ?? REPO_MAP[job.identity] ?? "", job.role, job.issueId);
+        launch(job.identity, job.repo ?? REPO_MAP[job.identity] ?? "", job.role, job.issueId, job.reviewPr ?? null);
         // Fire-and-forget launch. A worker that fails fast (endpoint busy 409,
         // auth error) exits within seconds; check shortly after and if nothing
         // is running, treat it as a failed attempt and retry the next identity

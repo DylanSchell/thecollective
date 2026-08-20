@@ -738,9 +738,28 @@ export const TOOLS: CollectiveTool[] = [
         owner: o2 ?? owner,
         repo: r2 ?? repo,
       });
-      return text({ prNumber: Number(args.prNumber), reviewId: pr.id, state: pr.state, user: pr.user });    },
+      return text({
+        prNumber: Number(args.prNumber),
+        reviewId: pr.id, state: pr.state, user: pr.user,
+        issue: ("issue " + args.issueId + " review " + args.event + (advanceIssueAfterReview(ctx.db, args.issueId ? Number(args.issueId) : undefined, args.event ? String(args.event) : undefined))),
+      });
+    },
   },
 ];
+
+// The review verdict must move the issue deterministically (rules in code, not
+// the prompt): REQUEST_CHANGES sends it back to todo (assignee kept) so the dev
+// picks it up, fixes, and pushes a new revision — without this the item would
+// sit in review forever and the hold-off would spin the review loop on an
+// unchanged PR. APPROVED leaves it in review for the manager's merge job.
+function advanceIssueAfterReview(db: Db, issueId: number | undefined, event: string | undefined): string {
+  if (event !== "REQUEST_CHANGES" || !issueId) return "";
+  const r = db.run(
+    "UPDATE issues SET status='todo', claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=? AND status='review'",
+    Date.now(), issueId,
+  );
+  return Number(r.changes) > 0 ? "; issue #" + issueId + " returned to todo for revision" : "";
+}
 
 export const TOOL_MAP: Record<string, CollectiveTool> = Object.fromEntries(TOOLS.map((t) => [t.name, t]));
 

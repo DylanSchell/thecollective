@@ -105,6 +105,8 @@ export interface WorkItem {
   id: number;
   title: string;
   hint: string;
+  /** repo ("owner/name") for the review lane — the session-level git default. */
+  repo?: string;
 }
 
 /**
@@ -228,8 +230,12 @@ export function getPendingWork(db: Db, role: Role): WorkItem[] {
       const ideaStage = projects.filter((p) => p.status === "idea").map((p): WorkItem => ({
         kind: "project", id: p.id, title: p.name, hint: "Idea-stage project: write the specification (as an issue or doc), then advance it out of idea stage with update_project (status: spec).",
       }));
-      // Reviews come before new spec work: archi wrote the specs, so archi reviews.
-      return [...reviewItems(db), ...specs, ...ideaStage];
+      // Reviews are NOT scheduler work anymore: the architect's review lane is
+      // dispatched by the dispatcher as a worker with the repo checked out (the
+      // review worker contract — same workspace as a dev agent; only outcome is
+      // a formal review comment). Archi's coordination runs handle spec/idea
+      // work only; the identity gate serializes the two paths.
+      return [...specs, ...ideaStage];
     }
     case "team-lead":
       return listIssues(db, { status: "todo" }).map((i): WorkItem => ({
