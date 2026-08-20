@@ -5,7 +5,7 @@
 import { execFile, spawn } from "node:child_process";
 
 const API = process.env.DSH_API ?? "http://api:3000";
-const TICK = Number(process.env.DISPATCH_TICK_MS ?? 5 * 60 * 1000);
+const TICK = Number(process.env.DISPATCH_TICK_MS ?? 30 * 1000);
 const COMPOSE = process.env.COLLECTIVE_DEPLOY_DIR ?? "/deploy/thecollective";
 const REPO_MAP = Object.fromEntries(
   (process.env.DISPATCH_REPO_MAP ?? "")
