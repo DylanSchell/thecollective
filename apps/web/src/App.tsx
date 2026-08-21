@@ -46,14 +46,18 @@ export function App() {
   const navigate = (to: string) => { window.history.pushState({}, "", to); setPath(to); setView(viewFromPath(to)); };
   const [unread, setUnread] = useState<Record<number, number>>({});
   const [mentionUnread, setMentionUnread] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
   const [userScrolledUp, setUserScrolledUp] = useState(false);
 
   // Scroll to bottom helper — only scrolls if user hasn't manually scrolled up.
+  // Scrolls the chat container DIRECTLY (scrollTop = scrollHeight) rather than
+  // scrollIntoView: scrollIntoView walks every scrollable ancestor, so it also
+  // scrolls the page when the chat list is taller than the viewport.
   const scrollToBottom = useCallback(() => {
     if (userScrolledUp) return;
     requestAnimationFrame(() => {
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      const el = messagesContainerRef.current;
+      if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
     });
   }, [userScrolledUp]);
 
@@ -97,13 +101,15 @@ export function App() {
       setMessages(filtered);
       // Auto-scroll to the most recent message after the channel's messages
       // render. Double-rAF: a SINGLE rAF still races the React commit on the
-      // initial load — it can fire before the new list is painted (the end-ref
-      // is still the previous/empty state's, so the container stays at the top).
-      // The second rAF always runs after the commit + paint, landing on the
-      // settled bottom.
+      // initial load — it can fire before the new list is painted (the container
+      // is still the previous/empty state's, so it stays at the top). The second
+      // rAF always runs after the commit + paint, landing on the settled bottom.
+      // Direct container scroll (scrollTop = scrollHeight) — never scrollIntoView,
+      // which would also scroll the page.
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
-          messagesEndRef.current?.scrollIntoView({ behavior: "instant" });
+          const el = messagesContainerRef.current;
+          if (el) el.scrollTop = el.scrollHeight;
         });
       });
     }).catch(console.error);
@@ -226,6 +232,7 @@ export function App() {
           <strong>{activeChannel ? `# ${activeChannel.name}` : "Select a channel"}</strong>
         </header>
         <div
+          ref={messagesContainerRef}
           style={{ flex: 1, overflowY: "auto", padding: 16 }}
           onScroll={(e) => {
             const el = e.currentTarget;
@@ -244,7 +251,6 @@ export function App() {
             </div>
           ))}
           {active == null && <p style={{ color: "#888" }}>Pick a channel to chat.</p>}
-          <div ref={messagesEndRef} />
         </div>
         <footer style={{ display: "flex", gap: 8, padding: 12, borderTop: "1px solid #ddd" }}>
           <input
