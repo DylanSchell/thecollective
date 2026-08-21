@@ -213,6 +213,26 @@ export const TOOLS: CollectiveTool[] = [
     },
   },
   {
+    name: "get_issue",
+    description: "Fetch a single issue by id; prefer this over list_issues when you already know the issue id — it returns exactly that one issue's full record (title, description, status, priority, assignee, labels, timestamps, spec/spec_rank where present) without cluttering the context with the whole board.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        issueId: { type: "number", description: "Id of the issue to fetch" },
+      },
+      required: ["issueId"],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "projects.list");
+      const issue = issues.getIssue(ctx.db, Number(args.issueId));
+      if (!issue) {
+        return text({ error: `no such issue: ${args.issueId}` });
+      }
+      return text(issue);
+    },
+  },
+  {
     name: "update_issue_status",
     description: "Move an issue between board columns (todo/in_progress/review/done).",
     inputSchema: {

@@ -152,6 +152,19 @@ describe("tool input schemas are well-specified", () => {
     expect(s.properties.status.enum).toBeDefined();
   });
 
+  it("get_issue requires an issueId and takes no other params", () => {
+    const s = schema("get_issue") as any;
+    expect(s.required).toEqual(["issueId"]);
+    expect(s.properties.issueId.type).toBe("number");
+    expect(s.properties.issueId.description).toBeTruthy();
+    expect(Object.keys(s.properties)).toEqual(["issueId"]);
+  });
+
+  it("exposes get_issue on the tool surface", () => {
+    const names = TOOLS.map((t) => t.name);
+    expect(names).toContain("get_issue");
+  });
+
   it("create_issue documents priority as an enum", () => {
     const s = schema("create_issue") as any;
     expect(s.properties.priority.enum).toEqual(["low", "medium", "high", "urgent"]);
@@ -171,6 +184,34 @@ describe("tool input schemas are well-specified", () => {
     for (const t of TOOLS) {
       expect((t.inputSchema as any).additionalProperties, `${t.name} missing additionalProperties:false`).toBe(false);
     }
+  });
+});
+
+describe("get_issue singular read (feature #98)", () => {
+  function seed() {
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@t','developer','agent',0)");
+    return { db, ctx: { db, actorId: 1, actorRole: "developer" as const } };
+  }
+
+  it("returns exactly the one requested issue by id", async () => {
+    const { db, ctx } = seed();
+    const a = createIssue(db, { title: "Issue A", description: "desc A" });
+    const b = createIssue(db, { title: "Issue B", description: "desc B" });
+    const out = await callTool("get_issue", { issueId: b.id }, ctx);
+    expect(out).toMatch(/Issue B/);
+    expect(out).not.toMatch(/Issue A/);
+    // returns the full record, not a bare id/ok
+    expect(out).toMatch(/desc B/);
+    expect(out).toMatch(/"status"/);
+  });
+
+  it("errors clearly for an unknown/non-existent issue id", async () => {
+    const { db, ctx } = seed();
+    const out = await callTool("get_issue", { issueId: 99999 }, ctx);
+    expect(out).toMatch(/no such issue/);
+    expect(out).not.toMatch(/ERROR: Cannot read/);
   });
 });
 
