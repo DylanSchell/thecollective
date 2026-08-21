@@ -195,30 +195,54 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "list_issues",
-    description: "List issues, optionally filtered by project/status.",
+    description: "List issues, optionally filtered by project/status. Open-only by default: without a status filter, done issues are excluded so a big board does not dump shipped work into the context — pass status: \"all\" to include everything, or a specific column to filter to it.",
     inputSchema: {
       type: "object",
       properties: {
         projectId: { type: "number", description: "Filter issues by project (optional)" },
-        status: { type: "string", enum: ["todo", "in_progress", "review", "deploy", "done"], description: "Filter by board column (optional)" },
+        status: { type: "string", enum: ["todo", "in_progress", "review", "deploy", "done", "all"], description: "Filter by board column; \"all\" includes done (default: open columns only)" },
       },
       additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "projects.list");
+      const status = args.status ? String(args.status) : undefined;
       return text(issues.listIssues(ctx.db, {
         projectId: args.projectId ? Number(args.projectId) : undefined,
-        status: args.status ? String(args.status) : undefined,
+        status: status === "all" ? undefined : status,
+        excludeDone: status == null || status === "all" ? status == null : false,
       }));
     },
   },
   {
-    name: "get_issue",
-    description: "Fetch a single issue by id; prefer this over list_issues when you already know the issue id — it returns exactly that one issue's full record (title, description, status, priority, assignee, labels, timestamps, spec/spec_rank where present) without cluttering the context with the whole board.",
+    name: "get_project",
+    description: "Fetch a single project by id — the project record (name, description, lifecycle status, git repo, deployability) plus a compact summary of its open issues (id, title, priority, status only, no descriptions). Use this for project context (repo, deploy config, what is actively open) instead of list_issues, which can dump a large board into the context.",
     inputSchema: {
       type: "object",
       properties: {
-        issueId: { type: "number", description: "Id of the issue to fetch" },
+        projectId: { type: "number", description: "Id of the project to fetch" },
+      },
+      required: ["projectId"],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "projects.list");
+      const project = projects.getProject(ctx.db, Number(args.projectId));
+      if (!project) {
+        return text({ error: `no such project: ${args.projectId}` });
+      }
+      const openIssues = issues.listIssues(ctx.db, { projectId: project.id, excludeDone: true })
+        .map((i) => ({ id: i.id, title: i.title, status: i.status, priority: i.priority }));
+      return text({ ...project, openIssueCount: openIssues.length, openIssues });
+    },
+  },
+  {
+    name: "get_issue",
+    description: "Fetch a single issue by id; prefer this over list_issues when you already know the issue id — it returns exactly that one issue's full record (title, description, status, priority, assignee, labels, timestamps, spec/spec_rank where present) plus its project context (project name, git repo, deployability) without cluttering the context with the whole board. issueId is the ISSUE id — do NOT pass a project id here.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        issueId: { type: "number", description: "Id of the issue to fetch (an ISSUE id, not a project id)" },
       },
       required: ["issueId"],
       additionalProperties: false,
@@ -229,7 +253,13 @@ export const TOOLS: CollectiveTool[] = [
       if (!issue) {
         return text({ error: `no such issue: ${args.issueId}` });
       }
-      return text(issue);
+      const project = issue.project_id != null ? projects.getProject(ctx.db, issue.project_id) : undefined;
+      return text({
+        ...issue,
+        project: project
+          ? { id: project.id, name: project.name, status: project.status, git_repo: project.git_repo, deployable: project.deployable, deploy_port: project.deploy_port }
+          : undefined,
+      });
     },
   },
   {
