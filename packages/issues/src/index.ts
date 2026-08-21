@@ -265,10 +265,14 @@ export function listBoard(db: Db, projectId?: number, opts?: { priority?: string
   const all = listIssues(db, { projectId: projectId ?? undefined, ...opts });
   return {
     projectId: projectId ?? null,
-    columns: COLUMNS.map((col) => ({
-      status: col.status,
-      title: col.title,
-      issues: all.filter((i) => i.status === col.status),
-    })),
+    columns: COLUMNS.map((col) => {
+      const issues = all.filter((i) => i.status === col.status);
+      // Done column: newest-first so the most recently completed items are at
+      // the top and visible without scrolling (issue #92).
+      if (col.status === "done") {
+        return { status: col.status, title: col.title, issues: [...issues].reverse() };
+      }
+      return { status: col.status, title: col.title, issues };
+    }),
   };
 }
