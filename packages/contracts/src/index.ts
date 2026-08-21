@@ -37,6 +37,8 @@ export const IssueSchema = z.object({
   assignee_id: z.number().nullable(), labels: z.array(z.string()), due_date: z.number().nullable(),
   release_id: z.number().nullable(),
   claimed_by: z.string().nullable(),
+  spec: z.string().nullable(),
+  spec_rank: z.enum(["junior", "senior"]).nullable(),
   ci_error: z.string().nullable(),
   pr_number: z.number().nullable(),
   pr_repo: z.string().nullable(),
