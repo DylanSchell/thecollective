@@ -64,10 +64,15 @@ export default function collectiveExtension(pi: ExtensionAPI): void {
   // The API's session manifest is authoritative; DEFAULT_TOOLS is the fallback
   // when no manifest is present — mirror the per-role surface (the architect
   // has no list_issues: its cycle is one deterministic item and the full issue
-  // dump is pure context pollution).
-  const fallbackTools = session.role === "architect"
-    ? DEFAULT_TOOLS.filter((t) => t.name !== "list_issues")
-    : DEFAULT_TOOLS;
+  // dump is pure context pollution; and list_messages is the raw channel
+  // archive, which only support has a demonstrated need for — every other role
+  // is fed by the deterministic inbox digest).
+  const isSupport = session.role === "support";
+  const fallbackTools = DEFAULT_TOOLS.filter((t) => {
+    if (session.role === "architect" && t.name === "list_issues") return false;
+    if (!isSupport && t.name === "list_messages") return false;
+    return true;
+  });
   const tools = session.tools.length > 0 ? session.tools : fallbackTools;
 
   for (const tool of tools) {
