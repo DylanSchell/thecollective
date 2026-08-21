@@ -216,13 +216,17 @@ services:
       RUN_DRY: ${DEPLOY_RUN_DRY:-0}
       DOCKER_HOST: unix:///var/run/docker-host.sock
       # The runner's compose CLI runs as root inside the container, so the
-      # `~` in the api/agents mounts would expand to /root/... — a path Docker
-      # Desktop does not share ("mounts denied", observed taking the whole
-      # stack down mid-apply). Pin the explicit host paths so the runner's own
-      # compose up (the durable self-apply) resolves to shared mounts. The
-      # host-side launchd/my manual up has HOME=/Users/dylan and is unaffected.
-      FORGEJO_TOKENS_HOST_FILE: ${COLLECTIVE_HOST_HOME:-/Users/dylan}/.collective/forgejo-agent-tokens.json
-      COLLECTIVE_TRACES_HOST_DIR: ${COLLECTIVE_HOST_HOME:-/Users/dylan}/.collective/traces
+      # `~` / `.` in the api/agents/deploy-runner mounts would expand to
+      # container-side paths (/root/..., /deploy/...) — paths Docker Desktop
+      # does not share ("mounts denied", observed taking the whole stack down
+      # mid-apply). Pin the explicit host paths so the runner's own compose up
+      # (the durable self-apply) resolves to shared mounts. The host-side
+      # launchd/manual up (HOME=/Users/dylan, cwd=the operator checkout) is
+      # unaffected.
+      COLLECTIVE_HOST_HOME: ${COLLECTIVE_HOST_HOME:-/Users/dylan}
+      FORGEJO_TOKENS_HOST_FILE: ${FORGEJO_TOKENS_HOST_FILE:-${COLLECTIVE_HOST_HOME:-/Users/dylan}/.collective/forgejo-agent-tokens.json}
+      COLLECTIVE_TRACES_HOST_DIR: ${COLLECTIVE_TRACES_HOST_DIR:-${COLLECTIVE_HOST_HOME:-/Users/dylan}/.collective/traces}
+      COLLECTIVE_DEPLOY_HOST_DIR: ${COLLECTIVE_DEPLOY_HOST_DIR:-${COLLECTIVE_HOST_HOME:-/Users/dylan}/Developer/thecollective}
     volumes:
       - /var/run/docker.sock:/var/run/docker-host.sock
       # rw: the self-deploy path (issue #52) git-pulls the platform repo here
