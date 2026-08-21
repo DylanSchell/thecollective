@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createGitHostProvider, type GitHostProvider, type PullRequest } from "@collective/gitproviders";
 
 /**
@@ -302,4 +303,27 @@ export function gitOpsFromEnv(env: NodeJS.ProcessEnv = process.env, opts: { toke
   });
   const repoDir = env.COLLECTIVE_REPO_DIR ?? (() => { try { return resolveRepoRoot(); } catch { return process.cwd(); } })();
   return new GitWorkspace(repoDir, provider, opts.defaultRepo);
+}
+
+/**
+ * Build a GitWorkspace whose token comes from a per-identity tokens file
+ * (FORGEJO_TOKENS_FILE — the mounted json map of identity -> token) instead of
+ * GIT_HOST_TOKEN. This is the platform's deterministic fallback for its own
+ * git ops: the tokens file is mounted via a BAKED default path in compose, so
+ * it survives the runner's workspace-compose self-apply, while GIT_HOST_TOKEN
+ * (interpolated from the host .env, which is gitignored and absent from the
+ * workspace checkout) silently becomes empty on every runner-driven recreate.
+ * Returns null when the file is missing/unparseable or the identity has no
+ * token, or when GIT_HOST_KIND is not configured (mirrors gitOpsFromEnv).
+ */
+export function gitOpsFromTokensFile(tokensFile: string | undefined, env: NodeJS.ProcessEnv = process.env, identity = "devopsbot"): GitWorkspace | null {
+  if (!tokensFile) return null;
+  try {
+    const tokens = JSON.parse(readFileSync(tokensFile, "utf8")) as Record<string, string>;
+    const token = tokens[identity];
+    if (!token) return null;
+    return gitOpsFromEnv(env, { token });
+  } catch {
+    return null;
+  }
 }

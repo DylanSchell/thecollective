@@ -29,9 +29,9 @@ services:
       # each persona runs one session; N personas share an endpoint up to its cap.
       MAX_ACTIVE_PER_ENDPOINT: ${MAX_ACTIVE_PER_ENDPOINT:-2}
       # Git host config (from .env)
-      GIT_HOST_KIND: ${GIT_HOST_KIND:-}
-      GIT_HOST_BASE_URL: ${GIT_HOST_BASE_URL:-}
-      GIT_HOST_DEFAULT_OWNER: ${GIT_HOST_DEFAULT_OWNER:-}
+      GIT_HOST_KIND: forgejo
+      GIT_HOST_BASE_URL: http://forgejo.schell.io:3001
+      GIT_HOST_DEFAULT_OWNER: thecollective
       GIT_HOST_TOKEN: ${GIT_HOST_TOKEN:-}
       # per-identity Forgejo tokens so agents act as themselves (PRs, reviews)
       FORGEJO_TOKENS_FILE: /run/secrets/forgejo-tokens.json
@@ -114,9 +114,9 @@ services:
       PI_STACK_CONFIG: "1"
       # per-identity Forgejo credentials (mounted file, read-only)
       FORGEJO_TOKENS_FILE: /run/secrets/forgejo-tokens.json
-      GIT_HOST_KIND: ${GIT_HOST_KIND:-}
-      GIT_HOST_BASE_URL: ${GIT_HOST_BASE_URL:-}
-      GIT_HOST_DEFAULT_OWNER: ${GIT_HOST_DEFAULT_OWNER:-}
+      GIT_HOST_KIND: forgejo
+      GIT_HOST_BASE_URL: http://forgejo.schell.io:3001
+      GIT_HOST_DEFAULT_OWNER: thecollective
       # per-run pi traces: HTML exports land in ~/.collective/traces on the host
       COLLECTIVE_TRACES_DIR: /collective-traces
     volumes:
@@ -150,9 +150,9 @@ services:
       PI_MODEL: ${LLM_MODEL:-deepseek-v4-flash-0731}
       PI_STACK_CONFIG: "1"
       FORGEJO_TOKENS_FILE: /run/secrets/forgejo-tokens.json
-      GIT_HOST_KIND: ${GIT_HOST_KIND:-}
-      GIT_HOST_BASE_URL: ${GIT_HOST_BASE_URL:-}
-      GIT_HOST_DEFAULT_OWNER: ${GIT_HOST_DEFAULT_OWNER:-}
+      GIT_HOST_KIND: forgejo
+      GIT_HOST_BASE_URL: http://forgejo.schell.io:3001
+      GIT_HOST_DEFAULT_OWNER: thecollective
       # HOST docker via the second socket — THE devops-only capability
       DOCKER_HOST: unix:///var/run/docker-host.sock
       # deploy checkout of the collective's own repo (self-redeploy runbook)
