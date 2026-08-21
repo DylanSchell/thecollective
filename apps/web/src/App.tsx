@@ -96,11 +96,15 @@ export function App() {
       const filtered = msgs.filter((m) => m.created_at >= cutoff);
       setMessages(filtered);
       // Auto-scroll to the most recent message after the channel's messages
-      // render (the fetch is async; a rAF after the state commit lands the
-      // scroll AFTER the list is in the DOM). Channel-select and the initial
-      // auto-select both land here.
+      // render. Double-rAF: a SINGLE rAF still races the React commit on the
+      // initial load — it can fire before the new list is painted (the end-ref
+      // is still the previous/empty state's, so the container stays at the top).
+      // The second rAF always runs after the commit + paint, landing on the
+      // settled bottom.
       requestAnimationFrame(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: "instant" });
+        requestAnimationFrame(() => {
+          messagesEndRef.current?.scrollIntoView({ behavior: "instant" });
+        });
       });
     }).catch(console.error);
     // opening a channel marks it read
