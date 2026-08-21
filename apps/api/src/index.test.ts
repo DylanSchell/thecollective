@@ -218,6 +218,40 @@ describe("harness standard cycle (integration)", () => {
     expect(todoIds.slice(0, 3)).toEqual([c.id, a.id, b.id]);
   });
 
+  it("DELETE /api/issues/:id removes a todo item and refuses non-todo work", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const dup = await (await req(app, "/api/issues", { body: { title: "duplicate todo" } })).json();
+    const started = await (await req(app, "/api/issues", { body: { title: "started work" } })).json();
+    db.run("UPDATE issues SET status='in_progress', updated_at=? WHERE id=?", Date.now(), started.id);
+
+    // delete a todo item succeeds and it disappears from the board
+    const delRes = await req(app, `/api/issues/${dup.id}`, { method: "DELETE" });
+    expect(delRes.status).toBe(200);
+    expect((await delRes.json()).deleted).toBe(true);
+    const after = await (await req(app, "/api/board")).json();
+    const titles = after.columns.flatMap((c: any) => c.issues.map((i: any) => i.title));
+    expect(titles).not.toContain("duplicate todo");
+    expect(titles).toContain("started work");
+
+    // deleting a non-todo issue is rejected with 409
+    const conflict = await req(app, `/api/issues/${started.id}`, { method: "DELETE" });
+    expect(conflict.status).toBe(409);
+    expect((await conflict.json()).error).toContain("only todo items can be deleted");
+    expect((await (await req(app, `/api/issues/${started.id}`)).json()).status).toBe("in_progress");
+
+    // deleting a missing issue is a 404
+    expect((await req(app, "/api/issues/99999", { method: "DELETE" })).status).toBe(404);
+
+    // an authenticated session whose role lacks issues.delete is rejected
+    const { app: app2 } = createApp(db);
+    const sessionRes = await req(app2, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    const session = await sessionRes.json();
+    const forbidden = await req(app2, `/api/issues/${started.id}`, { method: "DELETE", token: session.token });
+    expect(forbidden.status).toBe(403);
+    expect((await forbidden.json()).error).toContain("issues.delete");
+  });
+
   it("board surfaces a PR link for review-lane issues with an open PR, none otherwise", async () => {
     const { db, devon } = seedDb();
     const withPr = createIssue(db, { title: "Has open PR", assigneeId: devon });

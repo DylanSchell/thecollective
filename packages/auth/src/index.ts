@@ -14,6 +14,7 @@ export type Capability =
   | "issues.create"
   | "issues.update"     // move an issue between board columns
   | "issues.assign"     // assign an issue to a developer
+  | "issues.delete"     // delete a board item (remove duplicate / no-longer-needed todo items)
   | "docs.write"
   | "marketing.build"
   | "git.submit"      // submit code changes as a pull request
@@ -25,9 +26,9 @@ export type Capability =
   | "releases.deploy"; // release role: trigger the guarded deploy-runner
 
 export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
-  manager:        ["ideas.seed", "projects.create", "projects.update", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "config.manage", "git.read", "git.submit"],
+  manager:        ["ideas.seed", "projects.create", "projects.update", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "issues.delete", "config.manage", "git.read", "git.submit"],
   "team-lead":    ["projects.list", "tasks.assign", "issues.create", "issues.assign", "chat.read", "chat.post"],
-  architect:      ["ideas.flesh", "projects.update", "projects.list", "chat.read", "chat.post", "docs.write", "issues.create", "issues.update", "issues.assign", "git.read", "git.review"],
+  architect:      ["ideas.flesh", "projects.update", "projects.list", "chat.read", "chat.post", "docs.write", "issues.create", "issues.update", "issues.assign", "issues.delete", "git.read", "git.review"],
   developer:      ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "git.read", "git.submit"],
   // Intern-level execution role on the secondary LLM endpoint. Same shape as a
   // developer (it must push PRs to go through review), but no ideas.seed / deploy

@@ -64,6 +64,20 @@ export const ReorderIssuesInput = z.object({
   status: z.enum(["todo", "in_progress", "review", "deploy", "done"]),
   orderedIds: z.array(z.number()).min(1),
 });
+// Issue #96: deleting a board item (removing duplicates / no-longer-needed
+// todo items). The safe default restricts deletion to the todo lane; force is
+// a capability-gated escape hatch for exceptional cleanup. Kept a plain object
+// (not a discriminated union) because the not-deletable and not-found variants
+// share the `ok: false` discriminator.
+export const DeleteIssueResultSchema = z.object({
+  ok: z.boolean(),
+  id: z.number().optional(),
+  title: z.string().optional(),
+  code: z.enum(["not_found", "not_deletable"]).optional(),
+  status: z.string().optional(),
+  error: z.string().optional(),
+});
+export type DeleteIssueResult = z.infer<typeof DeleteIssueResultSchema>;
 export const CreateProjectInput = z.object({
   name: z.string().min(1), description: z.string().optional(),
   ownerId: z.number().optional(), ideaId: z.number().optional(),
