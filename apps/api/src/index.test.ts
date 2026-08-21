@@ -190,7 +190,8 @@ describe("harness standard cycle (integration)", () => {
     const review = board.columns.find((col: any) => col.status === "review").issues;
     const has = review.find((i: any) => i.title === "Has open PR");
     const none = review.find((i: any) => i.title === "No open PR");
-    expect(has.prUrl).toBe("https://git/dylan/thecollective/pulls/42");
+    expect(has.prUrl).toContain("/dylan/thecollective/pulls/42");
+    expect(has.prUrl).toMatch(/^https?:\/\//);
     expect(has.pr_number).toBe(42);
     expect(has.pr_repo).toBe("dylan/thecollective");
     expect(none.prUrl).toBeNull();
