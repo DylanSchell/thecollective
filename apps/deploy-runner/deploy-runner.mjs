@@ -283,7 +283,6 @@ async function deployPlatform() {
     // 1. Already applied by a prior cycle? Then verify passes immediately.
     if ((await apiImageId()) === built) {
       console.log("[deploy-runner] api already on the built image — deploy verified");
-      await recordPlatformDeploy(workDir);
       return true;
     }
     // 2. Apply: recreate api/agents/dispatcher from the new image. deploy-runner
@@ -298,7 +297,6 @@ async function deployPlatform() {
       await sleep(5000);
       if ((await apiImageId()) === built) {
         console.log("[deploy-runner] api recreated on the built image — deploy verified");
-        await recordPlatformDeploy(workDir);
         return true;
       }
     }
@@ -307,46 +305,6 @@ async function deployPlatform() {
   } catch (e) {
     console.error("[deploy-runner] platform self-deploy FAILED: " + (e.message || e));
     return false;
-  }
-}
-
-/**
- * Record which origin/main sha the running api ACTUALLY runs (verified before
- * this is called). The marker lives OUTSIDE the git checkout (sibling of the
- * workspace) so the workspace stays clean for ff-only merges; a missing marker
- * simply means "not yet recorded" and triggers one converged deploy.
- */
-async function recordPlatformDeploy(workDir) {
-  const sha = (await gsh(["rev-parse", "origin/main"], workDir)).trim();
-  mkdirSync(DEPLOY_DIR + "/data", { recursive: true });
-  writeFileSync(DEPLOY_DIR + "/data/last-platform-deploy.sha", sha + "\n");
-  console.log("[deploy-runner] recorded platform deploy " + sha.slice(0, 7));
-}
-
-/**
- * Platform convergence guard: the platform must run origin/main HEAD. The
- * deploy-lane route handles ISSUE-linked merges; a PR merged with no issue
- * back-link (infra hotfixes, tooling changes) never becomes a deploy-lane
- * item — this check redeploys on any main drift instead. deployPlatform is
- * idempotent (ff-merge -> build -> apply -> verify -> record), so a converged
- * stack costs one git fetch per tick and nothing else.
- */
-async function maybeConvergePlatform() {
-  const workDir = DEPLOY_DIR + "/data/workspace/thecollective";
-  try {
-    await gsh(["fetch", "origin", "main"], workDir);
-    const head = (await gsh(["rev-parse", "HEAD"], workDir)).trim();
-    const remote = (await gsh(["rev-parse", "origin/main"], workDir)).trim();
-    const marker = DEPLOY_DIR + "/data/last-platform-deploy.sha";
-    const lastDeployed = existsSync(marker) ? readFileSync(marker, "utf8").trim() : "";
-    if (head === remote && lastDeployed === remote) {
-      console.log("[deploy-runner] platform converged on " + remote.slice(0, 7) + " (no redeploy needed)");
-      return;
-    }
-    console.log("[deploy-runner] platform drift: deployed=" + (lastDeployed.slice(0, 7) || "none") + " head=" + head.slice(0, 7) + " origin/main=" + remote.slice(0, 7) + " — redeploying");
-    await deployPlatform();
-  } catch (e) {
-    console.error("[deploy-runner] platform convergence check failed: " + (e.message || e));
   }
 }
 
@@ -495,10 +453,6 @@ async function tick() {
   try {
     // Queue 0: auto-schedule releases from the deploy lane (deterministic).
     await scheduleReleases();
-    // Queue 0b: converge the platform on origin/main — catches merged PRs with
-    // no issue back-link that the deploy lane never sees (idempotent no-op when
-    // converged).
-    await maybeConvergePlatform();
     // Queue 1: releases in 'deploying'
     const releases = await j("/api/releases?status=deploying");
     for (const r of releases) await deployRelease(r);
