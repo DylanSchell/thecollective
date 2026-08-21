@@ -26,3 +26,9 @@ jobs:
       # the runner on boot; the launchd's --abort-on-container-exit then stopped
       # the project on every restart). node --check parses without executing.
       - run: find apps scripts packages -name '*.mjs' -exec node --check {} +
+      # Runtime IMPORT guard: node --check cannot catch identifiers used but
+      # never imported (the deploy-runner fs-import bug: convergence functions
+      # landed while their `node:fs` import was lost in an aborted edit — every
+      # tick threw `existsSync is not defined` after deploy). Scope-lite check:
+      # node-builtin call identifiers must come from a node: import.
+      - run: node scripts/check-mjs-builtins.mjs apps scripts packages
