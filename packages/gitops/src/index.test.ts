@@ -45,4 +45,19 @@ describe("GitWorkspace", () => {
     const name = await (ws as any).branchNameFromCommit("feat: add git tool surface");
     expect(name).toMatch(/^feat\//);
   });
+
+  it("closeStrayPrs closes ONLY pull-ref-head PRs (phantom PRs), never real ones", async () => {
+    const closed: number[] = [];
+    const provider = fakeProvider();
+    provider.listPrs = async () => [
+      { number: 196, title: "phantom", url: "u", state: "open", head: "refs/pull/196/head", base: "main" },
+      { number: 197, title: "phantom2", url: "u", state: "open", head: "pull/197/head", base: "main" },
+      { number: 200, title: "real", url: "u", state: "open", head: "feat/issue-delete", base: "main" },
+    ];
+    provider.closePr = async (_o: string, _r: string, n: number) => { closed.push(n); return { number: n, title: "", url: "", state: "closed", head: "", base: "" }; };
+    const ws = new GitWorkspace(process.cwd(), provider as any, "thecollective/aircade");
+    const out = await ws.closeStrayPrs({ owner: "dylan", repo: "thecollective" });
+    expect(closed).toEqual([196, 197]);
+    expect(out).toEqual([196, 197]);
+  });
 });

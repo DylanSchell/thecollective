@@ -172,6 +172,31 @@ describe("harness standard cycle (integration)", () => {
     expect(devon2.stalled).toBe(true);
   });
 
+  it("dispatch pending carries the rework PR's real head branch (no pull-ref ambiguity)", async () => {
+    const { db } = seedDb();
+    // The seed issue: git-backed project + spec'd + in_progress + a PR back-link => rework work.
+    const projId = db.run("INSERT INTO projects (name, git_repo, created_at, updated_at) VALUES (?, ?, ?, ?)", "The Collective", "dylan/thecollective", Date.now(), Date.now()).lastInsertRowid;
+    db.run("UPDATE issues SET project_id=?, status='in_progress', spec='spec', pr_number=200, pr_repo='dylan/thecollective'", projId);
+    // Fake git workspace: getPr resolves the PR's real head branch from the host.
+    const fakeGit = { getPr: async () => ({ head: "fix/issue-delete", headSha: "abc" }) };
+    const { app } = createApp(db, { git: fakeGit as any });
+    const pending = await (await req(app, "/api/dispatch/pending")).json();
+    const devon = (pending.pending ?? pending).find((r: any) => r.identity === "devon@thecollective.com");
+    expect(devon.reworkPr).toBe(200);
+    expect(devon.reworkPrBranch).toBe("fix/issue-delete");
+  });
+
+  it("dispatch pending tolerates a rework whose PR branch cannot be resolved (falls back to null)", async () => {
+    const { db } = seedDb();
+    const projId = db.run("INSERT INTO projects (name, git_repo, created_at, updated_at) VALUES (?, ?, ?, ?)", "The Collective", "dylan/thecollective", Date.now(), Date.now()).lastInsertRowid;
+    db.run("UPDATE issues SET project_id=?, status='in_progress', spec='spec', pr_number=200, pr_repo='dylan/thecollective'", projId);
+    const { app } = createApp(db, { git: null }); // no git host in this env
+    const pending = await (await req(app, "/api/dispatch/pending")).json();
+    const devon = (pending.pending ?? pending).find((r: any) => r.identity === "devon@thecollective.com");
+    expect(devon.reworkPr).toBe(200);
+    expect(devon.reworkPrBranch).toBeNull();
+  });
+
   it("issues support filters, labels, and due dates over HTTP", async () => {
     const { db, devon } = seedDb();
     const { app } = createApp(db);

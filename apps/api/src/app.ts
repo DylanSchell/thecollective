@@ -74,6 +74,29 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // fresh-looking zombie (killed moments before an API restart) locks the
   // identity for the full 15 min.
   const sessionLivenessMs = Number(process.env.SESSION_LIVENESS_MS || 150_000);
+  // Stray-PR sweep (deterministic, no LLM): Forgejo auto-creates a phantom PR
+  // for a push landing on refs/pull/<n>/head — its head ref IS the pull ref, it
+  // has no backing feature branch, and it never registers a board back-link
+  // (observed: phantom PRs #196/#197 in the #90 rework loop — the rework worker
+  // pushed to pull refs so the real PR's head never moved). Close every open PR
+  // with a pull-ref head across every git-backed repo the platform knows.
+  async function sweepStrayPrsAcrossRepos(): Promise<void> {
+    if (!gitWorkspace) return;
+    const repos = new Set<string>();
+    for (const r of db.query("SELECT DISTINCT pr_repo FROM issues WHERE pr_repo IS NOT NULL AND pr_repo != ''")) repos.add(String(r.pr_repo));
+    for (const r of db.query("SELECT DISTINCT git_repo FROM projects WHERE git_repo IS NOT NULL AND git_repo != ''")) repos.add(String(r.git_repo));
+    if (process.env.WORKSPACE_REPO) repos.add(process.env.WORKSPACE_REPO);
+    for (const full of repos) {
+      const [owner, name] = full.split("/", 2);
+      if (!owner || !name) continue;
+      try {
+        const closed = await gitWorkspace.closeStrayPrs({ owner, repo: name });
+        for (const n of closed) console.log("[pr-sweep] closed stray PR #" + n + " (pull-ref head, no backing branch) in " + full);
+      } catch (e) {
+        console.log("[pr-sweep] skipped " + full + ": " + ((e as Error).message || e));
+      }
+    }
+  }
   const staleSweep = setInterval(() => {
     const now = Date.now();
     for (const [token, s] of [...SESSIONS]) {
@@ -91,6 +114,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // not failing), so they must not wait for the dispatcher's 5-min poll — an
     // APPROVED review merges within the next tick.
     sweepMergeableReviewItems().catch((e) => console.log("[merge] sweep error: " + ((e as Error).message || e)));
+    sweepStrayPrsAcrossRepos().catch((e) => console.log("[pr-sweep] sweep error: " + ((e as Error).message || e)));
   }, 60_000);
   staleSweep.unref?.();
 
@@ -862,11 +886,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // repo of the FIRST dispatchable item (from its project) so the dispatcher can
   // launch the worker into the right workspace. Falls back to a static per-identity
   // repo map in the dispatcher when no item has a project repo.
-  async function dispatchableWork(identityEmail: string, role: string): Promise<{ work: number; repo: string | null; issueId: number | null; reviewPr: number | null; reworkPr: number | null }> {
+  async function dispatchableWork(identityEmail: string, role: string): Promise<{ work: number; repo: string | null; issueId: number | null; reviewPr: number | null; reworkPr: number | null; reworkPrBranch: string | null }> {
     const user = db.get<{ id: number }>("SELECT id FROM users WHERE email = ?", identityEmail);
-    if (!user) return { work: 0, repo: null, issueId: null, reviewPr: null, reworkPr: null };
-    const candidate = (sql: string, ...params: (string | number)[]): { id: number; git_repo: string | null; pr_number?: number | null } | null =>
-      db.get<{ id: number; git_repo: string | null; pr_number?: number | null }>(sql, ...params) ?? null;
+    if (!user) return { work: 0, repo: null, issueId: null, reviewPr: null, reworkPr: null, reworkPrBranch: null };
+    const candidate = (sql: string, ...params: (string | number)[]): { id: number; git_repo: string | null; pr_number?: number | null; pr_repo?: string | null } | null =>
+      db.get<{ id: number; git_repo: string | null; pr_number?: number | null; pr_repo?: string | null }>(sql, ...params) ?? null;
     switch (role) {
       // Architect is BOTH a scheduler-driven spec/idea role AND the reviewer of
       // the review lane. Reviews are dispatched like implementation work: the
@@ -902,6 +926,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           issueId: dispatchable?.id ?? null,
           reviewPr: dispatchable?.pr_number ?? null,
           reworkPr: null,
+          reworkPrBranch: null,
         };
       }
       case "developer":
@@ -912,11 +937,26 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         // = ownership, so it can only be this persona's), else the highest-
         // priority todo. Pure SQL — no LLM judgment.
         const c = candidate(
-          "SELECT i.id, p.git_repo, i.pr_number FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.assignee_id = ? AND i.status IN ('todo','in_progress') AND p.git_repo IS NOT NULL " +
+          "SELECT i.id, p.git_repo, i.pr_number, i.pr_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.assignee_id = ? AND i.status IN ('todo','in_progress') AND p.git_repo IS NOT NULL " +
             "AND (i.spec IS NOT NULL AND i.spec != '') " +
             "ORDER BY CASE i.status WHEN 'in_progress' THEN 0 ELSE 1 END, CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
           user.id,
         );
+        // REWORK: when the continuation item has a PR back-link, resolve the
+        // PR's REAL head branch so the worker pushes fixes there (the prompt
+        // uses it verbatim — no pull-ref ambiguity that previously sent pushes
+        // to refs/pull/<n>/head and auto-created phantom PRs). The workspace
+        // entrypoint checks the branch out; this makes the guidance concrete.
+        let reworkPrBranch: string | null = null;
+        if (c?.pr_number && c.pr_repo) {
+          try {
+            const [o2, r2] = c.pr_repo.split("/", 2);
+            const pr = o2 && r2 ? await gitWorkspace?.getPr({ owner: o2, repo: r2, prNumber: c.pr_number }) : undefined;
+            reworkPrBranch = pr?.head && !pr.head.startsWith("refs/pull/") ? pr.head : null;
+          } catch {
+            reworkPrBranch = null; // host unreachable — fall back to the prompt's git guidance
+          }
+        }
         return {
           // only spec'd items are dispatchable — a spec-less todo is the architect's spec work
           work: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE assignee_id = ? AND status IN ('todo','in_progress') AND (spec IS NOT NULL AND spec != '')", user.id)?.n ?? 0,
@@ -927,6 +967,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           // check out the PR's existing feature branch and push fixes there, never
           // open a new PR (open_pr refuses while the back-linked PR is open).
           reworkPr: c?.pr_number ?? null,
+          reworkPrBranch,
         };
       }
       case "devops":
@@ -943,6 +984,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           issueId: null,
           reviewPr: null,
           reworkPr: null,
+          reworkPrBranch: null,
         };
       case "support":
         // Only unhandled reports count as dispatchable work: exclude the support
@@ -955,9 +997,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           issueId: null,
           reviewPr: null,
           reworkPr: null,
+          reworkPrBranch: null,
         };
       default:
-        return { work: 0, repo: null, issueId: null, reviewPr: null, reworkPr: null };
+        return { work: 0, repo: null, issueId: null, reviewPr: null, reworkPr: null, reworkPrBranch: null };
     }
   }
 

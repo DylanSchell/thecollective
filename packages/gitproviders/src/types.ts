@@ -100,6 +100,8 @@ export interface GitHostProvider {
   getPrStatus(owner: string, repo: string, prNumber: number): Promise<CommitStatus>;
   /** Merge an open pull request (returns the merged PR). */
   mergePr(owner: string, repo: string, prNumber: number): Promise<PullRequest>;
+  /** Close an open pull request without merging (e.g. a stray/phantom PR). */
+  closePr(owner: string, repo: string, prNumber: number): Promise<PullRequest>;
   /**
    * Submit a formal review on a pull request (approval gate). Event is one of
    * "APPROVED" | "REQUEST_CHANGES" | "COMMENT". Returns the created review.
