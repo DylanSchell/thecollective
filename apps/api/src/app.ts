@@ -927,11 +927,12 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         const out = await maybeMergeApprovedReview(db, gitWorkspace, { issueId: it.id });
         if (out.merged) {
           console.log("[merge] issue " + it.id + " (approved PR #" + it.pr_number + ") merged — routed to " + (out.routed?.status ?? "done"));
-        } else if (out.reason === "ci-failing") {
-          // Deterministic CI rejection (no LLM): an APPROVED PR with a RED build
+        } else if (out.reason === "ci-failing" || out.reason === "conflicts") {
+          // Deterministic rejection (no LLM): an APPROVED PR with a RED build or
+          // a head that CONFLICTS with the target branch (mergeable=false)
           // cannot merge — return the item to the implementer as REWORK, keeping
           // the PR back-link (the REWORK_PR flow checks out the PR's feature
-          // branch) and recording the CI failure for the rework prompt. The
+          // branch) and recording the reason for the rework prompt. The
           // reviewed_sha baseline is the CURRENT head, so the rework re-entry
           // sweep only returns it to review once the implementer pushes a fix
           // (head change) — an unchanged head stays in_progress (truthful).
@@ -939,11 +940,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
             "UPDATE issues SET status='in_progress', claimed_by=NULL, claimed_at=NULL, reviewed_sha=?, ci_error=?, updated_at=? WHERE id=? AND status='review'",
             out.headSha, out.ciError, Date.now(), it.id,
           );
-          console.log("[merge] issue " + it.id + " (PR #" + it.pr_number + ") approved but CI failing — returned for rework (deterministic)");
+          console.log("[merge] issue " + it.id + " (PR #" + it.pr_number + ") " + (out.reason === "conflicts" ? "conflicts with the target branch" : "approved but CI failing") + " — returned for rework (deterministic)");
           const ai = db.get<{ id: number; email: string }>("SELECT id, email FROM users WHERE email='admin@thecollective.com'");
           logActivity(db, {
             actorId: ai?.id ?? 1, actorEmail: ai?.email ?? "admin@thecollective.com", action: "update_issue",
-            summary: "Issue #" + it.id + " (PR #" + it.pr_number + ") approved but CI build failing — returned for rework (deterministic; CI log attached to the rework prompt)",
+            summary: "Issue #" + it.id + " (PR #" + it.pr_number + ") " + (out.reason === "conflicts" ? "conflicts with the target branch" : "approved but CI build failing") + " — returned for rework (deterministic; reason attached to the rework prompt)",
           });
         } else if (out.reason && out.reason !== "not-approved") {
           console.log("[merge] issue " + it.id + " (PR #" + it.pr_number + ") not merged: " + out.reason);

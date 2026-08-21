@@ -19,6 +19,10 @@ export interface PullRequest {
    * (github: "merged"; forgejo: "closed" + merged=true), so callers MUST
    * check this flag, never `state === "merged"`. */
   merged?: boolean;
+  /** False when the PR head conflicts with the target branch (host-computed).
+   * Only a definitive false blocks; unknown/stale (null/undefined/true) never
+   * does — the merge attempt stays the ground truth for those. */
+  mergeable?: boolean;
   head: string;
   base: string;
   headSha?: string;

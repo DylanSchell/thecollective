@@ -359,6 +359,34 @@ describe("deterministic pr_number back-link + merge resolution", () => {
     expect(row.ci_error).toContain("typecheck failed"); // CI log attached to the rework prompt
   });
 
+  it("maybeMergeApprovedReview REFUSES a conflicted PR (mergeable=false) with reason 'conflicts' — no merge attempt, sweep returns it to rework", async () => {
+    const { db, issue } = seed({ status: "review" });
+    let mergeCalled = false;
+    const git = {
+      ...fakeGit,
+      mergePr: async () => { mergeCalled = true; return { number: 42, state: "merged", merged: true, title: "PR", url: "u" }; },
+      getPr: async () => ({ number: 42, state: "open", merged: false, mergeable: false, title: "PR", url: "u", head: "feat/x", base: "main" }),
+      getPrStatus: async () => ({ state: "success", statuses: [], reviewState: "approved", approvedBy: ["archi"] }),
+    };
+    const out = await maybeMergeApprovedReview(db, git as any, { issueId: issue.id });
+    expect(out.merged).toBe(false);
+    expect(out.reason).toBe("conflicts");
+    expect(out.ciError).toMatch(/conflicts with the target branch/);
+    expect(mergeCalled).toBe(false); // the pre-check routes to rework BEFORE any merge attempt
+  });
+
+  it("maybeMergeApprovedReview PROCEEDS when mergeable is unknown/undefined (behind-but-clean PR is not forced to rebase)", async () => {
+    const { db, issue } = seed({ status: "review" });
+    const git = {
+      ...fakeGit,
+      mergePr: async () => ({ number: 42, state: "closed", merged: true, title: "PR", url: "u" }),
+      getPr: async () => ({ number: 42, state: "open", merged: false, title: "PR", url: "u", head: "feat/x", base: "main" }),
+      getPrStatus: async () => ({ state: "success", statuses: [], reviewState: "approved", approvedBy: ["archi"] }),
+    };
+    const out = await maybeMergeApprovedReview(db, git as any, { issueId: issue.id });
+    expect(out.merged).toBe(true); // a clean PR merges even when behind — conflicts only
+  });
+
   it("maybeMergeApprovedReview CLEARS ci_error once the PR's CI is green again", async () => {
     const { db, issue } = seed({ status: "review" });
     db.run("UPDATE issues SET ci_error='[failure] CI / build: typecheck failed' WHERE id=?", issue.id);

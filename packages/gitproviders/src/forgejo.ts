@@ -105,6 +105,7 @@ export class ForgejoProvider implements GitHostProvider {
       url: data.html_url, state: data.state, merged: data.merged === true,
       head: data.head?.ref ?? "", base: data.base?.ref ?? "",
       headSha: data.head?.sha, draft: data.draft,
+      mergeable: data.mergeable === false ? false : undefined,
     };
   }
 

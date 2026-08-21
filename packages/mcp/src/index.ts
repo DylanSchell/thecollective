@@ -812,6 +812,21 @@ export async function maybeMergeApprovedReview(
   // The PR's CI is green (success/pending/unknown): any recorded CI failure is
   // stale — clear it so the rework prompt never cites an old failure.
   clearCiError(db, opts.issueId);
+  // Conflicts with the target branch: deterministic rejection (no LLM). A PR
+  // whose head cannot cleanly merge into the base cannot land — the merge sweep
+  // returns the item to the implementer as rework (merge the target branch in,
+  // resolve the conflicts, push). Only an ACTUAL conflict blocks (mergeable ===
+  // false); a merely-behind branch (clean merge) proceeds — unlike "require
+  // branches up to date", this never forces a rebase on a clean PR. The merge
+  // attempt below stays the ground truth when the flag is stale/unknown.
+  if (pr.mergeable === false) {
+    return {
+      merged: false,
+      reason: "conflicts",
+      ciError: "PR conflicts with the target branch (" + pr.base + ") — merge the target branch into the PR branch, resolve the conflicts, and push",
+      headSha: pr.headSha ?? null,
+    };
+  }
   if (st.reviewState !== "approved") return { merged: false, reason: "not-approved" };
   const merged = await git.mergePr({ owner, repo, prNumber: row.pr_number });
   if (merged.merged !== true && merged.state !== "merged") return { merged: false, reason: "merge-rejected" };
