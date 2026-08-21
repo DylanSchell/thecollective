@@ -179,6 +179,27 @@ describe("harness standard cycle (integration)", () => {
     expect(todoIds.slice(0, 3)).toEqual([c.id, a.id, b.id]);
   });
 
+  it("board surfaces a PR link for review-lane issues with an open PR, none otherwise", async () => {
+    const { db, devon } = seedDb();
+    const withPr = createIssue(db, { title: "Has open PR", assigneeId: devon });
+    db.run("UPDATE issues SET status='review', pr_number=42, pr_repo='dylan/thecollective', updated_at=? WHERE id=?", Date.now(), withPr.id);
+    const withoutPr = createIssue(db, { title: "No open PR" });
+    db.run("UPDATE issues SET status='review', pr_number=NULL, pr_repo=NULL, updated_at=? WHERE id=?", Date.now(), withoutPr.id);
+    const { app } = createApp(db, { git: null });
+    const board = await (await req(app, "/api/board")).json();
+    const review = board.columns.find((col: any) => col.status === "review").issues;
+    const has = review.find((i: any) => i.title === "Has open PR");
+    const none = review.find((i: any) => i.title === "No open PR");
+    expect(has.prUrl).toContain("/dylan/thecollective/pulls/42");
+    expect(has.prUrl).toMatch(/^https?:\/\//);
+    expect(has.pr_number).toBe(42);
+    expect(has.pr_repo).toBe("dylan/thecollective");
+    expect(none.prUrl).toBeNull();
+    // Cards in other lanes carry no PR link.
+    const todo = board.columns.find((col: any) => col.status === "todo").issues[0];
+    expect(todo.prUrl).toBeUndefined();
+  });
+
   it("chat messages extract and expose mentions", async () => {
     const { db, channelId } = seedDb();
     const { app } = createApp(db);

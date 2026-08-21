@@ -272,6 +272,18 @@ export function Board() {
                           ))}
                         </div>
                       )}
+                      {/* Feature #91: an issue in the review lane with an open PR shows a
+                          link straight to that pull request on its board card. Issues in
+                          review without an open PR (or cards in other lanes) render nothing. */}
+                      {col.status === "review" && i.prUrl && (
+                        <div style={{ marginTop: 6 }}>
+                          <a href={i.prUrl} target="_blank" rel="noreferrer"
+                            title={"Open pull request #" + (i.pr_number ?? "")}
+                            style={{ fontSize: 11, fontWeight: 600, color: "#2563eb", textDecoration: "none" }}>
+                            View pull request ↗
+                          </a>
+                        </div>
+                      )}
                       <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontSize: 11, color: "#64748b" }}>
                         <span>{u ? u.name : "unassigned"}</span>
                         {i.due_date != null && (
