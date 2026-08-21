@@ -53,10 +53,6 @@ function gsh(args, cwd) {
   });
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 /** ID of the freshly built platform image (host daemon, via the socket mount). */
 async function builtImageId() {
   return (await sh(["inspect", "thecollective:latest", "--format", "{{.Id}}"])) ?? "";
