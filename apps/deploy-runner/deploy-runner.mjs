@@ -9,6 +9,7 @@
 // (see Spec 02 for the guarded docker wrapper / protected-container rules).
 // Set RUN_DRY=1 to transition without touching docker (for CI/tests).
 import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const API = process.env.DSH_API ?? "http://api:3000";
 const TICK = Number(process.env.DEPLOY_TICK_MS ?? 30 * 1000);
