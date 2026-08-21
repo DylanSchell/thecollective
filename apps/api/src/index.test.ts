@@ -448,6 +448,22 @@ describe("harness standard cycle (integration)", () => {
     expect(devon.tools.map((t: any) => t.name)).toContain("list_issues");
   });
 
+  it("hides list_messages from every non-support role and keeps it for support", async () => {
+    const { db, channelId } = seedDb(); // seedDb creates devon@thecollective.com as a developer
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "Support", "support@thecollective.com", "support", "agent", Date.now());
+    const { app } = createApp(db, { git: null });
+    // non-support role: list_messages absent from the manifest AND refused at dispatch
+    const devon = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    expect(devon.tools.map((t: any) => t.name)).not.toContain("list_messages");
+    const blocked = await req(app, "/api/agent/tool", { token: devon.token, body: { name: "list_messages", args: { channelId } } });
+    expect(blocked.status).toBe(403);
+    // support keeps the archive read (recent support-channel messages)
+    const support = await (await req(app, "/api/agent/session", { body: { identity: "support@thecollective.com" } })).json();
+    expect(support.tools.map((t: any) => t.name)).toContain("list_messages");
+    const ok = await req(app, "/api/agent/tool", { token: support.token, body: { name: "list_messages", args: { channelId } } });
+    expect(ok.status).toBe(200);
+  });
+
   it("per-endpoint cap: two personas share an endpoint up to its cap, the third is 409'd", async () => {
     const db = openDb(":memory:");
     for (const sql of SCHEMA_SQL) db.run(sql);

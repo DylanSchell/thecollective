@@ -63,7 +63,22 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // from its surface entirely: hidden from the manifest AND refused at the
   // dispatch layer, so the class is impossible, not just discouraged.
   const ROLE_TOOL_BLOCKLIST: Record<string, Set<string>> = {
-    architect: new Set(["list_issues"]),
+    architect: new Set(["list_issues", "list_messages"]),
+    // list_messages is the ad-hoc archive read (FULL channel history pulled into
+    // context — observed 630-670K-char dumps in pebble/juniorbot/archi traces).
+    // The deterministic inbox digest (24h, mention-scoped, truncated) is what
+    // feeds agents context, so only support has a demonstrated need for the raw
+    // archive (reading recent support-channel messages). Every other role loses
+    // it: hidden from the manifest AND refused at the dispatch layer, so the
+    // class is impossible, not just discouraged.
+    manager: new Set(["list_messages"]),
+    "team-lead": new Set(["list_messages"]),
+    developer: new Set(["list_messages"]),
+    junior: new Set(["list_messages"]),
+    marketing: new Set(["list_messages"]),
+    documentation: new Set(["list_messages"]),
+    devops: new Set(["list_messages"]),
+    release: new Set(["list_messages"]),
   };
   const toolsForRole = (role: string) => TOOLS.filter((t) => !ROLE_TOOL_BLOCKLIST[role]?.has(t.name));
   const gitHostBaseUrl = process.env.GIT_HOST_BASE_URL ?? "";
