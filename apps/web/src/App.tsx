@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { ChannelDto, ChatEventDto, IdeaDto, MessageDto, ProjectDto } from "@collective/contracts";
 import { api, type BoardDto } from "./api.js";
 import { Dashboard } from "./Dashboard.js";
@@ -46,6 +46,16 @@ export function App() {
   const navigate = (to: string) => { window.history.pushState({}, "", to); setPath(to); setView(viewFromPath(to)); };
   const [unread, setUnread] = useState<Record<number, number>>({});
   const [mentionUnread, setMentionUnread] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [userScrolledUp, setUserScrolledUp] = useState(false);
+
+  // Scroll to bottom helper — only scrolls if user hasn't manually scrolled up.
+  const scrollToBottom = useCallback(() => {
+    if (userScrolledUp) return;
+    requestAnimationFrame(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    });
+  }, [userScrolledUp]);
 
   const tabStyle = (active: boolean): CSSProperties => ({
     padding: "6px 14px", borderRadius: 6, border: "1px solid " + (active ? "#4f46e5" : "#ccc"),
@@ -65,7 +75,17 @@ export function App() {
 
   useEffect(() => {
     if (active == null) return;
-    api.messages(active).then(setMessages).catch(console.error);
+    setUserScrolledUp(false);
+    api.messages(active).then((msgs) => {
+      // Filter to last 24 hours
+      const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+      const filtered = msgs.filter((m) => m.created_at >= cutoff);
+      setMessages(filtered);
+      // Auto-scroll to most recent after channel opens
+      requestAnimationFrame(() => {
+        messagesEndRef.current?.scrollIntoView({ behavior: "instant" });
+      });
+    }).catch(console.error);
     // opening a channel marks it read
     setUnread((u) => (u[active] ? { ...u, [active]: 0 } : u));
     localStorage.setItem("collective.seen." + active, String(Date.now()));
@@ -78,7 +98,16 @@ export function App() {
       if (ev.type === "message.created") {
         // Only append messages that belong to the currently open channel.
         if (ev.message.channel_id === active) {
-          setMessages((m) => (m.some((x) => x.id === ev.message.id) ? m : [...m, { ...ev.message, author: ev.author }]));
+          setMessages((m) => {
+            const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+            const newMsg = { ...ev.message, author: ev.author };
+            // Don't add if already present or outside 24h window
+            if (m.some((x) => x.id === ev.message.id)) return m;
+            if (ev.message.created_at < cutoff) return m;
+            return [...m, newMsg];
+          });
+          // Auto-scroll when a new message arrives and user is at bottom
+          scrollToBottom();
         }
         // notifications: messages arriving outside the open channel are unread
         if (ev.message.channel_id !== active) {
@@ -175,7 +204,15 @@ export function App() {
         <header style={{ padding: "10px 16px", borderBottom: "1px solid #ddd" }}>
           <strong>{activeChannel ? `# ${activeChannel.name}` : "Select a channel"}</strong>
         </header>
-        <div style={{ flex: 1, overflowY: "auto", padding: 16 }}>
+        <div
+          style={{ flex: 1, overflowY: "auto", padding: 16 }}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            // Detect if user scrolled up (more than 100px from bottom)
+            setUserScrolledUp(el.scrollHeight - el.scrollTop - el.clientHeight > 100);
+          }}
+        >
+          {active != null && messages.length === 0 && <p style={{ color: "#888" }}>No messages in the last 24 hours.</p>}
           {messages.map((m) => (
             <div key={m.id} style={{ marginBottom: 10, borderLeft: m.mentions.length > 0 ? "3px solid #4f46e5" : "3px solid transparent", paddingLeft: 8 }}>
               <span style={{ color: "#555", fontSize: 12 }}>
@@ -186,6 +223,7 @@ export function App() {
             </div>
           ))}
           {active == null && <p style={{ color: "#888" }}>Pick a channel to chat.</p>}
+          <div ref={messagesEndRef} />
         </div>
         <footer style={{ display: "flex", gap: 8, padding: 12, borderTop: "1px solid #ddd" }}>
           <input
