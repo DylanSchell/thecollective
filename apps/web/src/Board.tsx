@@ -230,7 +230,13 @@ export function Board() {
                 // assignee (an escalated rework can sit on devon while nobody runs it;
                 // a review item stays assigned to its dev while archi reviews it).
                 const claimer = i.claimed_by;
-                const live = claimer != null && liveClaimers.has(claimer);
+                // The live dot means an identity's worker is actively running on
+                // THIS card — never render it in the done lane (a done card is
+                // terminal; its claimer is the last worker, and their session may
+                // still be heartbeating on a DIFFERENT item — the dot is
+                // per-identity, so without this guard done cards look like they
+                // are being worked on again).
+                const live = claimer != null && col.status !== "done" && liveClaimers.has(claimer);
                 return (
                   <div key={i.id}>
                     {showDropLine(col.status, idx) && <div style={dropLine} />}
