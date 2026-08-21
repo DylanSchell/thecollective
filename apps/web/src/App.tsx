@@ -69,6 +69,20 @@ export function App() {
   }, []);
 
   useEffect(() => { api.channels().then(setChannels).catch(console.error); }, []);
+
+  // Open a conversation on load: restore the last active channel (localStorage),
+  // else the first channel — the chat never sits on the empty "Pick a channel"
+  // state, so the auto-scroll always has content to land on.
+  useEffect(() => {
+    if (active != null || channels.length === 0) return;
+    const saved = localStorage.getItem("collective.lastChannel");
+    const found = channels.find((c) => String(c.id) === saved) ?? channels[0];
+    if (found) setActive(found.id);
+  }, [channels, active]);
+  // remember the active channel for the next visit
+  useEffect(() => {
+    if (active != null) localStorage.setItem("collective.lastChannel", String(active));
+  }, [active]);
   useEffect(() => { api.projects().then(setProjects).catch(console.error); }, []);
   useEffect(() => { api.ideas().then(setIdeas).catch(console.error); }, []);
   useEffect(() => { api.board().then(setBoard).catch(console.error); }, []);

@@ -1289,12 +1289,20 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       const safe = filePath.startsWith(root) ? filePath : join(root, "index.html");
       try {
         const body = await readFile(safe);
-        return c.body(body, 200, { "Content-Type": MIME[extname(safe)] ?? MIME_DEFAULT });
+        // SPA cache policy: the entry (index.html) MUST revalidate — its asset
+        // links change per build, and a cached index serves the OLD bundle
+        // forever (users saw stale UIs after deploys). Hashed /assets/* are
+        // content-addressed: immutable + long-lived.
+        const isEntry = reqPath === "index.html";
+        return c.body(body, 200, {
+          "Content-Type": MIME[extname(safe)] ?? MIME_DEFAULT,
+          "Cache-Control": isEntry ? "no-cache" : "public, max-age=31536000, immutable",
+        });
       } catch {
         // SPA fallback: unknown client route -> index.html
         try {
           const body = await readFile(join(root, "index.html"));
-          return c.body(body, 200, { "Content-Type": "text/html; charset=utf-8" });
+          return c.body(body, 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
         } catch {
           return c.json({ error: "web UI not built", hint: "run pnpm --filter @collective/web build or set WEB_DIST" }, 503);
         }
