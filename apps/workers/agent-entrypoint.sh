@@ -6,26 +6,32 @@
 #
 # Responsibilities:
 #   1. Provision git credentials for the AGENT's Forgejo identity (per-identity
-#      token from the mounted secrets file; email local-part = Forgejo username),
-#      so pushes/commits are attributed to the agent, not the operator.
+#      token injected as FG_TOKEN by the dispatcher — email local-part = Forgejo
+#      username), so pushes/commits are attributed to the agent, not the operator.
 #   2. Run the pi bridge exactly like the host wrapper (pnpm agent:pi).
 #
+# SECURITY (issue #110): the all-identities tokens file is NEVER mounted into a
+# worker. Each worker receives exactly ONE secret — its own identity's token — as
+# the FG_TOKEN env var, scoped per dispatched identity. A worker therefore cannot
+# read another identity's token and cannot impersonate them on git.
+#
 # Env (from compose): IDENTITY (or argv[1]), DSH_API, WORKSPACE_DIR, PI_*,
-# LLAMA_SWAP_URL, GIT_HOST_BASE_URL, FORGEJO_TOKENS_FILE, GIT_COMMITTER_NAME/EMAIL.
+# LLAMA_SWAP_URL, GIT_HOST_BASE_URL, FG_TOKEN, GIT_COMMITTER_NAME/EMAIL.
 set -eu
 
 IDENTITY="${1:-${IDENTITY:?missing identity}}"
 FG_USER="$(printf '%s' "$IDENTITY" | cut -d@ -f1)"
 
 # 1. Per-identity git credentials (push as the agent, not as the operator).
-if [ -n "${FORGEJO_TOKENS_FILE:-}" ] && [ -s "$FORGEJO_TOKENS_FILE" ] && [ -n "${GIT_HOST_BASE_URL:-}" ]; then
-  TOKEN="$(node -e 'const fs=require("fs");const t=JSON.parse(fs.readFileSync(process.env.FORGEJO_TOKENS_FILE,"utf8"));process.stdout.write(t[process.argv[1]]||"")' "$FG_USER" 2>/dev/null || true)"
-  if [ -n "$TOKEN" ]; then
-    HOST="$(printf '%s' "$GIT_HOST_BASE_URL" | sed -E 's|^https?://||')"
-    printf 'http://%s:%s@%s\n' "$FG_USER" "$TOKEN" "$HOST" > /root/.git-credentials
-    chmod 600 /root/.git-credentials
-    git config --global credential.helper store
-  fi
+#    FG_TOKEN is the single per-identity secret injected by the dispatcher. There
+#    is deliberately NO fallback to a tokens file here — none is mounted, so the
+#    only credential a worker can ever hold is its own.
+TOKEN="${FG_TOKEN:-}"
+if [ -n "$TOKEN" ] && [ -n "${GIT_HOST_BASE_URL:-}" ]; then
+  HOST="$(printf '%s' "$GIT_HOST_BASE_URL" | sed -E 's|^https?://||')"
+  printf 'http://%s:%s@%s\n' "$FG_USER" "$TOKEN" "$HOST" > "$HOME/.git-credentials"
+  chmod 600 "$HOME/.git-credentials"
+  git config --global credential.helper store
 fi
 git config --global user.name "${GIT_COMMITTER_NAME:-$FG_USER}"
 git config --global user.email "${GIT_COMMITTER_EMAIL:-$IDENTITY}"
