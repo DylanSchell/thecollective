@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
-import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues, routeMergedIssue, canEditStatus, developerForRank, enforceRankAssignment } from "./index.js";
+import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues, routeMergedIssue, canEditStatus, developerForRank, enforceRankAssignment, enforceSeniorFallback, isSeniorFallbackHold, assignIssue } from "./index.js";
 
 function seed(): Db {
   const db = openDb(":memory:");
@@ -47,6 +47,83 @@ describe("issues", () => {
     const i2 = createIssue(db, { title: "ranked 2" });
     updateIssue(db, i2.id, { spec: "do it too", specRank: "junior" });
     expect(getIssue(db, i2.id)?.assignee_id).toBe(pb); // pebble is now least-loaded
+  });
+
+  it("senior fallback: an idle senior picks up the oldest eligible junior todo", () => {
+    const db = seed();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('JuniorBot','juniorbot@thecollective.com','junior','agent',1)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@thecollective.com','developer','agent',2)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Rex','rex@thecollective.com','developer','agent',3)");
+    const dv = db.get<{ id: number }>("SELECT id FROM users WHERE email='devon@thecollective.com'")!.id;
+    const rx = db.get<{ id: number }>("SELECT id FROM users WHERE email='rex@thecollective.com'")!.id;
+    const proj = db.run("INSERT INTO projects (name, git_repo, created_at, updated_at) VALUES ('p', 'o/r', 1, 1)").lastInsertRowid as number;
+    const j1 = createIssue(db, { title: "junior A", projectId: proj });
+    const j2 = createIssue(db, { title: "junior B", projectId: proj });
+    updateIssue(db, j1.id, { spec: "a", specRank: "junior" });
+    updateIssue(db, j2.id, { spec: "b", specRank: "junior" });
+    // both seniors idle: devon (lowest id) gets the oldest item, rex the next
+    expect(enforceSeniorFallback(db)).toBe(2);
+    expect(getIssue(db, j1.id)?.assignee_id).toBe(dv);
+    expect(getIssue(db, j2.id)?.assignee_id).toBe(rx);
+  });
+
+  it("senior fallback: busy seniors / seniors with open work are not offered; spec-less or repo-less items are skipped", () => {
+    const db = seed();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('JuniorBot','juniorbot@thecollective.com','junior','agent',1)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@thecollective.com','developer','agent',2)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Rex','rex@thecollective.com','developer','agent',3)");
+    const dv = db.get<{ id: number }>("SELECT id FROM users WHERE email='devon@thecollective.com'")!.id;
+    const rx = db.get<{ id: number }>("SELECT id FROM users WHERE email='rex@thecollective.com'")!.id;
+    const proj = db.run("INSERT INTO projects (name, git_repo, created_at, updated_at) VALUES ('p', 'o/r', 1, 1)").lastInsertRowid as number;
+    const specLess = createIssue(db, { title: "no spec", projectId: proj });
+    updateIssue(db, specLess.id, { specRank: "junior" }); // rank enforcement assigns it to JuniorBot
+    const repoLess = createIssue(db, { title: "no repo" });
+    updateIssue(db, repoLess.id, { spec: "x", specRank: "junior" });
+    // devon is busy (live session) and rex already owns a senior item
+    createIssue(db, { title: "senior task", assigneeId: rx });
+    expect(enforceSeniorFallback(db, new Set(["devon@thecollective.com"]))).toBe(0);
+    // the fallback never touched them: still on JuniorBot (rank enforcement), NOT a senior
+    expect(getIssue(db, specLess.id)?.assignee_id).not.toBe(dv);
+    expect(getIssue(db, specLess.id)?.assignee_id).not.toBe(rx);
+    expect(getIssue(db, repoLess.id)?.assignee_id).not.toBe(dv);
+    expect(getIssue(db, repoLess.id)?.assignee_id).not.toBe(rx);
+    // now rex finishes its own work and devon is no longer busy: both idle —
+    // devon (lowest id) gets the eligible junior item
+    db.run("UPDATE issues SET status='done' WHERE title='senior task'");
+    const j = createIssue(db, { title: "junior C", projectId: proj });
+    updateIssue(db, j.id, { spec: "c", specRank: "junior" });
+    expect(enforceSeniorFallback(db)).toBe(1);
+    expect(getIssue(db, j.id)?.assignee_id).toBe(dv);
+    // serial per senior: devon now holds one (no longer zero-loaded) — rex takes the next
+    const j2 = createIssue(db, { title: "junior D", projectId: proj });
+    updateIssue(db, j2.id, { spec: "d", specRank: "junior" });
+    expect(enforceSeniorFallback(db)).toBe(1);
+    expect(getIssue(db, j2.id)?.assignee_id).toBe(rx);
+    // both seniors hold one each now — nothing more to offer
+    const j3 = createIssue(db, { title: "junior E", projectId: proj });
+    updateIssue(db, j3.id, { spec: "e", specRank: "junior" });
+    expect(enforceSeniorFallback(db)).toBe(0);
+    expect(getIssue(db, j3.id)?.assignee_id).not.toBe(dv);
+    expect(getIssue(db, j3.id)?.assignee_id).not.toBe(rx);
+  });
+
+  it("fallback hold: isSeniorFallbackHold flags a junior item held by an idle senior; pure enforcement still routes by rank; the hold expires when the senior gains work", () => {
+    const db = seed();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('JuniorBot','juniorbot@thecollective.com','junior','agent',1)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@thecollective.com','developer','agent',2)");
+    const dv = db.get<{ id: number }>("SELECT id FROM users WHERE email='devon@thecollective.com'")!.id;
+    const jb = db.get<{ id: number }>("SELECT id FROM users WHERE email='juniorbot@thecollective.com'")!.id;
+    const j = createIssue(db, { title: "junior A" });
+    updateIssue(db, j.id, { spec: "a", specRank: "junior" });
+    // devon holds it as a fallback (idle): the sweep must skip it via the hold check
+    assignIssue(db, j.id, dv);
+    expect(isSeniorFallbackHold(db, j.id)).toBe(true);
+    // the pure function still routes by rank (a spec write re-classifies immediately)
+    expect(enforceRankAssignment(db, j.id)).toBe(jb);
+    assignIssue(db, j.id, dv);
+    // devon gains its own (senior) work -> the hold expires
+    createIssue(db, { title: "senior task", assigneeId: dv });
+    expect(isSeniorFallbackHold(db, j.id)).toBe(false);
   });
 
   it("create/read round-trips labels and due date", () => {

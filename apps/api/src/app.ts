@@ -1070,10 +1070,30 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     for (const r of db.query<{ id: number; spec_rank: string }>(
       "SELECT id, spec_rank FROM issues WHERE status='todo' AND spec_rank IN ('junior','senior') AND pr_number IS NULL",
     )) {
+      // Senior fallback protection: a junior item held by an idle senior is a
+      // legitimate fallback pick (see enforceSeniorFallback) — skip it so the
+      // fallback isn't stolen back on the next poll. The pure enforcement
+      // function itself still routes by rank wherever it is called directly
+      // (e.g. the architect's spec write re-classifies immediately).
+      if (r.spec_rank === "junior" && issues.isSeniorFallbackHold(db, r.id)) continue;
       const before = db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id = ?", r.id)?.assignee_id ?? null;
       const after = issues.enforceRankAssignment(db, r.id);
       if (before !== after) console.log("[rank] issue " + r.id + " (specRank " + r.spec_rank + ") reassigned " + before + " -> " + after);
     }
+    // Senior fallback: idle seniors (no open work, no live session) may take
+    // junior-ranked work so the queue never stalls while seniors sit idle —
+    // one item at a time, released when the senior gains its own work.
+    const busyEmails = new Set<string>();
+    for (const u of AGENT_USERS) {
+      const busy =
+        [...SESSIONS.values()].some((s) => (s.email === u.email || s.name === u.name) && Date.now() - s.lastSeen < maxAgentIdleMs) ||
+        (db.get<{ last_seen_at: number | null }>(
+          "SELECT last_seen_at FROM sessions WHERE identity = ? AND status='active' ORDER BY id DESC LIMIT 1", u.email,
+        )?.last_seen_at ?? 0) >= Date.now() - maxAgentIdleMs;
+      if (busy) busyEmails.add(u.email);
+    }
+    const n = issues.enforceSeniorFallback(db, busyEmails);
+    if (n > 0) console.log("[rank] senior fallback: " + n + " junior item(s) picked up by idle seniors");
   }
   app.get("/api/dispatch/pending", async (c) => {
     recoverStuckClaims(Date.now());
