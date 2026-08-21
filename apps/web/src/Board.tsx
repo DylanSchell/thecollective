@@ -232,7 +232,13 @@ export function Board() {
                 // assignee (an escalated rework can sit on devon while nobody runs it;
                 // a review item stays assigned to its dev while archi reviews it).
                 const claimer = i.claimed_by;
-                const live = claimer != null && liveClaimers.has(claimer);
+                // The live dot means an identity's worker is actively running on
+                // THIS card — never render it in the done lane (a done card is
+                // terminal; its claimer is the last worker, and their session may
+                // still be heartbeating on a DIFFERENT item — the dot is
+                // per-identity, so without this guard done cards look like they
+                // are being worked on again).
+                const live = claimer != null && col.status !== "done" && liveClaimers.has(claimer);
                 return (
                   <div key={i.id}>
                     {showDropLine(col.status, idx) && <div style={dropLine} />}
@@ -273,6 +279,18 @@ export function Board() {
                           {i.labels.map((l) => (
                             <span key={l} style={{ fontSize: 11, padding: "1px 8px", borderRadius: 999, background: "#e0e7ff", color: "#4338ca" }}>{l}</span>
                           ))}
+                        </div>
+                      )}
+                      {/* Feature #91: an issue in the review lane with an open PR shows a
+                          link straight to that pull request on its board card. Issues in
+                          review without an open PR (or cards in other lanes) render nothing. */}
+                      {col.status === "review" && i.prUrl && (
+                        <div style={{ marginTop: 6 }}>
+                          <a href={i.prUrl} target="_blank" rel="noreferrer"
+                            title={"Open pull request #" + (i.pr_number ?? "")}
+                            style={{ fontSize: 11, fontWeight: 600, color: "#2563eb", textDecoration: "none" }}>
+                            View pull request ↗
+                          </a>
                         </div>
                       )}
                       <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontSize: 11, color: "#64748b" }}>

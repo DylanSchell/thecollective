@@ -25,7 +25,8 @@ describe("agent config resolution chain", () => {
     expect(eff.model).toBe(BUILTIN_MODEL);
     expect(eff.base_url).toBe(BUILTIN_BASE_URL);
     expect(eff.enabled).toBe(true);
-    expect(eff.source).toEqual({ provider: "builtin", model: "builtin", base_url: "builtin", enabled: "default" });
+    expect(eff.api_key).toBeNull(); // no key configured anywhere -> null (never sent)
+    expect(eff.source).toEqual({ provider: "builtin", model: "builtin", base_url: "builtin", api_key: "builtin", enabled: "default" });
   });
 
   it("env wins over built-in", () => {
@@ -55,7 +56,34 @@ describe("agent config resolution chain", () => {
     expect(eff.provider).toBe("role-prov");
     expect(eff.model).toBe("role-model");
     expect(eff.base_url).toBe("http://role");
-    expect(eff.source).toEqual({ provider: "role", model: "role", base_url: "role", enabled: "role" });
+    expect(eff.source).toEqual({ provider: "role", model: "role", base_url: "role", api_key: "builtin", enabled: "role" });
+  });
+
+  it("api_key resolves role -> global -> env, and empty means no key", () => {
+    // env key when nothing stored
+    const fromEnv = resolveAgentConfig(d, "developer", env({ LLM_API_KEY: "env-key" }));
+    expect(fromEnv.api_key).toBe("env-key");
+    expect(fromEnv.source.api_key).toBe("env");
+    // global override wins over env
+    upsertAgentConfig(d, { role: GLOBAL_ROLE, api_key: "global-key" });
+    const fromGlobal = resolveAgentConfig(d, "developer", env({ LLM_API_KEY: "env-key" }));
+    expect(fromGlobal.api_key).toBe("global-key");
+    expect(fromGlobal.source.api_key).toBe("global");
+    // role override wins over global
+    upsertAgentConfig(d, { role: "developer", api_key: "role-key" });
+    const fromRole = resolveAgentConfig(d, "developer", env({ LLM_API_KEY: "env-key" }));
+    expect(fromRole.api_key).toBe("role-key");
+    expect(fromRole.source.api_key).toBe("role");
+    // an empty/whitespace stored key is normalized away, so the role inherits global
+    upsertAgentConfig(d, { role: "developer", api_key: "   " });
+    const inherited = resolveAgentConfig(d, "developer", env({}));
+    expect(inherited.api_key).toBe("global-key");
+    expect(inherited.source.api_key).toBe("global");
+    // with nothing configured anywhere (role empty, no global key, no env) -> no key
+    upsertAgentConfig(d, { role: GLOBAL_ROLE, api_key: null });
+    const none = resolveAgentConfig(d, "developer", env({}));
+    expect(none.api_key).toBeNull();
+    expect(none.source.api_key).toBe("builtin");
   });
 
   it("partial role row inherits per-field (empty provider falls back)", () => {
@@ -89,7 +117,7 @@ describe("agent config resolution chain", () => {
     expect(eff.provider).toBe("llama-swap");
     expect(eff.model).toBe("qwen36-35b");
     expect(eff.base_url).toBe("http://mac-mini-desktop.local:8080");
-    expect(eff.source).toEqual({ provider: "role", model: "role", base_url: "role", enabled: "role" });
+    expect(eff.source).toEqual({ provider: "role", model: "role", base_url: "role", api_key: "builtin", enabled: "role" });
     // every other role keeps the main endpoint
     const dev = resolveAgentConfig(d, "developer", EMPTY_ENV);
     expect(dev.base_url).toBe(BUILTIN_BASE_URL);

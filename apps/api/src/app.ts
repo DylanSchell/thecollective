@@ -14,7 +14,7 @@ import * as releases from "@collective/releases";
 import { gitHostFromEnv } from "@collective/gitproviders";
 import { gitOpsFromEnv, type GitWorkspace } from "@collective/gitops";
 import { roleSystemPrompt } from "@collective/agentkit";
-import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, endSessionsForIdentity } from "@collective/core";
+import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, endSessionsForIdentity, setSessionTrace, getSessionTrace } from "@collective/core";
 import { AGENT_USERS } from "./agent-users.js";
 
 /** Roles driven by the scheduler tick, not the dispatcher. */
@@ -195,6 +195,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     provider: z.string().min(1).nullable().optional(),
     model: z.string().min(1).nullable().optional(),
     base_url: z.string().min(1).nullable().optional(),
+    api_key: z.string().nullable().optional(),
     enabled: z.union([z.boolean(), z.number()]).optional(),
   });
   const ConfigPatchInput = z.object({
@@ -205,15 +206,25 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.get("/api/config/agents", (c) => {
     const denied = requireConfigManager(c);
     if (denied) return denied;
+    // Read-back policy: the web UI only ever sees a masked "set" marker for API
+    // keys — the raw secret is exposed only on the resolution path that feeds
+    // the pi bridge (`/api/agent/config`).
+    const env = configStore.envConfig();
     return c.json({
-      rows: configStore.listAgentConfigs(db),
-      env: configStore.envConfig(),
+      rows: configStore.listAgentConfigs(db).map((r) => ({ ...r, api_key: configStore.maskApiKey(r.api_key) })),
+      env: {
+        provider: env.provider,
+        model: env.model,
+        base_url: env.base_url,
+        api_key: configStore.maskApiKey(env.api_key) ?? undefined,
+      },
       builtin: {
         provider: configStore.BUILTIN_PROVIDER,
         model: configStore.BUILTIN_MODEL,
         base_url: configStore.BUILTIN_BASE_URL,
+        api_key: null,
       },
-      effective: configStore.resolveAll(db, ROLES as string[]),
+      effective: configStore.resolveAll(db, ROLES as string[]).map((e) => ({ ...e, api_key: configStore.maskApiKey(e.api_key) })),
     });
   });
 
@@ -238,6 +249,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         provider: row.provider ?? null,
         model: row.model ?? null,
         base_url: row.base_url ?? null,
+        // api_key: absent = keep existing, null/empty = clear, string = set
+        api_key: row.api_key,
         enabled: row.enabled === undefined ? undefined : (row.enabled ? 1 : 0),
       }),
     );
@@ -311,11 +324,25 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     assigneeId: c.req.query("assigneeId") ? Number(c.req.query("assigneeId")) : undefined,
     label: c.req.query("label") ?? undefined,
   })));
-  app.get("/api/board", (c) => c.json(issues.listBoard(db, c.req.query("projectId") ? Number(c.req.query("projectId")) : undefined, {
-    priority: c.req.query("priority") ?? undefined,
-    assigneeId: c.req.query("assigneeId") ? Number(c.req.query("assigneeId")) : undefined,
-    label: c.req.query("label") ?? undefined,
-  })));
+  app.get("/api/board", (c) => {
+    const board = issues.listBoard(db, c.req.query("projectId") ? Number(c.req.query("projectId")) : undefined, {
+      priority: c.req.query("priority") ?? undefined,
+      assigneeId: c.req.query("assigneeId") ? Number(c.req.query("assigneeId")) : undefined,
+      label: c.req.query("label") ?? undefined,
+    });
+    // Feature #91: review-lane issues surface a link to their open pull request.
+    // The issue's pr_repo + pr_number back-link (set by open_pr) is resolved to
+    // a git-host URL here so the web UI can render a clickable link. Issues with
+    // no open PR keep prUrl null (clean no-PR state).
+    const gitBase = gitHostBaseUrl || "https://git";
+    board.columns.forEach((col) => {
+      if (col.status !== "review") return;
+      col.issues.forEach((i) => {
+        i.prUrl = i.pr_repo && i.pr_number ? `${gitBase}/${i.pr_repo}/pulls/${i.pr_number}` : null;
+      });
+    });
+    return c.json(board);
+  });
   app.get("/api/issues/:id", (c) => {
     const i = issues.getIssue(db, Number(c.req.param("id")));
     return i ? c.json(i) : c.json({ error: "not found" }, 404);
@@ -728,17 +755,27 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.get("/api/agent/issue/:id", (c) => {
     const s = bearer(c);
     if (!s) return c.json({ error: "unauthorized" }, 401);
-    const row = db.get<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; git_repo: string | null; pr_number: number | null }>(
-      "SELECT i.id, i.title, i.description, i.status, i.priority, p.name AS project, p.git_repo, i.pr_number FROM issues i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = ?",
+    const row = db.get<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; git_repo: string | null; pr_number: number | null; ci_error: string | null }>(
+      "SELECT i.id, i.title, i.description, i.status, i.priority, p.name AS project, p.git_repo, i.pr_number, i.ci_error FROM issues i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = ?",
       Number(c.req.param("id")),
     );
-    return c.json(row ? { id: row.id, title: row.title, description: row.description, status: row.status, priority: row.priority, project: row.project, prNumber: row.pr_number } : { error: "not found" }, row ? 200 : 404);
+    return c.json(row ? { id: row.id, title: row.title, description: row.description, status: row.status, priority: row.priority, project: row.project, prNumber: row.pr_number, ciError: row.ci_error } : { error: "not found" }, row ? 200 : 404);
   });
 
-  app.post("/api/agent/session/end", (c) => {
+  app.post("/api/agent/session/end", async (c) => {
     const auth = c.req.header("Authorization");
     const token = auth?.replace(/^Bearer\s+/i, "");
     if (token) {
+      // The pi bridge attaches the rendered trace HTML for the run on shutdown
+      // so a completed session's trace is queryable server-side.
+      try {
+        const body = (await c.req.json()) as { trace?: string | null };
+        if (body && typeof body.trace === "string" && body.trace.length > 0) {
+          setSessionTrace(db, token, body.trace);
+        }
+      } catch {
+        // non-JSON or empty body (e.g. curl) — nothing to store
+      }
       const sess = SESSIONS.get(token) ?? sessionFromDb(token);
       SESSIONS.delete(token);
       endSessionByToken(db, token);
@@ -914,6 +951,34 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         const out = await maybeMergeApprovedReview(db, gitWorkspace, { issueId: it.id });
         if (out.merged) {
           console.log("[merge] issue " + it.id + " (approved PR #" + it.pr_number + ") merged — routed to " + (out.routed?.status ?? "done"));
+        } else if (out.reason === "ci-failing" || out.reason === "conflicts") {
+          // Deterministic rejection (no LLM): an APPROVED PR with a RED build or
+          // a head that CONFLICTS with the target branch (mergeable=false)
+          // cannot merge — return the item to the implementer as REWORK, keeping
+          // the PR back-link (the REWORK_PR flow checks out the PR's feature
+          // branch) and recording the reason for the rework prompt. The
+          // reviewed_sha baseline is the CURRENT head, so the rework re-entry
+          // sweep only returns it to review once the implementer pushes a fix
+          // (head change) — an unchanged head stays in_progress (truthful).
+          // The ticket instruction (ci_error) carries case-specific guidance: a
+          // conflicted PR names the merge+resolve step directly; a red build on
+          // a possibly-stale branch tells the implementer to sync with the
+          // target branch FIRST (a stale branch fails CI for reasons already
+          // fixed on the target branch — observed on #178/#179, whose typecheck
+          // break was repaired on main but blocked from landing by the conflict).
+          const reworkNote = out.reason === "conflicts"
+            ? (out.ciError ?? "")
+            : (out.ciError ?? "") + "\n\nREWORK GUIDANCE: BEFORE fixing anything, sync your PR branch with the latest target branch (git fetch origin && git merge origin/main), resolve any conflicts, and rework against the updated code — a stale branch fails CI for reasons already fixed on the target branch. Work only against the latest code.";
+          db.run(
+            "UPDATE issues SET status='in_progress', claimed_by=NULL, claimed_at=NULL, reviewed_sha=?, ci_error=?, updated_at=? WHERE id=? AND status='review'",
+            out.headSha, reworkNote, Date.now(), it.id,
+          );
+          console.log("[merge] issue " + it.id + " (PR #" + it.pr_number + ") " + (out.reason === "conflicts" ? "conflicts with the target branch" : "approved but CI failing") + " — returned for rework (deterministic)");
+          const ai = db.get<{ id: number; email: string }>("SELECT id, email FROM users WHERE email='admin@thecollective.com'");
+          logActivity(db, {
+            actorId: ai?.id ?? 1, actorEmail: ai?.email ?? "admin@thecollective.com", action: "update_issue",
+            summary: "Issue #" + it.id + " (PR #" + it.pr_number + ") " + (out.reason === "conflicts" ? "conflicts with the target branch" : "approved but CI build failing") + " — returned for rework (deterministic; reason attached to the rework prompt)",
+          });
         } else if (out.reason && out.reason !== "not-approved") {
           console.log("[merge] issue " + it.id + " (PR #" + it.pr_number + ") not merged: " + out.reason);
         }
@@ -1019,10 +1084,30 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     for (const r of db.query<{ id: number; spec_rank: string }>(
       "SELECT id, spec_rank FROM issues WHERE status='todo' AND spec_rank IN ('junior','senior') AND pr_number IS NULL",
     )) {
+      // Senior fallback protection: a junior item held by an idle senior is a
+      // legitimate fallback pick (see enforceSeniorFallback) — skip it so the
+      // fallback isn't stolen back on the next poll. The pure enforcement
+      // function itself still routes by rank wherever it is called directly
+      // (e.g. the architect's spec write re-classifies immediately).
+      if (r.spec_rank === "junior" && issues.isSeniorFallbackHold(db, r.id)) continue;
       const before = db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id = ?", r.id)?.assignee_id ?? null;
       const after = issues.enforceRankAssignment(db, r.id);
       if (before !== after) console.log("[rank] issue " + r.id + " (specRank " + r.spec_rank + ") reassigned " + before + " -> " + after);
     }
+    // Senior fallback: idle seniors (no open work, no live session) may take
+    // junior-ranked work so the queue never stalls while seniors sit idle —
+    // one item at a time, released when the senior gains its own work.
+    const busyEmails = new Set<string>();
+    for (const u of AGENT_USERS) {
+      const busy =
+        [...SESSIONS.values()].some((s) => (s.email === u.email || s.name === u.name) && Date.now() - s.lastSeen < maxAgentIdleMs) ||
+        (db.get<{ last_seen_at: number | null }>(
+          "SELECT last_seen_at FROM sessions WHERE identity = ? AND status='active' ORDER BY id DESC LIMIT 1", u.email,
+        )?.last_seen_at ?? 0) >= Date.now() - maxAgentIdleMs;
+      if (busy) busyEmails.add(u.email);
+    }
+    const n = issues.enforceSeniorFallback(db, busyEmails);
+    if (n > 0) console.log("[rank] senior fallback: " + n + " junior item(s) picked up by idle seniors");
   }
   app.get("/api/dispatch/pending", async (c) => {
     recoverStuckClaims(Date.now());
@@ -1128,6 +1213,26 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.get("/api/agents", (c) => c.json(listUsers(db)));
   app.get("/api/activity", (c) => c.json(listActivity(db, Number(c.req.query("limit") ?? 50))));
   app.get("/api/sessions", (c) => c.json(listSessions(db, Number(c.req.query("limit") ?? 30), c.req.query("active") === "1")));
+  // Read a completed session's recorded pi trace for rendering in the dashboard's
+  // session audit section. Returns the trace HTML (or a clean no-trace state).
+  app.get("/api/sessions/:id/trace", (c) => {
+    const id = Number(c.req.param("id"));
+    const row = db.get<{ identity: string; role: string; status: string; started_at: number; ended_at: number | null }>(
+      "SELECT identity, role, status, started_at, ended_at FROM sessions WHERE id = ?", id,
+    );
+    if (!row) return c.json({ error: "session not found" }, 404);
+    const trace = getSessionTrace(db, id);
+    return c.json({
+      sessionId: id,
+      identity: row.identity,
+      role: row.role,
+      status: row.status,
+      startedAt: row.started_at,
+      endedAt: row.ended_at,
+      hasTrace: trace !== null,
+      trace,
+    });
+  });
   app.get("/api/dashboard", (c) => {
     const counts = getCounts(db);
     const activeSessions = listSessions(db, 30, true);
@@ -1218,12 +1323,20 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       const safe = filePath.startsWith(root) ? filePath : join(root, "index.html");
       try {
         const body = await readFile(safe);
-        return c.body(body, 200, { "Content-Type": MIME[extname(safe)] ?? MIME_DEFAULT });
+        // SPA cache policy: the entry (index.html) MUST revalidate — its asset
+        // links change per build, and a cached index serves the OLD bundle
+        // forever (users saw stale UIs after deploys). Hashed /assets/* are
+        // content-addressed: immutable + long-lived.
+        const isEntry = reqPath === "index.html";
+        return c.body(body, 200, {
+          "Content-Type": MIME[extname(safe)] ?? MIME_DEFAULT,
+          "Cache-Control": isEntry ? "no-cache" : "public, max-age=31536000, immutable",
+        });
       } catch {
         // SPA fallback: unknown client route -> index.html
         try {
           const body = await readFile(join(root, "index.html"));
-          return c.body(body, 200, { "Content-Type": "text/html; charset=utf-8" });
+          return c.body(body, 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
         } catch {
           return c.json({ error: "web UI not built", hint: "run pnpm --filter @collective/web build or set WEB_DIST" }, 503);
         }

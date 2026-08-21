@@ -4,6 +4,8 @@ interface IssueRow {
   id: number; project_id: number | null; title: string; description: string;
   status: string; priority: string; assignee_id: number | null;
   claimed_by: string | null;
+  ci_error: string | null;
+  pr_number: number | null; pr_repo: string | null;
   labels: string; due_date: number | null; position: number;
   release_id: number | null;
   spec: string | null; spec_rank: string | null;
@@ -20,6 +22,9 @@ function rowToIssue(row: IssueRow): Issue {
     spec: row.spec ?? null,
     spec_rank: (row.spec_rank as "junior" | "senior" | null) ?? null,
     claimed_by: row.claimed_by ?? null,
+    ci_error: row.ci_error ?? null,
+    pr_number: row.pr_number ?? null,
+    pr_repo: row.pr_repo ?? null,
     created_at: row.created_at, updated_at: row.updated_at,
   };
 }
@@ -199,6 +204,61 @@ export function enforceRankAssignment(db: Db, id: number): number | null {
 }
 
 /**
+ * True when the issue is a junior-ranked TODO held by a senior-role agent with
+ * no non-junior open work — i.e. a legitimate senior fallback hold (see
+ * enforceSeniorFallback). The rank SWEEP uses this to skip such items so the
+ * fallback is not stolen back on the next poll; the pure enforceRankAssignment
+ * itself always routes by rank (a spec write re-classifies immediately). The
+ * hold expires as soon as the senior gains its own (non-junior) work.
+ */
+export function isSeniorFallbackHold(db: Db, id: number): boolean {
+  const issue = db.get<{ assignee_id: number | null; spec_rank: string | null }>(
+    "SELECT assignee_id, spec_rank FROM issues WHERE id = ?", id,
+  );
+  if (!issue || issue.spec_rank !== "junior" || issue.assignee_id == null) return false;
+  const holder = db.get<{ role: string }>("SELECT role FROM users WHERE id = ?", issue.assignee_id);
+  if (holder?.role !== "developer") return false;
+  const nonJuniorOpen =
+    db.get<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM issues WHERE assignee_id = ? AND status IN ('todo','in_progress') AND COALESCE(spec_rank,'') != 'junior'",
+      issue.assignee_id,
+    )?.n ?? 0;
+  return nonJuniorOpen === 0;
+}
+
+/**
+ * Senior fallback (idle seniors may take junior work): every senior-role agent
+ * with ZERO open items is offered the oldest eligible junior-ranked TODO (spec'd,
+ * in a git-backed project, unclaimed, not already held by another senior). Once a
+ * senior holds a fallback item it is no longer zero-loaded, so the offer is
+ * serial — one junior item at a time, released back when the senior gains its
+ * own work (enforceRankAssignment's carve-out). busyEmails (live sessions) are
+ * "otherwise occupied" and never offered. Returns the number of items assigned.
+ */
+export function enforceSeniorFallback(db: Db, busyEmails: Set<string> = new Set()): number {
+  let assigned = 0;
+  for (const senior of db.query<{ id: number }>(
+    "SELECT u.id FROM users u WHERE u.role = 'developer' AND u.kind = 'agent' " +
+      "AND (SELECT COUNT(*) FROM issues i WHERE i.assignee_id = u.id AND i.status IN ('todo','in_progress')) = 0",
+  )) {
+    const email = db.get<{ email: string }>("SELECT email FROM users WHERE id = ?", senior.id)?.email;
+    if (email != null && busyEmails.has(email)) continue;
+    const pick = db.get<{ id: number }>(
+      "SELECT i.id FROM issues i JOIN projects p ON p.id = i.project_id " +
+        "WHERE i.status = 'todo' AND i.spec_rank = 'junior' AND (i.spec IS NOT NULL AND i.spec != '') " +
+        "AND i.claimed_by IS NULL AND p.git_repo IS NOT NULL " +
+        "AND i.assignee_id NOT IN (SELECT u.id FROM users u WHERE u.role = 'developer' AND u.kind = 'agent') " +
+        "ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
+    );
+    if (!pick) break;
+    assignIssue(db, pick.id, senior.id);
+    console.log("[rank] senior fallback: " + email + " picked up junior issue " + pick.id);
+    assigned++;
+  }
+  return assigned;
+}
+
+/**
  * Deterministically route a merged issue's lane (issue #47). The deploy lane is
  * a state transition that ONLY a successful, verified merge may cause: a
  * deployable project's merged issue lands in 'deploy' (auto-owned by devops so
@@ -263,10 +323,14 @@ export function listBoard(db: Db, projectId?: number, opts?: { priority?: string
   const all = listIssues(db, { projectId: projectId ?? undefined, ...opts });
   return {
     projectId: projectId ?? null,
-    columns: COLUMNS.map((col) => ({
-      status: col.status,
-      title: col.title,
-      issues: all.filter((i) => i.status === col.status),
-    })),
+    columns: COLUMNS.map((col) => {
+      const issues = all.filter((i) => i.status === col.status);
+      // Done column: newest-first so the most recently completed items are at
+      // the top and visible without scrolling (issue #92).
+      if (col.status === "done") {
+        return { status: col.status, title: col.title, issues: [...issues].reverse() };
+      }
+      return { status: col.status, title: col.title, issues };
+    }),
   };
 }

@@ -201,9 +201,10 @@ Provider/model become **first-class settings per role** so e.g. the architect ca
 larger model while developers use the fast one, with a sane default:
 
 - **Store**: new `agent_config` table — `role TEXT PRIMARY KEY` (`'*'` = global
-  default row), `provider`, `model`, `base_url`, `enabled INTEGER`,
-  `updated_at`. API keys are **not** stored (kept in env only); a future
-  secret-store integration is out of scope.
+  default row), `provider`, `model`, `base_url`, `api_key`, `enabled INTEGER`,
+  `updated_at`. The API key is optional (empty/null = no key, so the client
+  never sends a bearer header); it resolves role → global → env with no built-in
+  fallback. A dedicated secret-store integration is future scope.
 - **API**: `GET /api/agent/config` (Bearer; resolves the chain for the session's
   role), `GET /api/config/agents` (read all rows), `PATCH /api/config/agents`
   (write; manager + new `config.manage` capability).

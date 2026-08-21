@@ -179,6 +179,27 @@ describe("harness standard cycle (integration)", () => {
     expect(todoIds.slice(0, 3)).toEqual([c.id, a.id, b.id]);
   });
 
+  it("board surfaces a PR link for review-lane issues with an open PR, none otherwise", async () => {
+    const { db, devon } = seedDb();
+    const withPr = createIssue(db, { title: "Has open PR", assigneeId: devon });
+    db.run("UPDATE issues SET status='review', pr_number=42, pr_repo='dylan/thecollective', updated_at=? WHERE id=?", Date.now(), withPr.id);
+    const withoutPr = createIssue(db, { title: "No open PR" });
+    db.run("UPDATE issues SET status='review', pr_number=NULL, pr_repo=NULL, updated_at=? WHERE id=?", Date.now(), withoutPr.id);
+    const { app } = createApp(db, { git: null });
+    const board = await (await req(app, "/api/board")).json();
+    const review = board.columns.find((col: any) => col.status === "review").issues;
+    const has = review.find((i: any) => i.title === "Has open PR");
+    const none = review.find((i: any) => i.title === "No open PR");
+    expect(has.prUrl).toContain("/dylan/thecollective/pulls/42");
+    expect(has.prUrl).toMatch(/^https?:\/\//);
+    expect(has.pr_number).toBe(42);
+    expect(has.pr_repo).toBe("dylan/thecollective");
+    expect(none.prUrl).toBeNull();
+    // Cards in other lanes carry no PR link.
+    const todo = board.columns.find((col: any) => col.status === "todo").issues[0];
+    expect(todo.prUrl).toBeUndefined();
+  });
+
   it("chat messages extract and expose mentions", async () => {
     const { db, channelId } = seedDb();
     const { app } = createApp(db);
@@ -239,6 +260,44 @@ describe("harness standard cycle (integration)", () => {
     await req(app, "/api/agent/session/end", { method: "POST", token: (await first.json()).token });
     const third = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
     expect(third.status).toBe(200);
+  });
+
+  it("sessions store + serve a pi trace on completion (trace read API + no-trace state)", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db, { git: null });
+
+    // connect a session and end it WITHOUT a trace -> no-trace state, no link
+    const noTraceSession = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    await req(app, "/api/agent/session/end", { method: "POST", token: noTraceSession.token });
+    const endedRow = db.get<{ id: number }>("SELECT id FROM sessions WHERE token=?", noTraceSession.token)!;
+    const noTrace = await (await req(app, `/api/sessions/${endedRow.id}/trace`)).json();
+    expect(noTrace.hasTrace).toBe(false);
+    expect(noTrace.trace).toBeNull();
+
+    // sessions list exposes has_trace=false (no link rendered) and never leaks the trace body
+    const list = await (await req(app, "/api/sessions")).json();
+    const listed = list.find((s: any) => s.id === endedRow.id);
+    expect(listed.has_trace).toBe(false);
+    expect(listed.trace).toBeUndefined();
+
+    // connect again and end WITH a rendered trace -> stored + served
+    const traced = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    const traceHtml = "<html><body><h1>trace</h1></body></html>";
+    await req(app, "/api/agent/session/end", { method: "POST", token: traced.token, body: { trace: traceHtml } });
+    const tracedRow = db.get<{ id: number }>("SELECT id FROM sessions WHERE token=?", traced.token)!;
+    const traceRes = await (await req(app, `/api/sessions/${tracedRow.id}/trace`)).json();
+    expect(traceRes.hasTrace).toBe(true);
+    expect(traceRes.trace).toBe(traceHtml);
+    expect(traceRes.sessionId).toBe(tracedRow.id);
+
+    const list2 = await (await req(app, "/api/sessions")).json();
+    const listed2 = list2.find((s: any) => s.id === tracedRow.id);
+    expect(listed2.has_trace).toBe(true);
+    expect(listed2.trace).toBeUndefined();
+
+    // unknown session id -> 404
+    const missing = await req(app, "/api/sessions/999999/trace");
+    expect(missing.status).toBe(404);
   });
 
   it("per-endpoint cap: two personas share an endpoint up to its cap, the third is 409'd", async () => {
@@ -599,6 +658,42 @@ describe("agent runtime configuration (Spec 03)", () => {
     // persisted in the store
     const again = await (await req(app, "/api/config/agents")).json();
     expect(again.rows.find((r: any) => r.role === "architect").base_url).toBe("http://arch:8080");
+  });
+
+  it("API key: PATCH set/clear round-trip with masked read-back in the UI endpoint", async () => {
+    const { app } = managerApp();
+    // set a key on the global row
+    const set = await req(app, "/api/config/agents", {
+      method: "PATCH",
+      body: { rows: [{ role: "*", api_key: "sk-secret-123" }] },
+    });
+    expect(set.status).toBe(200);
+    // UI endpoint never reveals the raw secret
+    const ui = await (await req(app, "/api/config/agents")).json();
+    const g = ui.rows.find((r: any) => r.role === "*");
+    expect(g.api_key).toBe("\u2022\u2022\u2022\u2022"); // masked marker
+    expect(g.api_key).not.toContain("sk-secret");
+    const eff = ui.effective.find((e: any) => e.role === "architect");
+    expect(eff.api_key).toBe("\u2022\u2022\u2022\u2022");
+    expect(eff.source.api_key).toBe("global");
+    // resolution endpoint exposes the real value (pi bridge needs it)
+    const sess = await (await req(app, "/api/agent/session", { body: { identity: "ada@thecollective.com" } })).json();
+    const resolved = await (await req(app, "/api/agent/config", { token: sess.token })).json();
+    expect(resolved.api_key).toBe("sk-secret-123");
+    // absent api_key on a later patch keeps the stored key
+    await req(app, "/api/config/agents", {
+      method: "PATCH",
+      body: { rows: [{ role: "*", model: "kept-model" }] },
+    });
+    const after = await (await req(app, "/api/config/agents")).json();
+    expect(after.rows.find((r: any) => r.role === "*").api_key).toBe("\u2022\u2022\u2022\u2022"); // still set
+    // explicit empty/clear removes the stored key
+    await req(app, "/api/config/agents", {
+      method: "PATCH",
+      body: { rows: [{ role: "*", api_key: "" }] },
+    });
+    const cleared = await (await req(app, "/api/config/agents")).json();
+    expect(cleared.rows.find((r: any) => r.role === "*").api_key).toBeNull();
   });
 
   it("PATCH rejects unknown roles", async () => {

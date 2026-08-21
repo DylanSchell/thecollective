@@ -55,6 +55,7 @@ export const SCHEMA_SQL = [
     spec TEXT,
     spec_rank TEXT,
     reviewed_sha TEXT,
+    ci_error TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
@@ -80,7 +81,8 @@ export const SCHEMA_SQL = [
     status TEXT NOT NULL DEFAULT 'active',
     started_at INTEGER NOT NULL,
     ended_at INTEGER,
-    last_seen_at INTEGER
+    last_seen_at INTEGER,
+    trace TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS activity (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -96,6 +98,7 @@ export const SCHEMA_SQL = [
     provider TEXT,
     model TEXT,
     base_url TEXT,
+    api_key TEXT,
     enabled INTEGER NOT NULL DEFAULT 1,
     updated_at INTEGER NOT NULL
   )`,
@@ -155,6 +158,7 @@ export const MIGRATION_SQL = [
   `ALTER TABLE messages ADD COLUMN mentions TEXT NOT NULL DEFAULT '[]'`,
   `ALTER TABLE issues ADD COLUMN release_id INTEGER`,
   `ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER`,
+  `ALTER TABLE sessions ADD COLUMN trace TEXT`,
   `ALTER TABLE issues ADD COLUMN claimed_by TEXT`,
   `ALTER TABLE issues ADD COLUMN claimed_at INTEGER`,
   `ALTER TABLE issues ADD COLUMN pr_number INTEGER`,
@@ -162,6 +166,8 @@ export const MIGRATION_SQL = [
   `ALTER TABLE issues ADD COLUMN spec TEXT`,
   `ALTER TABLE issues ADD COLUMN spec_rank TEXT`,
   `ALTER TABLE issues ADD COLUMN reviewed_sha TEXT`,
+  `ALTER TABLE issues ADD COLUMN ci_error TEXT`,
+  `ALTER TABLE agent_config ADD COLUMN api_key TEXT`,
   `CREATE TABLE IF NOT EXISTS issues_mirror (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     owner TEXT NOT NULL,

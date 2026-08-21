@@ -29,13 +29,13 @@ async function j<T>(res: Response): Promise<T> {
 }
 
 export interface AgentConfigRow {
-  role: string; provider: string | null; model: string | null; base_url: string | null;
+  role: string; provider: string | null; model: string | null; base_url: string | null; api_key: string | null;
   enabled: number; updated_at: number;
 }
 
 export interface EffectiveConfig {
-  role: string; provider: string; model: string; base_url: string; enabled: boolean;
-  source: { provider: string; model: string; base_url: string; enabled: string };
+  role: string; provider: string; model: string; base_url: string; api_key: string | null; enabled: boolean;
+  source: { provider: string; model: string; base_url: string; api_key: string; enabled: string };
 }
 
 export interface ReleaseDetailDto {
@@ -46,13 +46,13 @@ export interface ReleaseDetailDto {
 
 export interface AgentConfigDto {
   rows: AgentConfigRow[];
-  env: { provider?: string; model?: string; base_url?: string };
-  builtin: { provider: string; model: string; base_url: string };
+  env: { provider?: string; model?: string; base_url?: string; api_key?: string };
+  builtin: { provider: string; model: string; base_url: string; api_key: string | null };
   effective: EffectiveConfig[];
 }
 
 export interface AgentConfigPatchRow {
-  role: string; provider?: string | null; model?: string | null; base_url?: string | null; enabled?: boolean | number;
+  role: string; provider?: string | null; model?: string | null; base_url?: string | null; api_key?: string | null; enabled?: boolean | number;
 }
 
 export interface FeatureRequestInput {
@@ -99,8 +99,10 @@ export const api = {
   reorderIssues: (status: string, orderedIds: number[]): Promise<{ reordered: number }> =>
     fetch(BASE + "/issues/reorder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status, orderedIds }) }).then((r) => j(r)),
   agents: (): Promise<{ id: number; name: string; email: string | null; role: string; kind: string }[]> => fetch(`${BASE}/agents`).then((r) => j(r)),
-  sessions: (limit?: number, active?: boolean): Promise<{ id: number; identity: string; role: string; status: string; started_at: number; ended_at: number | null; last_seen_at: number | null }[]> =>
+  sessions: (limit?: number, active?: boolean): Promise<{ id: number; identity: string; role: string; status: string; started_at: number; ended_at: number | null; last_seen_at: number | null; has_trace: boolean }[]> =>
     fetch(`${BASE}/sessions?limit=${limit ?? 30}${active ? "&active=1" : ""}`).then((r) => j(r)),
+  sessionTrace: (id: number): Promise<{ sessionId: number; identity: string; role: string; status: string; startedAt: number; endedAt: number | null; hasTrace: boolean; trace: string | null }> =>
+    fetch(`${BASE}/sessions/${id}/trace`).then((r) => j(r)),
   createIdea: (body: { title: string; description?: string }): Promise<IdeaDto> =>
     fetch(`${BASE}/ideas`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => j<IdeaDto>(r)),
   dashboard: (): Promise<DashboardDto> => fetch(`${BASE}/dashboard`).then((r) => j<DashboardDto>(r)),

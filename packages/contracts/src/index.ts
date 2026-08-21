@@ -39,6 +39,10 @@ export const IssueSchema = z.object({
   claimed_by: z.string().nullable(),
   spec: z.string().nullable(),
   spec_rank: z.enum(["junior", "senior"]).nullable(),
+  ci_error: z.string().nullable(),
+  pr_number: z.number().nullable(),
+  pr_repo: z.string().nullable(),
+  prUrl: z.string().nullable().optional(),
   created_at: z.number(), updated_at: z.number(),
 });
 export const CreateIssueInput = z.object({

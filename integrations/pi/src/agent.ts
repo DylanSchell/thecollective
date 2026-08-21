@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -144,7 +144,7 @@ const workSummaryText = workSummary(workspaceProject, work);
 // (ISSUE_ID passed by the dispatcher). Implement exactly that issue — no LLM pick.
 const scopedIssueId = process.env.ISSUE_ID ? Number(process.env.ISSUE_ID) : null;
 const scopedIssue = scopedIssueId
-  ? await authed<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; prNumber: number | null }>(
+  ? await authed<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; prNumber: number | null; ciError: string | null }>(
       session.token, "/api/agent/issue/" + scopedIssueId,
     ).catch(() => null)
   : null;
@@ -189,13 +189,8 @@ const instruction = reviewPr && scopedIssue
       : "") +
     "Issue spec under review: " + JSON.stringify(scopedIssue) + "\n" +
     "Your ONLY task is the formal review, and the ONLY possible outcome is a review comment. " +
-    "Invoke review_pr EXACTLY as a tool call when your decision is made:\n" +
-    "<invoke name=\"review_pr\"><parameter name=\"prNumber\">" + reviewPr + "</parameter>" +
-    "<parameter name=\"issueId\">" + scopedIssue.id + "</parameter>" +
-    "<parameter name=\"event\">APPROVED</parameter></invoke> — with event APPROVED if the change satisfies the spec, " +
-    "or REQUEST_CHANGES (and describe exactly what must change). " +
-    "Do NOT edit files, commit, push, merge, or take any other board action — no list_* calls beyond what the review needs. " +
-    "A chat message is not a review; the review_pr tool call IS the review."
+    "When your decision is made, call the review_pr tool EXACTLY ONCE with prNumber=" + reviewPr + ", issueId=" + scopedIssue.id + ", and event APPROVED if the change satisfies the spec, or event REQUEST_CHANGES (and describe exactly what must change in the comment). " +
+    "Do NOT echo or paste any tool-call markup into your reply — the review_pr tool call IS the review; a chat message is not a review."
   : scopedIssue
   ? "You are the " + session.role + " of The Collective. " +
     "Run your standard work cycle now. " + inboxText +
@@ -213,6 +208,9 @@ const instruction = reviewPr && scopedIssue
       : reworkPr
       ? "Implement the REWORK for this issue: its open pull request #" + reworkPr + " had changes requested by review " +
         "(see the 'Review feedback' section in the issue description for exactly what must change). " +
+        (scopedIssue && scopedIssue.ciError
+          ? "The previous build FAILED CI — the merge gate refuses a failing build, so fix the code so the build passes. CI failure (deterministic, recorded by the merge sweep):\n" + scopedIssue.ciError + "\n"
+          : "") +
         "Fetch the PR's branch (git fetch origin, then list_prs to find the head branch — or git fetch " +
         "origin pull/" + reworkPr + "/head:<branch>), check it out, implement the requested changes, commit, " +
         "and push to THE SAME branch. Do NOT open a new pull request — open_pr refuses while this issue " +
@@ -300,7 +298,13 @@ const effModel = config && (config.source.model === "role" || config.source.mode
   : process.env.PI_MODEL;
 if (effProvider) { piArgs.push("--provider", effProvider); }
 if (effModel) { piArgs.push("--model", effModel); }
-if (process.env.PI_API_KEY) { piArgs.push("--api-key", process.env.PI_API_KEY); }
+// API key: a role/global DB override wins; otherwise fall back to the host env
+// key. Only forward a key when one actually exists — an empty field means "no
+// key" so we never pass --api-key with an empty value (local endpoints need none).
+const effApiKey = config && (config.source.api_key === "role" || config.source.api_key === "global")
+  ? (config.api_key ?? undefined)
+  : process.env.PI_API_KEY;
+if (effApiKey) { piArgs.push("--api-key", effApiKey); }
 
 // Endpoint (base_url) forwarding: the bridge previously ignored base_url, so the
 // pi child inherited LLAMA_SWAP_URL from the host env only. When the resolved
@@ -352,8 +356,12 @@ pi.on("close", (code) => {
   if (code !== 0) console.warn("pi exited with code", code);
   void (async () => {
     // Render the run's trace to HTML before the ephemeral container exits.
-    if (trace.enabled) await exportTrace(trace);
-    await cleanup();
+    let traceHtml: string | undefined;
+    if (trace.enabled) {
+      const exported = await exportTrace(trace);
+      traceHtml = exported ? readTraceHtml(exported) : undefined;
+    }
+    await cleanup(traceHtml);
     process.exit(code ?? 0);
   })();
 });
@@ -363,11 +371,11 @@ pi.on("close", (code) => {
  * Pure offline render of the JSONL — no LLM call. The HTML lands flat in the
  * traces dir; the raw JSONL stays under tracesDir/sessions.
  */
-async function exportTrace(trace: TracePlan): Promise<void> {
+async function exportTrace(trace: TracePlan): Promise<string | undefined> {
   const sessionFile = latestSessionFile(trace.sessionsDir, trace.sessionId);
   if (!sessionFile) {
     console.warn("[trace] no session file found for", trace.sessionId, "— nothing to export");
-    return;
+    return undefined;
   }
   const htmlPath = htmlPathFor(trace.tracesDir, sessionFile);
   console.log("[trace] exporting", sessionFile, "->", htmlPath);
@@ -379,8 +387,22 @@ async function exportTrace(trace: TracePlan): Promise<void> {
       resolve(1);
     });
   });
-  if (code === 0) console.log("[trace] html exported ->", htmlPath);
-  else console.warn("[trace] pi --export exited with code", code);
+  if (code === 0) {
+    console.log("[trace] html exported ->", htmlPath);
+    return htmlPath;
+  }
+  console.warn("[trace] pi --export exited with code", code);
+  return undefined;
+}
+
+/** Read a rendered trace HTML file back (best-effort) for pushing to the API. */
+function readTraceHtml(htmlPath: string): string | undefined {
+  try {
+    const html = readFileSync(htmlPath, "utf8");
+    return html.length > 0 ? html : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // Heartbeat: keep the session's last_seen fresh while pi waits on a long LLM
@@ -391,7 +413,7 @@ const heartbeat = setInterval(() => {
 }, 45_000);
 heartbeat.unref();
 
-async function cleanup() {
+async function cleanup(traceHtml?: string) {
   clearInterval(heartbeat);
   removeSession(sessionFile);
   // End the Collective session and WAIT for it (bounded) so a failed worker
@@ -403,7 +425,9 @@ async function cleanup() {
       fetch(BASE + "/api/agent/session/end", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.token },
-        body: "{}",
+        // Attach the run's rendered trace (if any) so the completed session's
+        // trace is stored server-side and linkable from the dashboard audit.
+        body: JSON.stringify(traceHtml ? { trace: traceHtml } : {}),
       }),
       new Promise((resolve) => setTimeout(resolve, 3000)),
     ]);

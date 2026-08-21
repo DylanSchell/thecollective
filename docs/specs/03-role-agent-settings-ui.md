@@ -15,13 +15,15 @@ needs a management surface, or it is only editable via SQL/API calls.
 ## Goals
 
 - A **Settings** tab in the web UI where a manager can configure:
-  - every role's provider, model, base URL, and an enable/disable toggle;
-  - the **global default** row (provider/model/base URL) used as fallback;
+  - every role's provider, model, base URL, optional API key, and an enable/disable toggle;
+  - the **global default** row (provider/model/base URL/API key) used as fallback;
   - read-only visibility of the env-derived values and the built-in fallback, so the
     effective chain is always inspectable.
 - Edits are role-gated (manager + new `config.manage` capability), saved via
   `PATCH /api/config/agents`, validated, and reflected on the agent's next run.
-- No secrets in the UI: API keys stay env-only; the UI shows "from env" placeholders.
+- An **empty API key** means "no key" — the client never sends a bearer header (or an
+  empty key) for that endpoint, so local keyless endpoints keep working. Keys are
+  stored in the DB and rendered masked in the UI.
 
 ## Data model
 
@@ -33,34 +35,37 @@ needs a management surface, or it is only editable via SQL/API calls.
 | `provider` | TEXT | pi provider name (e.g. `llama-swap`, `openai`) |
 | `model` | TEXT | model id (e.g. `deepseek-v4-flash-0731`) |
 | `base_url` | TEXT | endpoint override (container default `host.docker.internal`) |
+| `api_key` | TEXT | optional bearer key for the endpoint; empty/null means none |
 | `enabled` | INTEGER | 0 disables the agent for this role |
 | `updated_at` | INTEGER | ms epoch |
 
 Seed: global row (`'*'`) from `LLM_*` env at first boot; role rows empty (meaning
-"inherit"). API keys deliberately not stored.
+"inherit"). API keys resolve role → global → env with no built-in fallback.
 
 ## API
 
 | method | path | access | purpose |
 | ------ | ---- | ------ | ------- |
-| GET | `/api/config/agents` | manager | all rows (roles + global) |
-| PATCH | `/api/config/agents` | manager + `config.manage` | upsert rows |
-| GET | `/api/agent/config` | Bearer (any agent) | resolved effective config for the session's role |
+| GET | `/api/config/agents` | manager | all rows (roles + global); API keys **masked** (`••••`) |
+| PATCH | `/api/config/agents` | manager + `config.manage` | upsert rows; `api_key` absent = keep, null/empty = clear, string = set |
+| GET | `/api/agent/config` | Bearer (any agent) | resolved effective config for the session's role (real API key exposed here for the pi bridge) |
 
 Resolution chain (server-side, shared): role row → `'*'` row → env
-(`LLM_BASE_URL`/`LLM_MODEL`/`PI_PROVIDER`) → built-in
+(`LLM_BASE_URL`/`LLM_MODEL`/`PI_PROVIDER`/`LLM_API_KEY`) → built-in
 (`llama-swap` + `deepseek-v4-flash-0731`, base `http://host.docker.internal:8080`).
-PATCH validates: provider/model must be non-empty when set; unknown roles rejected;
-`enabled` coerced to 0/1. Every write is logged via `logActivity`.
+The API key uses the same chain but with **no built-in** — an empty result is `null`
+so the client sends no key. PATCH validates: provider/model must be non-empty when set;
+unknown roles rejected; `enabled` coerced to 0/1. Every write is logged via `logActivity`.
 
 ## UI (Settings tab)
 
 New nav tab **Settings** in `apps/web` (inline styles, consistent with the app):
 
-1. **Defaults card**: global provider, model, base URL inputs; read-only lines for
-   "env (LLM_*)" and "built-in fallback" values; the effective default chain rendered
-   as a small list (role → global → env → built-in) with which source wins highlighted.
-2. **Roles card**: a row per role (from `/api/roles`): provider, model, base URL,
+1. **Defaults card**: global provider, model, base URL, and API key inputs; read-only
+   lines for "env (LLM_*)" and "built-in fallback" values; the effective default chain
+   rendered as a small list (role → global → env → built-in) with which source wins
+   highlighted. Stored keys render masked (`••••••`).
+2. **Roles card**: a row per role (from `/api/roles`): provider, model, base URL, API key,
    enabled toggle, and an "inherit" state (empty = falls back). Show which roles are
    currently running on the dashboard's live agents, if available.
 3. **Actions**: Save (PATCH, then show the new effective chain), Reset to defaults
@@ -97,7 +102,8 @@ Component: `apps/web/src/Settings.tsx`, wired into `App.tsx` nav like Board/Dash
 
 - Should `config.manage` also gate other agent-runtime settings (TTL, tick, cooldown)
   in the same Settings view? (v1: model/provider/base URL + enabled only.)
-- Secret handling for paid providers (env-only now; a secret store later).
+- A dedicated secret store for API keys (v1 stores them in `agent_config.api_key`,
+  rendered masked in the UI).
 
 ## Related
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { ChannelDto, ChatEventDto, IdeaDto, MessageDto, ProjectDto } from "@collective/contracts";
 import { api, type BoardDto } from "./api.js";
 import { Dashboard } from "./Dashboard.js";
@@ -46,6 +46,20 @@ export function App() {
   const navigate = (to: string) => { window.history.pushState({}, "", to); setPath(to); setView(viewFromPath(to)); };
   const [unread, setUnread] = useState<Record<number, number>>({});
   const [mentionUnread, setMentionUnread] = useState(false);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const [userScrolledUp, setUserScrolledUp] = useState(false);
+
+  // Scroll to bottom helper — only scrolls if user hasn't manually scrolled up.
+  // Scrolls the chat container DIRECTLY (scrollTop = scrollHeight) rather than
+  // scrollIntoView: scrollIntoView walks every scrollable ancestor, so it also
+  // scrolls the page when the chat list is taller than the viewport.
+  const scrollToBottom = useCallback(() => {
+    if (userScrolledUp) return;
+    requestAnimationFrame(() => {
+      const el = messagesContainerRef.current;
+      if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    });
+  }, [userScrolledUp]);
 
   const tabStyle = (active: boolean): CSSProperties => ({
     padding: "6px 14px", borderRadius: 6, border: "1px solid " + (active ? "#4f46e5" : "#ccc"),
@@ -59,13 +73,46 @@ export function App() {
   }, []);
 
   useEffect(() => { api.channels().then(setChannels).catch(console.error); }, []);
+
+  // Open a conversation on load: restore the last active channel (localStorage),
+  // else the first channel — the chat never sits on the empty "Pick a channel"
+  // state, so the auto-scroll always has content to land on.
+  useEffect(() => {
+    if (active != null || channels.length === 0) return;
+    const saved = localStorage.getItem("collective.lastChannel");
+    const found = channels.find((c) => String(c.id) === saved) ?? channels[0];
+    if (found) setActive(found.id);
+  }, [channels, active]);
+  // remember the active channel for the next visit
+  useEffect(() => {
+    if (active != null) localStorage.setItem("collective.lastChannel", String(active));
+  }, [active]);
   useEffect(() => { api.projects().then(setProjects).catch(console.error); }, []);
   useEffect(() => { api.ideas().then(setIdeas).catch(console.error); }, []);
   useEffect(() => { api.board().then(setBoard).catch(console.error); }, []);
 
   useEffect(() => {
     if (active == null) return;
-    api.messages(active).then(setMessages).catch(console.error);
+    setUserScrolledUp(false);
+    api.messages(active).then((msgs) => {
+      // Filter to last 24 hours
+      const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+      const filtered = msgs.filter((m) => m.created_at >= cutoff);
+      setMessages(filtered);
+      // Auto-scroll to the most recent message after the channel's messages
+      // render. Double-rAF: a SINGLE rAF still races the React commit on the
+      // initial load — it can fire before the new list is painted (the container
+      // is still the previous/empty state's, so it stays at the top). The second
+      // rAF always runs after the commit + paint, landing on the settled bottom.
+      // Direct container scroll (scrollTop = scrollHeight) — never scrollIntoView,
+      // which would also scroll the page.
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const el = messagesContainerRef.current;
+          if (el) el.scrollTop = el.scrollHeight;
+        });
+      });
+    }).catch(console.error);
     // opening a channel marks it read
     setUnread((u) => (u[active] ? { ...u, [active]: 0 } : u));
     localStorage.setItem("collective.seen." + active, String(Date.now()));
@@ -78,7 +125,16 @@ export function App() {
       if (ev.type === "message.created") {
         // Only append messages that belong to the currently open channel.
         if (ev.message.channel_id === active) {
-          setMessages((m) => (m.some((x) => x.id === ev.message.id) ? m : [...m, { ...ev.message, author: ev.author }]));
+          setMessages((m) => {
+            const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+            const newMsg = { ...ev.message, author: ev.author };
+            // Don't add if already present or outside 24h window
+            if (m.some((x) => x.id === ev.message.id)) return m;
+            if (ev.message.created_at < cutoff) return m;
+            return [...m, newMsg];
+          });
+          // Auto-scroll when a new message arrives and user is at bottom
+          scrollToBottom();
         }
         // notifications: messages arriving outside the open channel are unread
         if (ev.message.channel_id !== active) {
@@ -175,7 +231,16 @@ export function App() {
         <header style={{ padding: "10px 16px", borderBottom: "1px solid #ddd" }}>
           <strong>{activeChannel ? `# ${activeChannel.name}` : "Select a channel"}</strong>
         </header>
-        <div style={{ flex: 1, overflowY: "auto", padding: 16 }}>
+        <div
+          ref={messagesContainerRef}
+          style={{ flex: 1, overflowY: "auto", padding: 16 }}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            // Detect if user scrolled up (more than 100px from bottom)
+            setUserScrolledUp(el.scrollHeight - el.scrollTop - el.clientHeight > 100);
+          }}
+        >
+          {active != null && messages.length === 0 && <p style={{ color: "#888" }}>No messages in the last 24 hours.</p>}
           {messages.map((m) => (
             <div key={m.id} style={{ marginBottom: 10, borderLeft: m.mentions.length > 0 ? "3px solid #4f46e5" : "3px solid transparent", paddingLeft: 8 }}>
               <span style={{ color: "#555", fontSize: 12 }}>

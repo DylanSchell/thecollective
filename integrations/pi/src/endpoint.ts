@@ -14,8 +14,9 @@ export interface ResolvedConfigLike {
   provider: string;
   model: string;
   base_url: string;
+  api_key: string | null;
   enabled: boolean;
-  source: { provider: string; model: string; base_url: string; enabled: string };
+  source: { provider: string; model: string; base_url: string; api_key: string; enabled: string };
 }
 
 /**
