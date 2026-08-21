@@ -165,6 +165,67 @@ describe("tool input schemas are well-specified", () => {
     expect(names).toContain("get_issue");
   });
 
+  it("exposes get_project on the tool surface", () => {
+    const names = TOOLS.map((t) => t.name);
+    expect(names).toContain("get_project");
+  });
+
+  it("get_project requires a projectId", () => {
+    const s = schema("get_project") as any;
+    expect(s.required).toEqual(["projectId"]);
+    expect(s.properties.projectId.type).toBe("number");
+    expect(Object.keys(s.properties)).toEqual(["projectId"]);
+  });
+
+  it("list_issues status enum includes 'all'", () => {
+    const s = schema("list_issues") as any;
+    expect(s.properties.status.enum).toContain("all");
+  });
+
+  describe("focused issue/project tools (context hygiene)", () => {
+    function seed() {
+      const db = openDb(":memory:");
+      for (const sql of SCHEMA_SQL) db.run(sql);
+      db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Archi','archi@t','architect','agent',0)");
+      const proj = db.run("INSERT INTO projects (name, git_repo, deployable, created_at, updated_at) VALUES ('Aircade','thecollective/aircade',1,0,0)").lastInsertRowid;
+      const open = createIssue(db, { title: "Open work", projectId: proj });
+      const done = createIssue(db, { title: "Shipped work", projectId: proj });
+      db.run("UPDATE issues SET status='done' WHERE id=?", done.id);
+      return { db, proj, open, done };
+    }
+    const actx = (db: any) => ({ db, actorId: 1, actorRole: "architect" as const });
+
+    it("get_project returns the project record + only its open issues (no done)", async () => {
+      const { db, proj, open, done } = seed();
+      const out = JSON.parse(await callTool("get_project", { projectId: proj }, actx(db)));
+      expect(out.name).toBe("Aircade");
+      expect(out.git_repo).toBe("thecollective/aircade");
+      expect(out.deployable).toBe(true);
+      expect(out.openIssueCount).toBe(1);
+      expect(out.openIssues.map((i: any) => i.id)).toEqual([open.id]);
+      expect(out.openIssues.map((i: any) => i.id)).not.toContain(done.id);
+      // titles are included but descriptions are NOT (compact summary)
+      expect(out.openIssues[0].description).toBeUndefined();
+    });
+
+    it("get_issue includes the issue's project context", async () => {
+      const { db, open } = seed();
+      const out = JSON.parse(await callTool("get_issue", { issueId: open.id }, actx(db)));
+      expect(out.id).toBe(open.id);
+      expect(out.project).toEqual(expect.objectContaining({ name: "Aircade", git_repo: "thecollective/aircade", deployable: true }));
+    });
+
+    it("list_issues excludes done by default and includes them with status 'all'", async () => {
+      const { db, open, done } = seed();
+      const openOnly = JSON.parse(await callTool("list_issues", {}, actx(db)));
+      const ids = openOnly.map((i: any) => i.id);
+      expect(ids).toContain(open.id);
+      expect(ids).not.toContain(done.id);
+      const everything = JSON.parse(await callTool("list_issues", { status: "all" }, actx(db)));
+      expect(everything.map((i: any) => i.id)).toContain(done.id);
+    });
+  });
+
   it("create_issue documents priority as an enum", () => {
     const s = schema("create_issue") as any;
     expect(s.properties.priority.enum).toEqual(["low", "medium", "high", "urgent"]);

@@ -16,11 +16,13 @@ const DEFAULT_TOOLS: PiSessionTool[] = [
   { name: "create_idea", description: "Seed a new idea (management role).", inputSchema: { type: "object", properties: { title: { type: "string" }, description: { type: "string" } }, required: ["title"] } },
   { name: "create_project", description: "Create a new project in the store.", inputSchema: { type: "object", properties: { name: { type: "string" }, description: { type: "string" } }, required: ["name"] } },
   { name: "list_projects", description: "List all projects.", inputSchema: { type: "object", properties: {} } },
+  { name: "get_project", description: "Fetch a single project by id (project record + compact open-issue summary). Use for project context instead of list_issues, which can dump large boards into context.", inputSchema: { type: "object", properties: { projectId: { type: "number" } }, required: ["projectId"] } },
+  { name: "get_issue", description: "Fetch a single issue by id (full record + its project context). issueId is an ISSUE id, not a project id.", inputSchema: { type: "object", properties: { issueId: { type: "number" } }, required: ["issueId"] } },
   { name: "list_channels", description: "List chat channels.", inputSchema: { type: "object", properties: {} } },
   { name: "list_messages", description: "List messages in a channel.", inputSchema: { type: "object", properties: { channelId: { type: "number" } }, required: ["channelId"] } },
   { name: "post_message", description: "Post a message to a chat channel.", inputSchema: { type: "object", properties: { channelId: { type: "number" }, body: { type: "string" } }, required: ["channelId", "body"] } },
   { name: "list_board", description: "List the project board (issues grouped by status).", inputSchema: { type: "object", properties: { projectId: { type: "number" } } } },
-  { name: "list_issues", description: "List issues.", inputSchema: { type: "object", properties: { projectId: { type: "number" }, status: { type: "string" } } } },
+  { name: "list_issues", description: "List issues (open-only by default — pass status: \"all\" to include done).", inputSchema: { type: "object", properties: { projectId: { type: "number" }, status: { type: "string", enum: ["todo", "in_progress", "review", "deploy", "done", "all"] } } } },
   { name: "create_issue", description: "Create an issue/task.", inputSchema: { type: "object", properties: { title: { type: "string" }, description: { type: "string" }, priority: { type: "string", enum: ["low", "medium", "high", "urgent"] } }, required: ["title"] } },
   { name: "update_issue_status", description: "Move an issue between board columns.", inputSchema: { type: "object", properties: { issueId: { type: "number" }, status: { type: "string", enum: ["todo", "in_progress", "review", "deploy", "done"] } }, required: ["issueId", "status"] } },
   { name: "update_issue", description: "Edit an issue title and/or description (plus status/priority/assignee).", inputSchema: { type: "object", properties: { issueId: { type: "number" }, title: { type: "string" }, description: { type: "string" }, status: { type: "string", enum: ["todo", "in_progress", "review", "deploy", "done"] }, priority: { type: "string", enum: ["low", "medium", "high", "urgent"] }, assigneeId: { type: "number" } }, required: ["issueId"] } },
@@ -59,7 +61,14 @@ export default function collectiveExtension(pi: ExtensionAPI): void {
   }
   const baseUrl = session.baseUrl;
   const token = session.token;
-  const tools = session.tools.length > 0 ? session.tools : DEFAULT_TOOLS;
+  // The API's session manifest is authoritative; DEFAULT_TOOLS is the fallback
+  // when no manifest is present — mirror the per-role surface (the architect
+  // has no list_issues: its cycle is one deterministic item and the full issue
+  // dump is pure context pollution).
+  const fallbackTools = session.role === "architect"
+    ? DEFAULT_TOOLS.filter((t) => t.name !== "list_issues")
+    : DEFAULT_TOOLS;
+  const tools = session.tools.length > 0 ? session.tools : fallbackTools;
 
   for (const tool of tools) {
     const opts: RegisterToolOpts = {

@@ -44,7 +44,7 @@ function getIssueRow(db: Db, id: number): IssueRow | undefined {
 
 export function listIssues(
   db: Db,
-  opts?: { projectId?: number; assigneeId?: number; status?: string; priority?: string; label?: string },
+  opts?: { projectId?: number; assigneeId?: number; status?: string; priority?: string; label?: string; excludeDone?: boolean },
 ): Issue[] {
   const where: string[] = [];
   const params: unknown[] = [];
@@ -53,6 +53,10 @@ export function listIssues(
   if (opts?.status != null) { where.push("status = ?"); params.push(opts.status); }
   if (opts?.priority != null) { where.push("priority = ?"); params.push(opts.priority); }
   if (opts?.label != null) { where.push("EXISTS (SELECT 1 FROM json_each(issues.labels) WHERE json_each.value = ?)"); params.push(opts.label); }
+  // Context hygiene: when the caller did not ask for a specific column, skip
+  // the done lane — a list that dumps every shipped issue (often dozens) is
+  // pure context pollution for an agent that only needs the open picture.
+  if (opts?.excludeDone && opts.status == null) { where.push("status != 'done'"); }
   // Lane priority first (manual drag reorder), then recency as tiebreak.
   const sql = "SELECT * FROM issues" + (where.length ? " WHERE " + where.join(" AND ") : "") + " ORDER BY position ASC, updated_at DESC";
   return db.query<IssueRow>(sql, ...params).map(rowToIssue);

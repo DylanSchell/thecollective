@@ -398,6 +398,45 @@ describe("harness standard cycle (integration)", () => {
     expect(missing.status).toBe(404);
   });
 
+  it("agent issue payload carries project context + a compact open-issue summary (no done items)", async () => {
+    const { db } = seedDb();
+    const projId = db.run("INSERT INTO projects (name, git_repo, deployable, created_at, updated_at) VALUES (?,?,?,?,?)", "Aircade", "thecollective/aircade", 1, Date.now(), Date.now()).lastInsertRowid;
+    const open = createIssue(db, { title: "Open work", projectId: projId });
+    const done = createIssue(db, { title: "Shipped work", projectId: projId });
+    db.run("UPDATE issues SET status='done' WHERE id=?", done.id);
+    db.run("UPDATE issues SET status='done' WHERE project_id IS NULL"); // the seed issue
+    const { app } = createApp(db, { git: null });
+    const s = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    const issue = await (await req(app, "/api/agent/issue/" + open.id, { token: s.token })).json();
+    expect(issue.project).toBe("Aircade");
+    expect(issue.projectRepo).toBe("thecollective/aircade");
+    expect(issue.projectDeployable).toBe(true);
+    const ids = issue.openIssues.map((i: any) => i.id);
+    expect(ids).toContain(open.id);
+    expect(ids).not.toContain(done.id);
+    expect(issue.openIssues.every((i: any) => i.status !== "done")).toBe(true);
+    // issues without a project get an empty open-issue picture, no crash
+    const noProj = await (await req(app, "/api/agent/issue/" + (await (await req(app, "/api/issues")).json())[0].id, { token: s.token })).json();
+    expect(Array.isArray(noProj.openIssues)).toBe(true);
+  });
+
+  it("hides list_issues from the architect's tool manifest and refuses it at dispatch", async () => {
+    const { db } = seedDb();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "Archi", "archi@thecollective.com", "architect", "agent", Date.now());
+    const { app } = createApp(db, { git: null });
+    const archi = await (await req(app, "/api/agent/session", { body: { identity: "archi@thecollective.com" } })).json();
+    const names = archi.tools.map((t: any) => t.name);
+    expect(names).toContain("get_issue");
+    expect(names).toContain("get_project");
+    expect(names).not.toContain("list_issues");
+    // the structural guard: even a direct call by name is refused
+    const blocked = await req(app, "/api/agent/tool", { token: archi.token, body: { name: "list_issues", args: {} } });
+    expect(blocked.status).toBe(403);
+    // developers keep the full surface
+    const devon = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    expect(devon.tools.map((t: any) => t.name)).toContain("list_issues");
+  });
+
   it("per-endpoint cap: two personas share an endpoint up to its cap, the third is 409'd", async () => {
     const db = openDb(":memory:");
     for (const sql of SCHEMA_SQL) db.run(sql);

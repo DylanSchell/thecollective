@@ -55,6 +55,17 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // on purpose — llama.cpp can legitimately reprocess a large session for up
   // to ~30 minutes before producing its first token.
   const workerStallMs = Number(process.env.WORKER_STALL_MS || 30 * 60 * 1000);
+  // Per-role tool surface (structural): a role whose workflow has no use for a
+  // tool must not even see it. The architect is deterministically scoped to ONE
+  // item per cycle (spec or review) — its project context rides in the prompt
+  // (get_issue/get_project for lookups), so list_issues (which dumps the whole
+  // board incl. done into context — observed: a 112KB pollution) is removed
+  // from its surface entirely: hidden from the manifest AND refused at the
+  // dispatch layer, so the class is impossible, not just discouraged.
+  const ROLE_TOOL_BLOCKLIST: Record<string, Set<string>> = {
+    architect: new Set(["list_issues"]),
+  };
+  const toolsForRole = (role: string) => TOOLS.filter((t) => !ROLE_TOOL_BLOCKLIST[role]?.has(t.name));
   const gitHostBaseUrl = process.env.GIT_HOST_BASE_URL ?? "";
 
   const app = new Hono();
@@ -652,7 +663,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       kind: user.kind,
       systemPrompt: roleSystemPrompt(role),
       capabilities: ROLE_CAPABILITIES[role],
-      tools: TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
+      tools: toolsForRole(role).map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
     });
   });
 
@@ -775,6 +786,12 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       return c.json({ error: "unauthorized" }, 401);
     }
     const { name, args } = c.req.valid("json");
+    // Per-role tool guard (structural): a role whose surface excludes a tool
+    // cannot invoke it even by name — hiding it from the manifest alone would
+    // leave a direct-call bypass for a confused agent.
+    if (ROLE_TOOL_BLOCKLIST[s.role]?.has(name)) {
+      return c.json({ error: `tool "${name}" is not available to role ${s.role}` }, 403);
+    }
     const result = await callTool(name, args ?? {}, {
       db, actorId: s.userId, actorRole: s.role, git: actorGit(s),
       actorName: s.name, actorEmail: s.email ?? undefined,
@@ -841,11 +858,29 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.get("/api/agent/issue/:id", (c) => {
     const s = bearer(c);
     if (!s) return c.json({ error: "unauthorized" }, 401);
-    const row = db.get<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; git_repo: string | null; pr_number: number | null; ci_error: string | null }>(
-      "SELECT i.id, i.title, i.description, i.status, i.priority, p.name AS project, p.git_repo, i.pr_number, i.ci_error FROM issues i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = ?",
+    const row = db.get<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; project_id: number | null; git_repo: string | null; project_status: string | null; project_deployable: number | null; pr_number: number | null; ci_error: string | null }>(
+      "SELECT i.id, i.title, i.description, i.status, i.priority, p.name AS project, p.id AS project_id, p.git_repo, p.status AS project_status, p.deployable AS project_deployable, i.pr_number, i.ci_error FROM issues i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = ?",
       Number(c.req.param("id")),
     );
-    return c.json(row ? { id: row.id, title: row.title, description: row.description, status: row.status, priority: row.priority, project: row.project, prNumber: row.pr_number, ciError: row.ci_error } : { error: "not found" }, row ? 200 : 404);
+    if (!row) return c.json({ error: "not found" }, 404);
+    // Compact open-issue picture (id/title/status/priority only — never full
+    // descriptions): the prompt carries the project context needed to spec or
+    // review coherently WITHOUT dumping the whole board into the context
+    // (observed: archi fell back to list_issues for exactly this info and
+    // pulled a 112KB all-issues dump into its run).
+    const openIssues = row.project_id != null
+      ? issues.listIssues(db, { projectId: row.project_id, excludeDone: true })
+        .map((i) => ({ id: i.id, title: i.title, status: i.status, priority: i.priority }))
+      : [];
+    return c.json({
+      id: row.id, title: row.title, description: row.description, status: row.status, priority: row.priority,
+      project: row.project,
+      projectRepo: row.git_repo,
+      projectStatus: row.project_status,
+      projectDeployable: row.project_deployable === 1,
+      prNumber: row.pr_number, ciError: row.ci_error,
+      openIssues,
+    });
   });
 
   app.post("/api/agent/session/end", async (c) => {

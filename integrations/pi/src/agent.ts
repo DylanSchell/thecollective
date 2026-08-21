@@ -144,10 +144,26 @@ const workSummaryText = workSummary(workspaceProject, work);
 // (ISSUE_ID passed by the dispatcher). Implement exactly that issue — no LLM pick.
 const scopedIssueId = process.env.ISSUE_ID ? Number(process.env.ISSUE_ID) : null;
 const scopedIssue = scopedIssueId
-  ? await authed<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; prNumber: number | null; ciError: string | null }>(
+  ? await authed<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; projectRepo: string | null; projectStatus: string | null; projectDeployable: boolean; prNumber: number | null; ciError: string | null; openIssues: { id: number; title: string; status: string; priority: string }[] }>(
       session.token, "/api/agent/issue/" + scopedIssueId,
     ).catch(() => null)
   : null;
+// Project context rides in the prompt (never a lookup the agent must improvise):
+// the repo/status/deployability + a COMPACT open-issue picture (id/title/status
+// only). This is exactly what archi went looking for with a bogus get_issue
+// (project id as issue id) + a 112KB list_issues dump when writing specs.
+const projectContextText = scopedIssue?.projectRepo
+  ? "\nProject context: " + JSON.stringify({
+      project: scopedIssue.project,
+      repo: scopedIssue.projectRepo,
+      projectStatus: scopedIssue.projectStatus,
+      deployable: scopedIssue.projectDeployable,
+    }) +
+    (scopedIssue.openIssues?.length
+      ? " Open items in this project: " + scopedIssue.openIssues.map((o) => "#" + o.id + " [" + o.status + "] " + o.title).join("; ") + "."
+      : " No other open items in this project.") +
+    "\n"
+  : "";
 // Rework run: the claimed issue is in_progress WITH an open PR back-link —
 // REQUEST_CHANGES returned it with the PR intact, so this run must push fixes
 // to the SAME PR, not open a new one (open_pr refuses duplicates deterministically).
@@ -193,7 +209,7 @@ const instruction = reviewPr && scopedIssue
     (embeddedReviewDiff
       ? "The exact change under review (origin/main...HEAD) is embedded below — read it BEFORE deciding:\n" + embeddedReviewDiff + "\n"
       : "") +
-    "Issue spec under review: " + JSON.stringify(scopedIssue) + "\n" +
+    "Issue spec under review: " + JSON.stringify(scopedIssue) + projectContextText + "\n" +
     "Your ONLY task is the formal review, and the ONLY possible outcome is a review comment. " +
     "When your decision is made, call the review_pr tool EXACTLY ONCE with prNumber=" + reviewPr + ", issueId=" + scopedIssue.id + ", and event APPROVED if the change satisfies the spec, or event REQUEST_CHANGES (and describe exactly what must change in the comment). " +
     "Do NOT echo or paste any tool-call markup into your reply — the review_pr tool call IS the review; a chat message is not a review."
@@ -202,6 +218,7 @@ const instruction = reviewPr && scopedIssue
     "Run your standard work cycle now. " + inboxText +
     "The orchestrator has claimed THIS issue for you (it is already in_progress on the board): " +
     JSON.stringify(scopedIssue) + ". " +
+    projectContextText +
     (coordinationOnly
       ? "Act on it ONLY through the Collective tools (list_issues, update_issue_status, update_issue, " +
         "post_message, list_projects, list_board, list_ideas, etc.): read the issue, coordinate the work, " +
