@@ -259,14 +259,25 @@ export function Board() {
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                         <span style={{ width: 8, height: 8, borderRadius: 8, background: PRIORITY_COLORS[i.priority] ?? "#94a3b8", flexShrink: 0 }} />
                         <span style={{ fontSize: 13, fontWeight: 500 }}>{i.title}</span>
-                        {live && (
-                          <span title={claimer + " is working on this right now"} style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                            <span style={{ width: 8, height: 8, borderRadius: 8, background: "#22c55e", animation: "livepulse 1.5s infinite" }} />
-                            <span style={{ width: 22, height: 22, borderRadius: "50%", background: avatarColor(claimer), color: "#fff", fontSize: 10, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
-                              {avatarInitials(claimer)}
+                        {live && (() => {
+                          const liveSession = sessions.find((s) => s.identity === claimer);
+                          const chip = (
+                            <span title={claimer + " is working on this right now — click to view the live session trace"} style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: liveSession ? "pointer" : "default" }}>
+                              <span style={{ width: 8, height: 8, borderRadius: 8, background: "#22c55e", animation: "livepulse 1.5s infinite" }} />
+                              <span style={{ width: 22, height: 22, borderRadius: "50%", background: avatarColor(claimer), color: "#fff", fontSize: 10, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                                {avatarInitials(claimer)}
+                              </span>
                             </span>
-                          </span>
-                        )}
+                          );
+                          return liveSession ? (
+                            <span
+                              onClick={(e) => { e.stopPropagation(); window.location.href = "/dashboard?trace=" + liveSession.id; }}
+                              style={{ marginLeft: "auto", display: "inline-flex" }}
+                            >{chip}</span>
+                          ) : (
+                            <span style={{ marginLeft: "auto", display: "inline-flex" }}>{chip}</span>
+                          );
+                        })()}
                       </div>
                       {/* Spec badge */}
                       {i.spec && i.spec.trim() !== "" && (
@@ -370,6 +381,22 @@ export function Board() {
                 <span style={{ color: isOverdue(detailIssue) ? "#dc2626" : "#64748b" }}>Due: {fmtDate(detailIssue.due_date)}</span>
               )}
             </div>
+
+            {/* Live session trace: a claimed item whose worker is running right
+                now links to its rendered session trace (re-exported every minute
+                by the worker, so it is live). */}
+            {(() => {
+              const liveSession = detailIssue.claimed_by != null ? sessions.find((s) => s.identity === detailIssue.claimed_by) : null;
+              return liveSession ? (
+                <div style={{ marginBottom: 16 }}>
+                  <button
+                    onClick={() => { window.location.href = "/dashboard?trace=" + liveSession.id; }}
+                    title="The worker re-exports its rendered session trace every minute — this follows the running session live."
+                    style={{ fontSize: 12, fontWeight: 600, color: "#047857", background: "#ecfdf5", border: "1px solid #a7f3d0", borderRadius: 6, padding: "6px 12px", cursor: "pointer" }}
+                  >● Live session trace — click to view</button>
+                </div>
+              ) : null;
+            })()}
 
             {/* Spec */}
             {detailIssue.spec && detailIssue.spec.trim() !== "" ? (

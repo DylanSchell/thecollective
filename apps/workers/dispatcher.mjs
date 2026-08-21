@@ -61,6 +61,27 @@ function endpointsOfRunning(names) {
   }))).then((eps) => eps.filter(Boolean));
 }
 
+/**
+ * Identity of a running worker container (the DSH_DISPATCH_IDENTITY stamp).
+ * Null when unreadable or pre-stamp — those are never matched by the watchdog.
+ */
+function identityOfRunning(name) {
+  return new Promise((resolve) => {
+    execFile("docker", ["inspect", name, "--format", "{{range .Config.Env}}{{println .}}{{end}}"], (err, stdout) => {
+      if (err) return resolve(null);
+      const line = stdout.split("\n").find((l) => l.startsWith("DSH_DISPATCH_IDENTITY="));
+      resolve(line ? line.slice("DSH_DISPATCH_IDENTITY=".length) : null);
+    });
+  });
+}
+
+/** Kill a worker container (the 30-min no-tokens watchdog). */
+function killWorker(name) {
+  return new Promise((resolve) => {
+    execFile("docker", ["kill", name], (err) => resolve(err ? false : true));
+  });
+}
+
 console.log("[dispatcher] running | api=" + API + " tick=" + TICK + "ms");
 // Round-robin across identities with work: a single identity with a long queue
 // (e.g. devon: 9 items) must not starve everyone else (devopsbot deploys,
@@ -98,6 +119,9 @@ function launch(identity, repo, role, issueId, reviewPr, reworkPr, endpoint) {
   // Endpoint stamp: lets the per-endpoint launch gate read a running worker's
   // endpoint via docker inspect (startup window before its session connects).
   if (endpoint) args.push("-e", "DSH_DISPATCH_ENDPOINT=" + endpoint);
+  // Identity stamp: lets the 30-min no-tokens watchdog (stalled flag in the
+  // pending payload) find + kill the exact container for a stalled worker.
+  args.push("-e", "DSH_DISPATCH_IDENTITY=" + identity);
   args.push(service, "/app/apps/workers/agent-entrypoint.sh", identity);
   console.log("[dispatcher] launching " + identity + " via " + service + (repo ? " (repo " + repo + ")" : "") + (issueId ? " (issue " + issueId + ")" : "") + (reviewPr ? " (review PR #" + reviewPr + ")" : "") + (reworkPr ? " (rework PR #" + reworkPr + ")" : "") + (endpoint ? " (endpoint " + endpoint + ")" : ""));
   const child = spawn("docker", args, { cwd: COMPOSE, stdio: ["ignore", "inherit", "inherit"], detached: true });
@@ -127,6 +151,21 @@ while (true) {
     const res = await pending();
     const rows = res.pending ?? res;
     const reviewBacklog = res.reviewBacklog ?? 0;
+    // 30-min no-tokens watchdog: identities flagged `stalled` have a LIVE session
+    // whose session-file mtime (real token flow) went quiet beyond the stall
+    // window — the worker's model stream is stuck. Kill the matching container:
+    // its session then dies, the claim recovers, and the rotation relaunches.
+    // Liveness is NOT the signal (heartbeats stay fresh while the LLM is stuck).
+    for (const r of rows) {
+      if (!r.stalled) continue;
+      const names = await runningWorkers();
+      for (const n of names) {
+        if ((await identityOfRunning(n)) === r.identity) {
+          const ok = await killWorker(n);
+          console.log("[watchdog] " + (ok ? "killed" : "FAILED to kill") + " stalled worker " + n + " (" + r.identity + ") — no tokens for the stall window; the rotation will relaunch");
+        }
+      }
+    }
     // Skip identities whose resolved endpoint is busy (another live session at
     // the per-endpoint cap) — launching them would 409 immediately.
     const workers = rows.filter((r) => r.work > 0 && !r.endpointBusy && !r.identityBusy);

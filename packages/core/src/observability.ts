@@ -28,6 +28,17 @@ export function touchSession(db: Db, token: string, at: number = Date.now()): vo
   db.run("UPDATE sessions SET last_seen_at = ? WHERE token = ? AND status = 'active'", at, token);
 }
 
+/**
+ * Stamp the session's last LLM-token activity (the worker heartbeats its
+ * session-file mtime — the file is written on every LLM turn/tool call). The
+ * 30-min no-tokens watchdog uses this to kill a worker whose model stream
+ * stalled, WITHOUT confusing it with session liveness (heartbeats keep
+ * last_seen fresh even while the LLM is stuck).
+ */
+export function setSessionActivity(db: Db, token: string, at: number): void {
+  db.run("UPDATE sessions SET last_activity_at = ? WHERE token = ? AND status = 'active'", at, token);
+}
+
 /** End every active session row for an identity (supersede on reconnect). */
 export function endSessionsForIdentity(db: Db, identity: string, at: number = Date.now()): void {
   db.run("UPDATE sessions SET status='ended', ended_at=? WHERE identity = ? AND status='active'", at, identity);
@@ -51,7 +62,7 @@ export function listSessions(db: Db, limit = 30, activeOnly = false): SessionRow
   // and the auth token are never shipped in the list payload — only a boolean
   // flag telling the UI which completed sessions have a renderable trace.
   const cols =
-    "SELECT id, identity, role, status, started_at, ended_at, last_seen_at, " +
+    "SELECT id, identity, role, status, started_at, ended_at, last_seen_at, last_activity_at, " +
     "(trace IS NOT NULL AND trace != '') AS has_trace FROM sessions";
   return (db.query<SessionRow & { has_trace: number | boolean }>(
     activeOnly

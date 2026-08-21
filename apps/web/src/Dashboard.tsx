@@ -19,13 +19,31 @@ export function Dashboard() {
   const [traceError, setTraceError] = useState<string | null>(null);
   useEffect(() => {
     if (!traceSession) { setTraceHtml(null); setTraceError(null); return; }
-    setTraceLoading(true);
-    setTraceError(null);
-    api.sessionTrace(traceSession.id)
-      .then((t) => { setTraceHtml(t.trace); if (!t.trace) setTraceError("No trace recorded for this session."); })
-      .catch((e) => setTraceError("Could not load trace: " + (e?.message ?? e)))
-      .finally(() => setTraceLoading(false));
+    const load = () => {
+      setTraceLoading(true);
+      setTraceError(null);
+      api.sessionTrace(traceSession.id)
+        .then((t) => { setTraceHtml(t.trace); if (!t.trace) setTraceError("No trace recorded for this session."); })
+        .catch((e) => setTraceError("Could not load trace: " + (e?.message ?? e)))
+        .finally(() => setTraceLoading(false));
+    };
+    load();
+    // LIVE session traces: the worker re-exports its HTML once a minute, so
+    // refresh while the modal is open to follow a running session.
+    const id = setInterval(load, 30_000);
+    return () => clearInterval(id);
   }, [traceSession]);
+  // ?trace=<sessionId> (e.g. from the board's "view live session" link): open
+  // that session's trace once its row is loaded.
+  const [pendingTraceId, setPendingTraceId] = useState<number | null>(() => {
+    const m = window.location.search.match(/[?&]trace=(\d+)/);
+    return m ? Number(m[1]) : null;
+  });
+  useEffect(() => {
+    if (pendingTraceId == null || sessions.length === 0) return;
+    const row = sessions.find((s) => s.id === pendingTraceId);
+    if (row) { setTraceSession(row); setPendingTraceId(null); }
+  }, [sessions, pendingTraceId]);
   useEffect(() => {
     const load = () => {
       api.dashboard().then(setD).catch(console.error);
@@ -158,8 +176,7 @@ export function Dashboard() {
           {sessions.length === 0 && <p style={{ color: "#888" }}>No sessions yet.</p>}
           <ul style={{ listStyle: "none", padding: 0, marginTop: 0 }}>
             {sessions.map((s) => {
-              const completed = s.status === "ended";
-              const linkable = completed && s.has_trace;
+              const linkable = s.has_trace;
               return (
                 <li key={s.id} style={{ padding: "6px 0", borderBottom: "1px solid #eee", fontSize: 12 }}>
                   <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 8, background: s.status === "active" ? "#22c55e" : "#d1d5db", marginRight: 6 }} />

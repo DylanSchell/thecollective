@@ -14,7 +14,7 @@ import * as releases from "@collective/releases";
 import { gitHostFromEnv } from "@collective/gitproviders";
 import { gitOpsFromEnv, type GitWorkspace } from "@collective/gitops";
 import { roleSystemPrompt } from "@collective/agentkit";
-import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, endSessionsForIdentity, setSessionTrace, getSessionTrace } from "@collective/core";
+import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, setSessionActivity, endSessionsForIdentity, setSessionTrace, getSessionTrace } from "@collective/core";
 import { AGENT_USERS } from "./agent-users.js";
 
 /** Roles driven by the scheduler tick, not the dispatcher. */
@@ -34,7 +34,7 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, normalize, extname } from "node:path";
 export interface CollectiveApp { app: Hono; injectWebSocket: (server: HttpServer | Http2Server | Http2SecureServer) => void; }
-export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: string | null; sessionTtlMs?: number; maxActivePerEndpoint?: number; maxAgentIdleMs?: number } = {}): CollectiveApp {
+export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: string | null; sessionTtlMs?: number; maxActivePerEndpoint?: number; maxAgentIdleMs?: number; workerStallMs?: number } = {}): CollectiveApp {
   const gitWorkspace = opts.git !== undefined ? opts.git : gitOpsFromEnv();
   const webDist = opts.webDist !== undefined ? opts.webDist : (process.env.WEB_DIST || null);
   const sessionTtlMs = opts.sessionTtlMs !== undefined ? opts.sessionTtlMs : Number(process.env.SESSION_TTL_MS || 24 * 3600 * 1000);
@@ -50,6 +50,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // A session whose agent stopped calling tools (crash, swallowed end-error) must not
   // hold the single slot: idle sessions are pruned after maxAgentIdleMs.
   const maxAgentIdleMs = opts.maxAgentIdleMs !== undefined ? opts.maxAgentIdleMs : Number(process.env.MAX_AGENT_IDLE_MS || 15 * 60 * 1000);
+  // 30-min no-tokens watchdog: a worker whose session file stopped being
+  // written (no LLM tokens for this long) is killed and relaunched. Generous
+  // on purpose — llama.cpp can legitimately reprocess a large session for up
+  // to ~30 minutes before producing its first token.
+  const workerStallMs = Number(process.env.WORKER_STALL_MS || 30 * 60 * 1000);
   const gitHostBaseUrl = process.env.GIT_HOST_BASE_URL ?? "";
 
   const app = new Hono();
@@ -739,7 +744,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // Worker heartbeat: the pi bridge pings this while waiting on a long LLM
   // generation, so a healthy-but-slow turn is never mistaken for a dead session
   // (last_seen stays fresh in memory AND persisted).
-  app.post("/api/agent/heartbeat", (c) => {
+  app.post("/api/agent/heartbeat", async (c) => {
     const s = bearer(c);
     if (!s) return c.json({ error: "unauthorized" }, 401);
     s.lastSeen = Date.now();
@@ -748,6 +753,36 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // mistaken for dead across an API restart (self-deploy mid-turn).
     const token = c.req.header("Authorization")?.replace(/^Bearer\s+/i, "");
     if (token) touchSession(db, token);
+    // Token-activity stamp (the 30-min no-tokens watchdog): the worker
+    // heartbeats its session-file mtime, which pi writes on every LLM turn /
+    // tool call — a real "tokens received" signal distinct from liveness.
+    try {
+      const body = (await c.req.json()) as { lastActivityAt?: number };
+      if (token && typeof body?.lastActivityAt === "number" && body.lastActivityAt > 0) {
+        setSessionActivity(db, token, body.lastActivityAt);
+      }
+    } catch {
+      // empty/non-JSON heartbeat (older workers) — nothing to stamp
+    }
+    return c.json({ ok: true });
+  });
+
+  // Live session trace: the worker renders its current trace to HTML (once per
+  // minute) and pushes it here so a RUNNING session's trace is viewable without
+  // waiting for the run to end. Unlike /session/end, this only stores the trace
+  // — the session stays active.
+  app.post("/api/agent/trace", async (c) => {
+    const s = bearer(c);
+    if (!s) return c.json({ error: "unauthorized" }, 401);
+    const token = c.req.header("Authorization")?.replace(/^Bearer\s+/i, "");
+    try {
+      const body = (await c.req.json()) as { trace?: string | null };
+      if (token && body && typeof body.trace === "string" && body.trace.length > 0) {
+        setSessionTrace(db, token, body.trace);
+      }
+    } catch {
+      return c.json({ error: "bad body" }, 400);
+    }
     return c.json({ ok: true });
   });
 
@@ -1128,12 +1163,20 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         // individual runs one task at a time. Consulted from persisted state too,
         // so the answer survives an API restart (a live worker under a restarted
         // API must not be double-launched).
+        const persisted = db.get<{ last_seen_at: number | null; last_activity_at: number | null }>(
+          "SELECT last_seen_at, last_activity_at FROM sessions WHERE identity = ? AND status='active' ORDER BY id DESC LIMIT 1", u.email,
+        );
         const identityBusy =
           [...SESSIONS.values()].some((s) => (s.email === u.email || s.name === u.name) && Date.now() - s.lastSeen < maxAgentIdleMs) ||
-          (db.get<{ last_seen_at: number | null }>(
-            "SELECT last_seen_at FROM sessions WHERE identity = ? AND status='active' ORDER BY id DESC LIMIT 1", u.email,
-          )?.last_seen_at ?? 0) >= Date.now() - maxAgentIdleMs;
-        return { identity: u.email, role: u.role, endpoint: resolved.base_url, endpointBusy: busy, identityBusy, ...(await dispatchableWork(u.email, u.role)) };
+          (persisted?.last_seen_at ?? 0) >= Date.now() - maxAgentIdleMs;
+        // Stalled (30-min no-tokens watchdog): this identity has a LIVE session
+        // whose last_activity_at (the worker's session-file mtime — real token
+        // flow) went quiet beyond workerStallMs. The dispatcher kills the worker
+        // container; its session then dies, the claim recovers, and the rotation
+        // relaunches. last_seen is deliberately NOT used — heartbeats stay fresh
+        // while the LLM is stuck, so liveness is a poor token signal.
+        const stalled = identityBusy && persisted?.last_activity_at != null && Date.now() - persisted.last_activity_at > workerStallMs;
+        return { identity: u.email, role: u.role, endpoint: resolved.base_url, endpointBusy: busy, identityBusy, stalled, ...(await dispatchableWork(u.email, u.role)) };
       }));
     // Review backlog: while a PR-backed review item sits in the review column the
     // dispatcher must hold off launching new execution work, so the manager +
