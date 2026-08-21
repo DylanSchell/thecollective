@@ -152,6 +152,12 @@ const scopedIssue = scopedIssueId
 // REQUEST_CHANGES returned it with the PR intact, so this run must push fixes
 // to the SAME PR, not open a new one (open_pr refuses duplicates deterministically).
 const reworkPr = scopedIssue && !reviewPr ? scopedIssue.prNumber : null;
+// The PR's real head branch, resolved by the API from the git host + passed by
+// the dispatcher. The rework prompt uses it verbatim so the worker pushes to
+// the REAL feature branch — never to refs/pull/<n>/head (a pull-ref push makes
+// Forgejo auto-create a phantom PR that never registers a board back-link;
+// observed in the #90 rework loop: 18h stuck because the PR head never moved).
+const reworkPrBranch = process.env.REWORK_PR_BRANCH || null;
 // Role-aware instructions: coordination roles act ONLY through the Collective tools (file/track
 // issues, reply in threads, move an issue) — they never edit source. Execution roles keep the
 // implement-issue framing (edit files, commit, push, open a PR).
@@ -211,10 +217,16 @@ const instruction = reviewPr && scopedIssue
         (scopedIssue && scopedIssue.ciError
           ? "The previous build FAILED CI — the merge gate refuses a failing build, so fix the code so the build passes. CI failure (deterministic, recorded by the merge sweep):\n" + scopedIssue.ciError + "\n"
           : "") +
-        "Fetch the PR's branch (git fetch origin, then list_prs to find the head branch — or git fetch " +
-        "origin pull/" + reworkPr + "/head:<branch>), check it out, implement the requested changes, commit, " +
-        "and push to THE SAME branch. Do NOT open a new pull request — open_pr refuses while this issue " +
-        "already has an open PR; the board re-enters review on its own after the review approves the updated PR. " +
+        "Fetch the PR's branch — the workspace is ALREADY checked out on it (the entrypoint " +
+        (reworkPrBranch
+          ? "resolved it as '" + reworkPrBranch + "' — confirm with `git branch --show-current`, it must print " + reworkPrBranch + "). "
+          : "resolved it — confirm with `git branch --show-current`). ") +
+        "Implement the requested changes, commit, and push to THAT branch only (git push origin HEAD). " +
+        "NEVER push to refs/pull/... or pull/<n>/head — Forgejo auto-creates phantom PRs from pull-ref pushes " +
+        "(they have no backing branch and never register a board back-link, which stalls the pipeline; observed: " +
+        "a rework worker's pull-ref push left the real PR's head frozen for 18h). " +
+        "Do NOT open a new pull request — open_pr refuses while this issue " +
+        "already has an open PR; the board re-enters review on its own after the review approves the updated PR. " + +
         "Then summarize what you did and end your cycle. " +
         "If you CANNOT do the rework (blocked on missing requirements, credentials, or out of scope): post a " +
         "message in #management explaining exactly why, then end your cycle — the orchestrator will move it " +

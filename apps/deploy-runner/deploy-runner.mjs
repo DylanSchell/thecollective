@@ -53,6 +53,24 @@ function gsh(args, cwd) {
   });
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** ID of the freshly built platform image (host daemon, via the socket mount). */
+async function builtImageId() {
+  return (await sh(["inspect", "thecollective:latest", "--format", "{{.Id}}"])) ?? "";
+}
+
+/** ID of the image the running api container was created from ("" when gone). */
+async function apiImageId() {
+  try {
+    return (await sh(["inspect", "thecollective-api", "--format", "{{.Image}}"])) ?? "";
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Deterministic freshness (stale-build fix): the project deploy checkout must
  * reflect origin/main BEFORE a build — a merge may have landed since the last
@@ -252,12 +270,41 @@ async function deployPlatform() {
     await gsh(["checkout", "main"], workDir);
     await gsh(["merge", "--ff-only", "origin/main"], workDir);
     // Build into the HOST daemon (DOCKER_HOST socket mount) so the image
-    // appears directly on the host; the launchd agent's foreground "compose up"
-    // then recreates api/agents/dispatcher/deploy-runner from the new image.
+    // appears directly on the host; the compose up below then recreates the
+    // services from it.
     await sh(["compose", "-p", "thecollective", "-f", workDir + "/docker-compose.yml", "build", "api"], workDir);
     await pushToRegistry(workDir);
-    console.log("[deploy-runner] platform image rebuilt — launchd will apply it");
-    return true;
+    // Durable deploy (issue #90 class): close issues ONLY when the running api
+    // actually runs the freshly built image. The old hand-off ("launchd will
+    // apply it") silently failed twice — the api stayed on the previous image
+    // until a manual compose up. The runner now applies the image ITSELF
+    // (deterministically; every service except deploy-runner, so it never
+    // recreates its own container — no self-recreate race) and then verifies
+    // the api's running image matches the build before returning true.
+    const built = await builtImageId();
+    console.log("[deploy-runner] built platform image " + built.slice(7, 19) + " — verifying running api");
+    // 1. Already applied by a prior cycle? Then verify passes immediately.
+    if ((await apiImageId()) === built) {
+      console.log("[deploy-runner] api already on the built image — deploy verified");
+      return true;
+    }
+    // 2. Apply: recreate api/agents/dispatcher from the new image. deploy-runner
+    // is deliberately excluded (recreating it would kill this process mid-verify;
+    // the host launchd agent still restarts it on its own cadence if alive).
+    console.log("[deploy-runner] applying the new image (compose up -d api agents dispatcher)");
+    await sh(["compose", "-p", "thecollective", "-f", workDir + "/docker-compose.yml", "--profile", "dispatcher", "up", "-d", "api", "agents", "dispatcher"], workDir);
+    // 3. Poll until the api runs the built image (bounded: a broken apply fails
+    // loudly — the issues stay in deploy — instead of a false "done").
+    const deadline = Date.now() + Number(process.env.DEPLOY_VERIFY_MS || 3 * 60 * 1000);
+    while (Date.now() < deadline) {
+      await sleep(5000);
+      if ((await apiImageId()) === built) {
+        console.log("[deploy-runner] api recreated on the built image — deploy verified");
+        return true;
+      }
+    }
+    console.error("[deploy-runner] api did NOT come up on the built image within the verify window — leaving issues in deploy (truthful board)");
+    return false;
   } catch (e) {
     console.error("[deploy-runner] platform self-deploy FAILED: " + (e.message || e));
     return false;
@@ -341,18 +388,8 @@ async function scheduleReleases() {
         await patch("/api/releases/" + r.id, { status: "deployed" });
         console.log("[deploy-runner] platform release #" + r.id + " -> deployed (self-deploy)");
       }
-      // APPLY the new image: a foreground "compose up" does NOT pick up image
-      // changes while running, so the deploy-runner stops ITSELF here. The host
-      // launchd agent (com.thecollective.deploy) runs compose up with
-      // --abort-on-container-exit: our exit aborts it, KeepAlive re-runs it,
-      // and compose recreates api/agents/dispatcher/deploy-runner from the
-      // freshly built image using the HOST-side compose config (correct mounts).
-      try {
-        console.log("[deploy-runner] self-stop issued — launchd will restart the project on the new image");
-        await sh(["stop", "thecollective-deploy-runner"]);
-      } catch (e) {
-        console.error("[deploy-runner] self-stop failed (best-effort): " + (e.message || e));
-      }
+      // The new image was applied + verified inside deployPlatform (api runs
+      // the built image before it returned true) — nothing more to do here.
       continue;
     }
     if (!project || project.deployable !== true) {

@@ -98,7 +98,7 @@ let lastIdentity = "";
 const RETRY_AFTER_FAILURE_MS = Number(process.env.DISPATCH_RETRY_MS ?? 15 * 1000);
 const WORKER_MIN_RUN_MS = Number(process.env.DISPATCH_MIN_RUN_MS ?? 60 * 1000);
 
-function launch(identity, repo, role, issueId, reviewPr, reworkPr, endpoint) {
+function launch(identity, repo, role, issueId, reviewPr, reworkPr, endpoint, reworkPrBranch) {
   // Devops work (deploy/release of in-flight work) needs the HOST docker socket,
   // so route devops identities to the devops-worker service; everything else gets
   // the standard agent-worker. Fire-and-forget: the worker runs detached; quick
@@ -116,6 +116,10 @@ function launch(identity, repo, role, issueId, reviewPr, reworkPr, endpoint) {
   // Rework task: the worker checks out the PR's EXISTING feature branch so it
   // pushes fixes there (never a fresh branch / new PR).
   if (reworkPr) args.push("-e", "REWORK_PR=" + reworkPr);
+  // The PR's real head branch (resolved by the API from the git host): the
+  // rework prompt uses it verbatim — removes the pull-ref ambiguity that let a
+  // rework worker push to refs/pull/<n>/head and auto-create phantom PRs.
+  if (reworkPrBranch) args.push("-e", "REWORK_PR_BRANCH=" + reworkPrBranch);
   // Endpoint stamp: lets the per-endpoint launch gate read a running worker's
   // endpoint via docker inspect (startup window before its session connects).
   if (endpoint) args.push("-e", "DSH_DISPATCH_ENDPOINT=" + endpoint);
@@ -216,7 +220,7 @@ while (true) {
         // Claim the picked item BEFORE launching, so the board shows it in_progress
         // (deterministic, no LLM) and the worker is scoped to exactly that issue.
         if (await claim(job.identity, job.issueId)) {
-          launch(job.identity, job.repo ?? REPO_MAP[job.identity] ?? "", job.role, job.issueId, job.reviewPr ?? null, job.reworkPr ?? null, job.endpoint);
+          launch(job.identity, job.repo ?? REPO_MAP[job.identity] ?? "", job.role, job.issueId, job.reviewPr ?? null, job.reworkPr ?? null, job.endpoint, job.reworkPrBranch ?? null);
           // Fire-and-forget launch. A worker that fails fast (endpoint busy 409,
           // auth error) exits within seconds; check shortly after and if nothing
           // is running, treat it as a failed attempt and retry the next identity

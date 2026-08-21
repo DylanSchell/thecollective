@@ -230,6 +230,35 @@ export class GitWorkspace {
     return this.provider.mergePr(owner, repo, input.prNumber);
   }
 
+  async closePr(input: { owner?: string; repo?: string; prNumber: number }): Promise<import("@collective/gitproviders").PullRequest> {
+    const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
+    if (!owner || !repo) throw new Error("could not determine repo owner/name");
+    return this.provider.closePr(owner, repo, input.prNumber);
+  }
+
+  /**
+   * Stray-PR sweep (deterministic, no LLM): Forgejo auto-creates a PR for a
+   * push landing on refs/pull/<n>/head (a phantom PR whose head ref IS the pull
+   * ref — it has no backing feature branch and never registers a board
+   * back-link; observed in the #90 rework loop: pebble's rework worker pushed
+   * to pull refs, Forgejo opened phantom PRs #196/#197, and the real PR's head
+   * never moved). Close every OPEN PR whose head ref is a pull ref, so the
+   * pipeline never tracks a PR that cannot be pushed to. Real PRs (head = a
+   * branch name) are never touched.
+   */
+  async closeStrayPrs(input: { owner?: string; repo?: string } = {}): Promise<number[]> {
+    const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
+    if (!owner || !repo) throw new Error("could not determine repo owner/name");
+    const prs = await this.provider.listPrs(owner, repo, { state: "open" });
+    const strays = prs.filter((p) => p.head.startsWith("refs/pull/") || /^pull\/\d+\/head$/.test(p.head));
+    const closed: number[] = [];
+    for (const p of strays) {
+      await this.provider.closePr(owner, repo, p.number);
+      closed.push(p.number);
+    }
+    return closed;
+  }
+
   async reviewPr(input: { owner?: string; repo?: string; prNumber: number; event: "APPROVED" | "REQUEST_CHANGES" | "COMMENT"; body?: string }): Promise<{ id: number; state: string; user: string }> {
     const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
     if (!owner || !repo) throw new Error("could not determine repo owner/name");

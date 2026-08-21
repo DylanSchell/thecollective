@@ -91,6 +91,19 @@ export class GitHubProvider implements GitHostProvider {
     };
   }
 
+  async closePr(owner: string, repo: string, prNumber: number): Promise<PullRequest> {
+    const data = await request(`${BASE}/repos/${owner}/${repo}/pulls/${prNumber}`, this.cfg.token, {
+      method: "PATCH",
+      body: JSON.stringify({ state: "closed" }),
+    });
+    return {
+      number: data.number ?? prNumber, title: data.title ?? "", body: data.body,
+      url: data.html_url ?? "", state: data.state ?? "closed",
+      head: data.head?.ref ?? "", base: data.base?.ref ?? "",
+      headSha: data.head?.sha ?? data.sha,
+    };
+  }
+
   async getPrStatus(owner: string, repo: string, prNumber: number): Promise<CommitStatus> {
     const pr = await request(`${BASE}/repos/${owner}/${repo}/pulls/${prNumber}`, this.cfg.token);
     const sha = pr.head?.sha;

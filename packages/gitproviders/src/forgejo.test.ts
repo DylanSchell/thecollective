@@ -64,6 +64,21 @@ describe("ForgejoProvider PR methods", () => {
     expect(out[0].head).toBe("h");
   });
 
+  it("maps a phantom PR's pull-ref head (refs/pull/N/head) — the sweep's discriminator", async () => {
+    requestMock.mockResolvedValue([{ number: 196, title: "x", html_url: "u", state: "open", head: { ref: "refs/pull/196/head", sha: "b" }, base: { ref: "main" } }]);
+    const out = await p.listPrs("dylan", "r");
+    expect(out[0].head).toBe("refs/pull/196/head");
+    expect(out[0].headSha).toBe("b");
+  });
+
+  it("closePr PATCHes state=closed and returns the closed PR", async () => {
+    requestMock.mockResolvedValue({ number: 196, title: "x", html_url: "u", state: "closed", head: { ref: "refs/pull/196/head", sha: "b" }, base: { ref: "main" } });
+    const out = await p.closePr("dylan", "r", 196);
+    expect(requestMock).toHaveBeenCalledWith("http://g/api/v1/repos/dylan/r/pulls/196", "tok", expect.objectContaining({ method: "PATCH", body: JSON.stringify({ state: "closed" }) }));
+    expect(out.state).toBe("closed");
+    expect(out.number).toBe(196);
+  });
+
   it("getPrStatus resolves head sha then queries commit status", async () => {
     requestMock.mockResolvedValueOnce({ head: { sha: "abc" } });
     requestMock.mockResolvedValueOnce({ state: "success", statuses: [{ context: "CI / build", state: "success" }] });

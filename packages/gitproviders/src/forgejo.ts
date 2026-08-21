@@ -109,6 +109,19 @@ export class ForgejoProvider implements GitHostProvider {
     };
   }
 
+  async closePr(owner: string, repo: string, prNumber: number): Promise<PullRequest> {
+    const data = await request(`${this.base}/api/v1/repos/${owner}/${repo}/pulls/${prNumber}`, this.cfg.token, {
+      method: "PATCH",
+      body: JSON.stringify({ state: "closed" }),
+    });
+    return {
+      number: data.number, title: data.title, body: data.body,
+      url: data.html_url, state: data.state, merged: data.merged === true,
+      head: data.head?.ref ?? "", base: data.base?.ref ?? "",
+      headSha: data.head?.sha, draft: data.draft,
+    };
+  }
+
   async getPrStatus(owner: string, repo: string, prNumber: number): Promise<CommitStatus> {
     // Resolve the PR's head SHA, then query the combined commit status.
     const pr = await request(this.repoPath(owner, repo) + "/pulls/" + prNumber, this.cfg.token);
