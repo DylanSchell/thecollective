@@ -946,9 +946,18 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           // reviewed_sha baseline is the CURRENT head, so the rework re-entry
           // sweep only returns it to review once the implementer pushes a fix
           // (head change) — an unchanged head stays in_progress (truthful).
+          // The ticket instruction (ci_error) carries case-specific guidance: a
+          // conflicted PR names the merge+resolve step directly; a red build on
+          // a possibly-stale branch tells the implementer to sync with the
+          // target branch FIRST (a stale branch fails CI for reasons already
+          // fixed on the target branch — observed on #178/#179, whose typecheck
+          // break was repaired on main but blocked from landing by the conflict).
+          const reworkNote = out.reason === "conflicts"
+            ? (out.ciError ?? "")
+            : (out.ciError ?? "") + "\n\nREWORK GUIDANCE: BEFORE fixing anything, sync your PR branch with the latest target branch (git fetch origin && git merge origin/main), resolve any conflicts, and rework against the updated code — a stale branch fails CI for reasons already fixed on the target branch. Work only against the latest code.";
           db.run(
             "UPDATE issues SET status='in_progress', claimed_by=NULL, claimed_at=NULL, reviewed_sha=?, ci_error=?, updated_at=? WHERE id=? AND status='review'",
-            out.headSha, out.ciError, Date.now(), it.id,
+            out.headSha, reworkNote, Date.now(), it.id,
           );
           console.log("[merge] issue " + it.id + " (PR #" + it.pr_number + ") " + (out.reason === "conflicts" ? "conflicts with the target branch" : "approved but CI failing") + " — returned for rework (deterministic)");
           const ai = db.get<{ id: number; email: string }>("SELECT id, email FROM users WHERE email='admin@thecollective.com'");
