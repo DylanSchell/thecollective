@@ -144,6 +144,27 @@ export function Board() {
     setFilters((f) => ({ ...f, label: f.label === label ? undefined : label }));
   };
 
+  // Issue #96: delete a board item (remove a duplicate / no-longer-needed todo
+  // item). Only shown on todo-lane cards (the deletable scope). Confirms before
+  // calling the delete API, removes the card in place on success, and reverts
+  // (reloads) with a clear message if the delete fails (e.g. the item moved out
+  // of todo meanwhile).
+  const removeIssue = useCallback((id: number, title: string) => {
+    const issue = board?.columns.flatMap((c) => c.issues).find((i) => i.id === id);
+    if (issue && issue.status !== "todo") {
+      flash("Only todo items can be deleted");
+      return;
+    }
+    if (!window.confirm(`Permanently delete "${title}"? This cannot be undone.`)) return;
+    setBoard((prev) => (prev
+      ? { ...prev, columns: prev.columns.map((c) => ({ ...c, issues: c.issues.filter((i) => i.id !== id) })) }
+      : prev));
+    api.deleteIssue(id).catch((e) => {
+      flash("Failed to delete: " + ((e as Error).message ?? e));
+      load(filters);
+    });
+  }, [board, filters, load]);
+
   const cardStyle = (i: IssueDto, dragging: boolean): CSSProperties => ({
     background: "#fff", border: "1px solid " + (dragging ? "#4f46e5" : "#e2e8f0"),
     borderRadius: 8, padding: "8px 10px", marginBottom: 8, cursor: "grab",
@@ -259,6 +280,17 @@ export function Board() {
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                         <span style={{ width: 8, height: 8, borderRadius: 8, background: PRIORITY_COLORS[i.priority] ?? "#94a3b8", flexShrink: 0 }} />
                         <span style={{ fontSize: 13, fontWeight: 500 }}>{i.title}</span>
+                        {/* Issue #96: delete affordance — only on todo-lane cards
+                            (the deletable scope), with a confirmation step. */}
+                        {col.status === "todo" && (
+                          <button
+                            title="Delete this item"
+                            onClick={(e) => { e.stopPropagation(); removeIssue(i.id, i.title); }}
+                            style={{ background: "none", border: "none", cursor: "pointer", color: "#cbd5e1", fontSize: 14, padding: "0 2px", lineHeight: 1 }}
+                          >
+                            🗑
+                          </button>
+                        )}
                         {live && (
                           <span title={claimer + " is working on this right now"} style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4 }}>
                             <span style={{ width: 8, height: 8, borderRadius: 8, background: "#22c55e", animation: "livepulse 1.5s infinite" }} />

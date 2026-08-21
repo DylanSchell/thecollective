@@ -63,6 +63,44 @@ export function getIssue(db: Db, id: number): Issue | undefined {
   return row ? rowToIssue(row) : undefined;
 }
 
+/**
+ * Result of deleteIssue. The safe default restricts deletion to the todo lane
+ * (issue #96: remove duplicates / no-longer-needed items); anything already
+ * started / shipped is refused unless the capability holder passes force.
+ */
+export type DeleteIssueResult =
+  | { ok: true; id: number; title: string }
+  | { ok: false; code: "not_found" }
+  | { ok: false; code: "not_deletable"; status: string };
+
+/**
+ * Delete a board issue. By default only issues still in the **todo** lane can
+ * be deleted (duplicates / no-longer-needed items); deleting in_progress /
+ * review / deploy / done work is refused with `not_deletable` unless `force`
+ * is passed by an authorized caller. The row (and its release/PR linkage,
+ * which live on the issue row) is removed atomically, and any unassigned-
+ * tracker row is cleaned up so no dangling references remain. The git PR
+ * itself is never touched — this is a board-issue deletion only.
+ */
+export function deleteIssue(db: Db, id: number, opts: { force?: boolean } = {}): DeleteIssueResult {
+  const issue = getIssue(db, id);
+  if (!issue) return { ok: false, code: "not_found" };
+  if (issue.status !== "todo" && !opts.force) {
+    return { ok: false, code: "not_deletable", status: issue.status };
+  }
+  db.run("BEGIN");
+  try {
+    db.run("DELETE FROM issues WHERE id = ?", id);
+    // Clean up any derived rows referencing the issue so no dangling refs remain.
+    db.run("DELETE FROM unassigned_tracker WHERE issue_id = ?", id);
+    db.run("COMMIT");
+  } catch (e) {
+    db.run("ROLLBACK");
+    throw e;
+  }
+  return { ok: true, id: issue.id, title: issue.title };
+}
+
 export function createIssue(
   db: Db,
   opts: { projectId?: number; title: string; description?: string; priority?: IssuePriority; assigneeId?: number; labels?: string[]; dueDate?: number },

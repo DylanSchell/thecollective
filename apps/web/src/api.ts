@@ -98,6 +98,15 @@ export const api = {
     fetch(`${BASE}/issues/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) }).then((r) => j<IssueDto>(r)),
   reorderIssues: (status: string, orderedIds: number[]): Promise<{ reordered: number }> =>
     fetch(BASE + "/issues/reorder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status, orderedIds }) }).then((r) => j(r)),
+  // Issue #96: delete a board item (remove a duplicate / no-longer-needed todo
+  // item). Only todo-lane items can be deleted by default; the server refuses
+  // others. Parses the server error so the board can show a clear message.
+  deleteIssue: async (id: number): Promise<{ deleted: boolean; id: number }> => {
+    const res = await fetch(`${BASE}/issues/${id}`, { method: "DELETE" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(((data as { error?: string }).error) ?? `${res.status} ${res.statusText}`);
+    return data as { deleted: boolean; id: number };
+  },
   agents: (): Promise<{ id: number; name: string; email: string | null; role: string; kind: string }[]> => fetch(`${BASE}/agents`).then((r) => j(r)),
   sessions: (limit?: number, active?: boolean): Promise<{ id: number; identity: string; role: string; status: string; started_at: number; ended_at: number | null; last_seen_at: number | null; has_trace: boolean }[]> =>
     fetch(`${BASE}/sessions?limit=${limit ?? 30}${active ? "&active=1" : ""}`).then((r) => j(r)),

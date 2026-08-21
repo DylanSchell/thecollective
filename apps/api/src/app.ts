@@ -365,6 +365,33 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const out = issues.updateIssue(db, id, patch);
     return out ? c.json(out) : c.json({ error: "not found" }, 404);
   });
+  // Issue #96: delete a board item (remove a duplicate / no-longer-needed todo
+  // item). Capability-gated — deletion is a data-lifecycle action, not open to
+  // every role. The web UI is sessionless (no login), so a sessionless request
+  // is allowed; a Bearer session whose role lacks issues.delete is rejected.
+  // Safe default: only issues still in the todo lane are deletable; anything
+  // already started / shipped is refused unless the caller passes force=1.
+  app.delete("/api/issues/:id", (c) => {
+    const s = bearer(c);
+    if (s && !can(s.role, "issues.delete")) {
+      return c.json({ error: "forbidden: role " + s.role + " requires issues.delete" }, 403);
+    }
+    const id = Number(c.req.param("id"));
+    const force = c.req.query("force") === "1" || c.req.query("force") === "true";
+    const out = issues.deleteIssue(db, id, { force });
+    if (!out.ok) {
+      if (out.code === "not_found") return c.json({ error: "not found" }, 404);
+      return c.json({ error: "only todo items can be deleted", status: out.status }, 409);
+    }
+    logActivity(db, {
+      actorId: s?.userId ?? 1,
+      actorEmail: s?.email ?? "admin@thecollective.com",
+      actorRole: s?.role ?? "support",
+      action: "issue_deleted",
+      summary: "deleted issue #" + out.id + " \"" + out.title + "\"",
+    });
+    return c.json({ deleted: true, id: out.id });
+  });
 
   // ---------- Feature requests (issue #63) ----------
   // Public intake (no auth): a visitor picks a project + types a feature

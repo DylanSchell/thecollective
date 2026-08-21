@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
-import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues, routeMergedIssue, canEditStatus, developerForRank, enforceRankAssignment, enforceSeniorFallback, isSeniorFallbackHold, assignIssue } from "./index.js";
+import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues, routeMergedIssue, canEditStatus, developerForRank, enforceRankAssignment, enforceSeniorFallback, isSeniorFallbackHold, assignIssue, deleteIssue } from "./index.js";
 
 function seed(): Db {
   const db = openDb(":memory:");
@@ -285,5 +285,32 @@ describe("issues", () => {
     const i = createIssue(db, { title: "Z" });
     expect(canEditStatus(db, i.id, "in_progress")).toBe(true);
     expect(canEditStatus(db, i.id, "done")).toBe(true);
+  });
+
+  it("deleteIssue removes a todo issue and cleans up derived rows", () => {
+    const db = seed();
+    db.run("INSERT INTO unassigned_tracker (issue_id, cycles, first_seen_at, last_seen_at) VALUES (?,?,?,?)", 999, 1, 1, 1);
+    const i = createIssue(db, { title: "duplicate", priority: "medium" });
+    db.run("UPDATE issues SET release_id = 7, pr_number = 42, pr_repo = 'dylan/thecollective' WHERE id = ?", i.id);
+    const res = deleteIssue(db, i.id);
+    expect(res).toEqual({ ok: true, id: i.id, title: "duplicate" });
+    expect(getIssue(db, i.id)).toBeUndefined();
+    expect(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE id = ?", i.id)?.n).toBe(0);
+  });
+
+  it("deleteIssue refuses a non-todo issue by default and accepts it with force", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "started work" });
+    updateIssue(db, i.id, { status: "in_progress" });
+    expect(deleteIssue(db, i.id)).toEqual({ ok: false, code: "not_deletable", status: "in_progress" });
+    expect(getIssue(db, i.id)).toBeDefined(); // untouched
+    const forced = deleteIssue(db, i.id, { force: true });
+    expect(forced).toEqual({ ok: true, id: i.id, title: "started work" });
+    expect(getIssue(db, i.id)).toBeUndefined();
+  });
+
+  it("deleteIssue returns not_found for a missing issue", () => {
+    const db = seed();
+    expect(deleteIssue(db, 999)).toEqual({ ok: false, code: "not_found" });
   });
 });
