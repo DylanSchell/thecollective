@@ -81,15 +81,26 @@ export function App() {
       const cutoff = Date.now() - 24 * 60 * 60 * 1000;
       const filtered = msgs.filter((m) => m.created_at >= cutoff);
       setMessages(filtered);
-      // Auto-scroll to most recent after channel opens
-      requestAnimationFrame(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: "instant" });
-      });
     }).catch(console.error);
     // opening a channel marks it read
     setUnread((u) => (u[active] ? { ...u, [active]: 0 } : u));
     localStorage.setItem("collective.seen." + active, String(Date.now()));
   }, [active]);
+
+  // Scroll to the most recent message AFTER the messages render — not a single
+  // rAF inside the fetch's .then, which races the first paint and misses on the
+  // initial load (the list is still growing when the rAF fires; the
+  // channel-click case only worked because the previous list was already in the
+  // DOM). Keyed on the rendered messages, this fires on the initial fetch AND on
+  // every live append, always settling at the bottom unless the user scrolled
+  // up to read (the userScrolledUp guard).
+  useEffect(() => {
+    if (active == null || userScrolledUp) return;
+    const id = requestAnimationFrame(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: "instant" });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [active, messages, userScrolledUp]);
 
   useEffect(() => {
     const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws/chat");
