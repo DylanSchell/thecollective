@@ -369,6 +369,9 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       priority: c.req.query("priority") ?? undefined,
       assigneeId: c.req.query("assigneeId") ? Number(c.req.query("assigneeId")) : undefined,
       label: c.req.query("label") ?? undefined,
+      // The web board always renders its hardcoded done lane; the core listBoard
+      // default excludes done for agents, so the web caller opts back in.
+      includeDone: true,
     });
     // Feature #91: review-lane issues surface a link to their open pull request.
     // The issue's pr_repo + pr_number back-link (set by open_pr) is resolved to

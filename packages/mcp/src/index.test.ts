@@ -224,6 +224,19 @@ describe("tool input schemas are well-specified", () => {
       const everything = JSON.parse(await callTool("list_issues", { status: "all" }, actx(db)));
       expect(everything.map((i: any) => i.id)).toContain(done.id);
     });
+
+    it("list_board excludes done by default and includes it with include_done=true", async () => {
+      const { db, open, done } = seed();
+      const openBoard = JSON.parse(await callTool("list_board", {}, actx(db)));
+      const cols = openBoard.columns as { status: string; issues: { id: number }[] }[];
+      expect(cols.map((c) => c.status)).not.toContain("done");
+      expect(cols.flatMap((c) => c.issues.map((i) => i.id))).toContain(open.id);
+      expect(cols.flatMap((c) => c.issues.map((i) => i.id))).not.toContain(done.id);
+      const full = JSON.parse(await callTool("list_board", { include_done: true }, actx(db)));
+      const fullCols = full.columns as { status: string; issues: { id: number }[] }[];
+      expect(fullCols.map((c) => c.status)).toContain("done");
+      expect(fullCols.find((c) => c.status === "done")!.issues.map((i) => i.id)).toEqual([done.id]);
+    });
   });
 
   it("create_issue documents priority as an enum", () => {

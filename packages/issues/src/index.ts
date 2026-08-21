@@ -361,11 +361,15 @@ const COLUMNS: { status: IssueStatus; title: string }[] = [
 ];
 
 /** Kanban board: issues grouped into columns, optionally scoped to a project. */
-export function listBoard(db: Db, projectId?: number, opts?: { priority?: string; assigneeId?: number; label?: string }): Board {
+export function listBoard(db: Db, projectId?: number, opts?: { priority?: string; assigneeId?: number; label?: string; includeDone?: boolean }): Board {
   const all = listIssues(db, { projectId: projectId ?? undefined, ...opts });
+  // Done column is excluded by default for agents (low-signal noise); callers
+  // that need it (e.g. the web board UI) pass includeDone: true explicitly.
+  const includeDone = opts?.includeDone === true;
+  const cols = includeDone ? COLUMNS : COLUMNS.filter((col) => col.status !== "done");
   return {
     projectId: projectId ?? null,
-    columns: COLUMNS.map((col) => {
+    columns: cols.map((col) => {
       const issues = all.filter((i) => i.status === col.status);
       // Done column: newest-first so the most recently completed items are at
       // the top and visible without scrolling (issue #92).
