@@ -38,6 +38,9 @@ export const IssueSchema = z.object({
   release_id: z.number().nullable(),
   claimed_by: z.string().nullable(),
   ci_error: z.string().nullable(),
+  pr_number: z.number().nullable(),
+  pr_repo: z.string().nullable(),
+  prUrl: z.string().nullable().optional(),
   created_at: z.number(), updated_at: z.number(),
 });
 export const CreateIssueInput = z.object({

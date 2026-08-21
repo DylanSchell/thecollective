@@ -30,6 +30,12 @@ export interface Issue {
   spec_rank: "junior" | "senior" | null;
   claimed_by: string | null; // identity email of the worker that CLAIMED this item (the live worker, not the assignee)
   ci_error: string | null; // deterministic CI-failure note (set by the merge sweep on a red build; cleared when the PR is green again)
+  // Back-link to the open pull request for this issue (set by open_pr / the merge sweep).
+  pr_number: number | null;
+  pr_repo: string | null; // full repo name e.g. "dylan/thecollective"
+  // Derived PR link, computed for review-lane issues by the board API so the
+  // web UI can render a clickable "view pull request" link (null when none).
+  prUrl?: string | null;
   created_at: number; updated_at: number;
 }
 export type IssueStatus = "todo" | "in_progress" | "review" | "deploy" | "done";

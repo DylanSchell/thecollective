@@ -324,11 +324,25 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     assigneeId: c.req.query("assigneeId") ? Number(c.req.query("assigneeId")) : undefined,
     label: c.req.query("label") ?? undefined,
   })));
-  app.get("/api/board", (c) => c.json(issues.listBoard(db, c.req.query("projectId") ? Number(c.req.query("projectId")) : undefined, {
-    priority: c.req.query("priority") ?? undefined,
-    assigneeId: c.req.query("assigneeId") ? Number(c.req.query("assigneeId")) : undefined,
-    label: c.req.query("label") ?? undefined,
-  })));
+  app.get("/api/board", (c) => {
+    const board = issues.listBoard(db, c.req.query("projectId") ? Number(c.req.query("projectId")) : undefined, {
+      priority: c.req.query("priority") ?? undefined,
+      assigneeId: c.req.query("assigneeId") ? Number(c.req.query("assigneeId")) : undefined,
+      label: c.req.query("label") ?? undefined,
+    });
+    // Feature #91: review-lane issues surface a link to their open pull request.
+    // The issue's pr_repo + pr_number back-link (set by open_pr) is resolved to
+    // a git-host URL here so the web UI can render a clickable link. Issues with
+    // no open PR keep prUrl null (clean no-PR state).
+    const gitBase = gitHostBaseUrl || "https://git";
+    board.columns.forEach((col) => {
+      if (col.status !== "review") return;
+      col.issues.forEach((i) => {
+        i.prUrl = i.pr_repo && i.pr_number ? `${gitBase}/${i.pr_repo}/pulls/${i.pr_number}` : null;
+      });
+    });
+    return c.json(board);
+  });
   app.get("/api/issues/:id", (c) => {
     const i = issues.getIssue(db, Number(c.req.param("id")));
     return i ? c.json(i) : c.json({ error: "not found" }, 404);

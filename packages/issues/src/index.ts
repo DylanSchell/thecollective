@@ -5,6 +5,7 @@ interface IssueRow {
   status: string; priority: string; assignee_id: number | null;
   claimed_by: string | null;
   ci_error: string | null;
+  pr_number: number | null; pr_repo: string | null;
   labels: string; due_date: number | null; position: number;
   release_id: number | null;
   spec: string | null; spec_rank: string | null;
@@ -22,6 +23,8 @@ function rowToIssue(row: IssueRow): Issue {
     spec_rank: (row.spec_rank as "junior" | "senior" | null) ?? null,
     claimed_by: row.claimed_by ?? null,
     ci_error: row.ci_error ?? null,
+    pr_number: row.pr_number ?? null,
+    pr_repo: row.pr_repo ?? null,
     created_at: row.created_at, updated_at: row.updated_at,
   };
 }
