@@ -365,7 +365,7 @@ export function listBoard(db: Db, projectId?: number, opts?: { priority?: string
   const all = listIssues(db, { projectId: projectId ?? undefined, ...opts });
   // Done column is excluded by default for agents (low-signal noise); callers
   // that need it (e.g. the web board UI) pass includeDone: true explicitly.
-  const includeDone = opts?.includeDone !== false;
+  const includeDone = opts?.includeDone === true;
   const cols = includeDone ? COLUMNS : COLUMNS.filter((col) => col.status !== "done");
   return {
     projectId: projectId ?? null,

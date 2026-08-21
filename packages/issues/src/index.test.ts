@@ -239,7 +239,7 @@ describe("issues", () => {
     // moving C to another lane lands it at the END of that lane
     const d = createIssue(db, { title: "D" });
     updateIssue(db, c.id, { status: "done" });
-    const done = listBoard(db).columns.find((col) => col.status === "done")!.issues;
+    const done = listBoard(db, undefined, { includeDone: true }).columns.find((col) => col.status === "done")!.issues;
     expect(done.map((i) => i.id)).toEqual([c.id]);
     // moving it back appends to todo after A,B (and D which is at the end)
     updateIssue(db, c.id, { status: "todo" });

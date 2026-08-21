@@ -243,6 +243,17 @@ describe("harness standard cycle (integration)", () => {
     expect(todoIds.slice(0, 3)).toEqual([c.id, a.id, b.id]);
   });
 
+  it("/api/board keeps the done lane for the web UI (includeDone: true)", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const done = await (await req(app, "/api/issues", { body: { title: "Shipped item" } })).json();
+    await (await req(app, `/api/issues/${done.id}`, { method: "PATCH", body: { status: "done" } })).json();
+    const board = await (await req(app, "/api/board")).json();
+    const doneCol = board.columns.find((c: any) => c.status === "done");
+    expect(doneCol).toBeTruthy();
+    expect(doneCol.issues.map((i: any) => i.id)).toContain(done.id);
+  });
+
   it("DELETE /api/issues/:id removes a todo item and refuses non-todo work", async () => {
     const { db } = seedDb();
     const { app } = createApp(db);
