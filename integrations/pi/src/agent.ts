@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -407,14 +407,60 @@ function readTraceHtml(htmlPath: string): string | undefined {
 
 // Heartbeat: keep the session's last_seen fresh while pi waits on a long LLM
 // generation, so the API never mistakes a healthy-but-slow turn for a dead
-// session (no tool calls happen during generation). Cleared on cleanup.
+// session (no tool calls happen during generation). Also stamps the session
+// file's mtime — pi writes it on every LLM turn/tool call, so it is a real
+// "tokens received" signal the API's 30-min no-tokens watchdog relies on.
+function lastSessionActivityAt(): number | undefined {
+  if (!trace.enabled) return undefined;
+  const f = latestSessionFile(trace.sessionsDir, trace.sessionId);
+  if (!f) return undefined;
+  try {
+    return statSync(f).mtimeMs;
+  } catch {
+    return undefined;
+  }
+}
 const heartbeat = setInterval(() => {
-  fetch(BASE + "/api/agent/heartbeat", { method: "POST", headers: { Authorization: "Bearer " + session.token } }).catch(() => {});
+  const lastActivityAt = lastSessionActivityAt();
+  fetch(BASE + "/api/agent/heartbeat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.token },
+    body: JSON.stringify({ lastActivityAt }),
+  }).catch(() => {});
 }, 45_000);
 heartbeat.unref();
 
+// Live session trace: every minute, render the current JSONL to HTML and push
+// it to the API, so a RUNNING session's trace is viewable (board -> session
+// trace) without waiting for the run to end. Serialized (one export at a time)
+// so a slow render never stacks up; skipped when tracing is off.
+let exportingTrace = false;
+const liveTraceInterval = setInterval(() => {
+  if (!trace.enabled || exportingTrace) return;
+  exportingTrace = true;
+  void (async () => {
+    try {
+      const exported = await exportTrace(trace);
+      if (exported) {
+        const html = readTraceHtml(exported);
+        if (html) {
+          await fetch(BASE + "/api/agent/trace", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.token },
+            body: JSON.stringify({ trace: html }),
+          }).catch(() => {});
+        }
+      }
+    } finally {
+      exportingTrace = false;
+    }
+  })();
+}, 60_000);
+liveTraceInterval.unref();
+
 async function cleanup(traceHtml?: string) {
   clearInterval(heartbeat);
+  clearInterval(liveTraceInterval);
   removeSession(sessionFile);
   // End the Collective session and WAIT for it (bounded) so a failed worker
   // cannot leave a zombie 'active' row that blocks the per-identity gate

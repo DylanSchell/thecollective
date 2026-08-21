@@ -82,6 +82,7 @@ export const SCHEMA_SQL = [
     started_at INTEGER NOT NULL,
     ended_at INTEGER,
     last_seen_at INTEGER,
+    last_activity_at INTEGER,
     trace TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS activity (
@@ -151,6 +152,7 @@ export const SCHEMA_SQL = [
  */
 export const MIGRATION_SQL = [
   `ALTER TABLE issues ADD COLUMN labels TEXT NOT NULL DEFAULT '[]'`,
+  `ALTER TABLE sessions ADD COLUMN last_activity_at INTEGER`,
   `ALTER TABLE issues ADD COLUMN due_date INTEGER`,
   `ALTER TABLE issues ADD COLUMN position INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE projects ADD COLUMN deployable INTEGER NOT NULL DEFAULT 0`,

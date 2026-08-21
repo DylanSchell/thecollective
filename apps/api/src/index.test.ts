@@ -133,6 +133,45 @@ describe("harness standard cycle (integration)", () => {
     expect((await endRes.json()).ok).toBe(true);
   });
 
+  it("heartbeat stamps token activity; the live trace endpoint stores the rendered HTML without ending the session", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const s = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+
+    // 1. heartbeat with the session-file mtime (token activity)
+    const hb = await req(app, "/api/agent/heartbeat", { token: s.token, body: { lastActivityAt: 1_700_000_000_000 } });
+    expect(hb.status).toBe(200);
+    const row = db.get<{ last_activity_at: number | null }>("SELECT last_activity_at FROM sessions WHERE token = ?", s.token)!;
+    expect(row.last_activity_at).toBe(1_700_000_000_000);
+
+    // 2. live trace: stored, session stays ACTIVE, trace queryable
+    const live = await req(app, "/api/agent/trace", { token: s.token, body: { trace: "<html>live</html>" } });
+    expect(live.status).toBe(200);
+    const still = db.get<{ status: string; trace: string | null }>("SELECT status, trace FROM sessions WHERE token = ?", s.token)!;
+    expect(still.status).toBe("active"); // not ended by the trace push
+    expect(still.trace).toContain("live");
+    const t = await (await req(app, "/api/sessions/" + db.get<{ id: number }>("SELECT id FROM sessions WHERE token = ?", s.token)!.id + "/trace")).json();
+    expect(t.trace).toContain("live");
+    expect(t.status).toBe("active");
+  });
+
+  it("dispatch pending flags stalled identities (live session, no token activity beyond the stall window)", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db, { workerStallMs: 30 * 60 * 1000 });
+    const s = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    const now = Date.now();
+    // fresh token activity -> NOT stalled
+    db.run("UPDATE sessions SET last_activity_at = ? WHERE token = ?", now, s.token);
+    let pending = await (await req(app, "/api/dispatch/pending")).json();
+    const devon = (pending.pending ?? pending).find((r: any) => r.identity === "devon@thecollective.com");
+    expect(devon.stalled).toBe(false);
+    // token activity older than the stall window -> stalled
+    db.run("UPDATE sessions SET last_activity_at = ? WHERE token = ?", now - 31 * 60 * 1000, s.token);
+    pending = await (await req(app, "/api/dispatch/pending")).json();
+    const devon2 = (pending.pending ?? pending).find((r: any) => r.identity === "devon@thecollective.com");
+    expect(devon2.stalled).toBe(true);
+  });
+
   it("issues support filters, labels, and due dates over HTTP", async () => {
     const { db, devon } = seedDb();
     const { app } = createApp(db);
