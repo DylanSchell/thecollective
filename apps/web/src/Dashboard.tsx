@@ -5,7 +5,7 @@ import { api, type DashboardDto } from "./api.js";
 const fmt = (t: number) => new Date(t).toLocaleString();
 
 interface AgentRow { id: number; name: string; email: string | null; role: string; kind: string; }
-interface SessionRow { id: number; identity: string; role: string; status: string; started_at: number; ended_at: number | null; }
+interface SessionRow { id: number; identity: string; role: string; status: string; started_at: number; ended_at: number | null; has_trace: boolean; }
 
 export function Dashboard() {
   const [d, setD] = useState<DashboardDto | null>(null);
@@ -13,6 +13,19 @@ export function Dashboard() {
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [ideas, setIdeas] = useState<IdeaDto[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
+  const [traceSession, setTraceSession] = useState<SessionRow | null>(null);
+  const [traceHtml, setTraceHtml] = useState<string | null>(null);
+  const [traceLoading, setTraceLoading] = useState(false);
+  const [traceError, setTraceError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!traceSession) { setTraceHtml(null); setTraceError(null); return; }
+    setTraceLoading(true);
+    setTraceError(null);
+    api.sessionTrace(traceSession.id)
+      .then((t) => { setTraceHtml(t.trace); if (!t.trace) setTraceError("No trace recorded for this session."); })
+      .catch((e) => setTraceError("Could not load trace: " + (e?.message ?? e)))
+      .finally(() => setTraceLoading(false));
+  }, [traceSession]);
   useEffect(() => {
     const load = () => {
       api.dashboard().then(setD).catch(console.error);
@@ -144,16 +157,46 @@ export function Dashboard() {
         {panel("Sessions (audit)", <>
           {sessions.length === 0 && <p style={{ color: "#888" }}>No sessions yet.</p>}
           <ul style={{ listStyle: "none", padding: 0, marginTop: 0 }}>
-            {sessions.map((s) => (
-              <li key={s.id} style={{ padding: "6px 0", borderBottom: "1px solid #eee", fontSize: 12 }}>
-                <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 8, background: s.status === "active" ? "#22c55e" : "#d1d5db", marginRight: 6 }} />
-                <strong>{s.identity}</strong> ({s.role})
-                <div style={{ color: "#aaa" }}>{fmt(s.started_at)}{s.ended_at ? " → " + fmt(s.ended_at) : " · active"}</div>
-              </li>
-            ))}
+            {sessions.map((s) => {
+              const completed = s.status === "ended";
+              const linkable = completed && s.has_trace;
+              return (
+                <li key={s.id} style={{ padding: "6px 0", borderBottom: "1px solid #eee", fontSize: 12 }}>
+                  <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 8, background: s.status === "active" ? "#22c55e" : "#d1d5db", marginRight: 6 }} />
+                  <strong>{s.identity}</strong> ({s.role})
+                  <div style={{ color: "#aaa" }}>{fmt(s.started_at)}{s.ended_at ? " → " + fmt(s.ended_at) : " · active"}</div>
+                  {linkable && (
+                    <button
+                      onClick={() => setTraceSession(s)}
+                      style={{ marginTop: 4, fontSize: 11, color: "#4f46e5", background: "none", border: "1px solid #c7d2fe", borderRadius: 6, padding: "2px 8px", cursor: "pointer" }}
+                    >View trace</button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </>)}
       </div>
+      {traceSession && (
+        <div onClick={() => setTraceSession(null)} style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: 24 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ background: "#fff", borderRadius: 12, maxWidth: 860, width: "100%", maxHeight: "86vh", display: "flex", flexDirection: "column", boxShadow: "0 20px 50px rgba(0,0,0,.3)" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "14px 18px", borderBottom: "1px solid #eee" }}>
+              <div>
+                <strong style={{ fontSize: 14 }}>Session trace</strong>
+                <div style={{ fontSize: 12, color: "#666" }}>{traceSession.identity} ({traceSession.role}) · id #{traceSession.id}{traceSession.ended_at ? " · completed " + fmt(traceSession.ended_at) : ""}</div>
+              </div>
+              <button onClick={() => setTraceSession(null)} style={{ background: "#f1f5f9", border: "none", borderRadius: 8, padding: "4px 10px", cursor: "pointer", fontSize: 13 }}>✕ Close</button>
+            </div>
+            <div style={{ padding: "8px 18px 18px", overflowY: "auto" }}>
+              {traceLoading && <p style={{ color: "#888", fontSize: 13 }}>Loading trace…</p>}
+              {!traceLoading && traceError && !traceHtml && <p style={{ color: "#b45309", fontSize: 13 }}>{traceError}</p>}
+              {!traceLoading && traceHtml && (
+                <iframe title="Session trace" srcDoc={traceHtml} style={{ width: "100%", height: "62vh", border: "1px solid #e5e7eb", borderRadius: 8, background: "#fff" }} />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
