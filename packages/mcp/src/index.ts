@@ -154,11 +154,18 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "list_board",
-    description: "List the project board (issues grouped by status).",
-    inputSchema: { type: "object", properties: { projectId: { type: "number", description: "Scope the board to one project (optional)" } }, additionalProperties: false },
+    description: "List the project board (issues grouped by status). Done items are excluded by default; pass include_done: true to include the done column.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { type: "number", description: "Scope the board to one project (optional)" },
+        include_done: { type: "boolean", description: "Include the done column (default false)" },
+      },
+      additionalProperties: false,
+    },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "projects.list");
-      return text(issues.listBoard(ctx.db, args.projectId ? Number(args.projectId) : undefined));
+      return text(issues.listBoard(ctx.db, args.projectId ? Number(args.projectId) : undefined, { includeDone: args.include_done === true }));
     },
   },
   {

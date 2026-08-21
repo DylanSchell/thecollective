@@ -210,6 +210,22 @@ describe("issues", () => {
     expect(titles).toEqual(["H1", "H2"]);
   });
 
+  it("listBoard excludes the done column with includeDone:false and includes it with includeDone:true", () => {
+    const db = seed();
+    const open = createIssue(db, { title: "Open" });
+    const done = createIssue(db, { title: "Shipped" });
+    updateIssue(db, done.id, { status: "done" });
+    // includeDone: false -> done column absent entirely, non-done columns intact
+    const board = listBoard(db, undefined, { includeDone: false });
+    expect(board.columns.map((c) => c.status)).not.toContain("done");
+    expect(board.columns.flatMap((c) => c.issues.map((i) => i.id))).toContain(open.id);
+    expect(board.columns.flatMap((c) => c.issues.map((i) => i.id))).not.toContain(done.id);
+    // includeDone: true -> full board including done
+    const full = listBoard(db, undefined, { includeDone: true });
+    expect(full.columns.map((c) => c.status)).toContain("done");
+    expect(full.columns.find((c) => c.status === "done")!.issues.map((i) => i.id)).toEqual([done.id]);
+  });
+
   it("reorderIssues persists lane order; create/status-change land at lane end", () => {
     const db = seed();
     const a = createIssue(db, { title: "A" });
