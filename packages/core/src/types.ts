@@ -58,6 +58,9 @@ export interface ReleaseReadiness {
 export interface SessionRow {
   id: number; identity: string; role: string; status: "active" | "ended";
   started_at: number; ended_at: number | null;
+  last_seen_at?: number | null;
+  /** Whether the session has a recorded pi trace available for rendering. */
+  has_trace: boolean;
 }
 export interface Activity {
   id: number; actor_id: number; actor_email: string | null; actor_role: string;

@@ -241,6 +241,44 @@ describe("harness standard cycle (integration)", () => {
     expect(third.status).toBe(200);
   });
 
+  it("sessions store + serve a pi trace on completion (trace read API + no-trace state)", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db, { git: null });
+
+    // connect a session and end it WITHOUT a trace -> no-trace state, no link
+    const noTraceSession = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    await req(app, "/api/agent/session/end", { method: "POST", token: noTraceSession.token });
+    const endedRow = db.get<{ id: number }>("SELECT id FROM sessions WHERE token=?", noTraceSession.token)!;
+    const noTrace = await (await req(app, `/api/sessions/${endedRow.id}/trace`)).json();
+    expect(noTrace.hasTrace).toBe(false);
+    expect(noTrace.trace).toBeNull();
+
+    // sessions list exposes has_trace=false (no link rendered) and never leaks the trace body
+    const list = await (await req(app, "/api/sessions")).json();
+    const listed = list.find((s: any) => s.id === endedRow.id);
+    expect(listed.has_trace).toBe(false);
+    expect(listed.trace).toBeUndefined();
+
+    // connect again and end WITH a rendered trace -> stored + served
+    const traced = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    const traceHtml = "<html><body><h1>trace</h1></body></html>";
+    await req(app, "/api/agent/session/end", { method: "POST", token: traced.token, body: { trace: traceHtml } });
+    const tracedRow = db.get<{ id: number }>("SELECT id FROM sessions WHERE token=?", traced.token)!;
+    const traceRes = await (await req(app, `/api/sessions/${tracedRow.id}/trace`)).json();
+    expect(traceRes.hasTrace).toBe(true);
+    expect(traceRes.trace).toBe(traceHtml);
+    expect(traceRes.sessionId).toBe(tracedRow.id);
+
+    const list2 = await (await req(app, "/api/sessions")).json();
+    const listed2 = list2.find((s: any) => s.id === tracedRow.id);
+    expect(listed2.has_trace).toBe(true);
+    expect(listed2.trace).toBeUndefined();
+
+    // unknown session id -> 404
+    const missing = await req(app, "/api/sessions/999999/trace");
+    expect(missing.status).toBe(404);
+  });
+
   it("per-endpoint cap: two personas share an endpoint up to its cap, the third is 409'd", async () => {
     const db = openDb(":memory:");
     for (const sql of SCHEMA_SQL) db.run(sql);

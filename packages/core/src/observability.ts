@@ -19,7 +19,8 @@ export function startSession(db: Db, s: { identity: string; role: string; token:
     "INSERT INTO sessions (identity, role, token, status, started_at, last_seen_at) VALUES (?,?,?,'active',?,?)",
     s.identity, s.role, s.token, now(), now(),
   );
-  return db.get<SessionRow>("SELECT * FROM sessions WHERE id = ?", r.lastInsertRowid)!;
+  const row = db.get<SessionRow & { last_seen_at: number | null }>("SELECT * FROM sessions WHERE id = ?", r.lastInsertRowid)!;
+  return { ...row, has_trace: false };
 }
 
 /** Refresh a session's persisted last-seen (heartbeats + any authenticated call). */
@@ -46,12 +47,30 @@ export function expireStaleSessions(db: Db, ttlMs: number, now: number = Date.no
 }
 
 export function listSessions(db: Db, limit = 30, activeOnly = false): SessionRow[] {
-  return db.query<SessionRow>(
+  // Deliberately select explicit columns (not SELECT *) so the full trace body
+  // and the auth token are never shipped in the list payload — only a boolean
+  // flag telling the UI which completed sessions have a renderable trace.
+  const cols =
+    "SELECT id, identity, role, status, started_at, ended_at, last_seen_at, " +
+    "(trace IS NOT NULL AND trace != '') AS has_trace FROM sessions";
+  return (db.query<SessionRow & { has_trace: number | boolean }>(
     activeOnly
-      ? "SELECT * FROM sessions WHERE status='active' ORDER BY started_at DESC LIMIT ?"
-      : "SELECT * FROM sessions ORDER BY started_at DESC LIMIT ?",
+      ? cols + " WHERE status='active' ORDER BY started_at DESC LIMIT ?"
+      : cols + " ORDER BY started_at DESC LIMIT ?",
     limit,
-  );
+  ) as unknown as SessionRow[]).map((s) => ({ ...s, has_trace: Boolean(s.has_trace) }));
+}
+
+/** Store (or clear) the recorded pi trace body for a session. */
+export function setSessionTrace(db: Db, token: string, trace: string | null): void {
+  db.run("UPDATE sessions SET trace = ? WHERE token = ?", trace, token);
+}
+
+/** Read the recorded trace body for a session id (or null when none exists). */
+export function getSessionTrace(db: Db, id: number): string | null {
+  const row = db.get<{ trace: string | null }>("SELECT trace FROM sessions WHERE id = ?", id);
+  const t = row?.trace;
+  return t && t.length > 0 ? t : null;
 }
 
 export interface UserRow { id: number; name: string; email: string | null; role: string; kind: string; }

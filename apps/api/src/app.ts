@@ -14,7 +14,7 @@ import * as releases from "@collective/releases";
 import { gitHostFromEnv } from "@collective/gitproviders";
 import { gitOpsFromEnv, type GitWorkspace } from "@collective/gitops";
 import { roleSystemPrompt } from "@collective/agentkit";
-import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, endSessionsForIdentity } from "@collective/core";
+import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, endSessionsForIdentity, setSessionTrace, getSessionTrace } from "@collective/core";
 import { AGENT_USERS } from "./agent-users.js";
 
 /** Roles driven by the scheduler tick, not the dispatcher. */
@@ -748,10 +748,20 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     return c.json(row ? { id: row.id, title: row.title, description: row.description, status: row.status, priority: row.priority, project: row.project, prNumber: row.pr_number, ciError: row.ci_error } : { error: "not found" }, row ? 200 : 404);
   });
 
-  app.post("/api/agent/session/end", (c) => {
+  app.post("/api/agent/session/end", async (c) => {
     const auth = c.req.header("Authorization");
     const token = auth?.replace(/^Bearer\s+/i, "");
     if (token) {
+      // The pi bridge attaches the rendered trace HTML for the run on shutdown
+      // so a completed session's trace is queryable server-side.
+      try {
+        const body = (await c.req.json()) as { trace?: string | null };
+        if (body && typeof body.trace === "string" && body.trace.length > 0) {
+          setSessionTrace(db, token, body.trace);
+        }
+      } catch {
+        // non-JSON or empty body (e.g. curl) — nothing to store
+      }
       const sess = SESSIONS.get(token) ?? sessionFromDb(token);
       SESSIONS.delete(token);
       endSessionByToken(db, token);
@@ -1159,6 +1169,26 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.get("/api/agents", (c) => c.json(listUsers(db)));
   app.get("/api/activity", (c) => c.json(listActivity(db, Number(c.req.query("limit") ?? 50))));
   app.get("/api/sessions", (c) => c.json(listSessions(db, Number(c.req.query("limit") ?? 30), c.req.query("active") === "1")));
+  // Read a completed session's recorded pi trace for rendering in the dashboard's
+  // session audit section. Returns the trace HTML (or a clean no-trace state).
+  app.get("/api/sessions/:id/trace", (c) => {
+    const id = Number(c.req.param("id"));
+    const row = db.get<{ identity: string; role: string; status: string; started_at: number; ended_at: number | null }>(
+      "SELECT identity, role, status, started_at, ended_at FROM sessions WHERE id = ?", id,
+    );
+    if (!row) return c.json({ error: "session not found" }, 404);
+    const trace = getSessionTrace(db, id);
+    return c.json({
+      sessionId: id,
+      identity: row.identity,
+      role: row.role,
+      status: row.status,
+      startedAt: row.started_at,
+      endedAt: row.ended_at,
+      hasTrace: trace !== null,
+      trace,
+    });
+  });
   app.get("/api/dashboard", (c) => {
     const counts = getCounts(db);
     const activeSessions = listSessions(db, 30, true);
