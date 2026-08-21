@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GitWorkspace, resolveRepoRoot } from "./index.js";
+import { GitWorkspace, gitOpsFromEnv, gitOpsFromTokensFile, resolveRepoRoot } from "./index.js";
 import type { GitHostProvider } from "@collective/gitproviders";
 
 function fakeProvider(): GitHostProvider {
@@ -59,5 +59,55 @@ describe("GitWorkspace", () => {
     const out = await ws.closeStrayPrs({ owner: "dylan", repo: "thecollective" });
     expect(closed).toEqual([196, 197]);
     expect(out).toEqual([196, 197]);
+  });
+});
+
+describe("git host resolution resilience (issue #109: .env is gitignored, so the runner's workspace-compose apply leaves GIT_HOST_TOKEN empty)", () => {
+  const env = {
+    GIT_HOST_KIND: "forgejo",
+    GIT_HOST_BASE_URL: "http://forgejo.schell.io:3001",
+    GIT_HOST_DEFAULT_OWNER: "thecollective",
+    GIT_HOST_TOKEN: "",
+    COLLECTIVE_REPO_DIR: "/tmp/collective-gitops-test",
+  };
+
+  it("gitOpsFromEnv returns null when GIT_HOST_TOKEN is empty (the regression)", () => {
+    expect(gitOpsFromEnv(env as any)).toBeNull();
+  });
+
+  it("gitOpsFromTokensFile builds a workspace from the mounted per-identity tokens file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gitops-tokens-"));
+    try {
+      const file = join(dir, "tokens.json");
+      writeFileSync(file, JSON.stringify({ devon: "d", archi: "a", devopsbot: "9c78..." }));
+      const ws = gitOpsFromTokensFile(file, env as any, "devopsbot");
+      expect(ws).not.toBeNull();
+      expect(ws!.kind).toBe("forgejo");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("gitOpsFromTokensFile returns null without GIT_HOST_KIND (mirrors gitOpsFromEnv)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gitops-tokens-"));
+    try {
+      const file = join(dir, "tokens.json");
+      writeFileSync(file, JSON.stringify({ devopsbot: "t" }));
+      expect(gitOpsFromTokensFile(file, { ...env, GIT_HOST_KIND: "" } as any)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("gitOpsFromTokensFile returns null for a missing file or an unknown identity", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gitops-tokens-"));
+    try {
+      const file = join(dir, "tokens.json");
+      writeFileSync(file, JSON.stringify({ devopsbot: "t" }));
+      expect(gitOpsFromTokensFile(join(dir, "nope.json"), env as any)).toBeNull();
+      expect(gitOpsFromTokensFile(file, env as any, "ghost")).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

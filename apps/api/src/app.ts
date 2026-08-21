@@ -12,7 +12,7 @@ import { TOOLS, callTool, maybeMergeApprovedReview, type ToolCtx } from "@collec
 import * as issues from "@collective/issues";
 import * as releases from "@collective/releases";
 import { gitHostFromEnv } from "@collective/gitproviders";
-import { gitOpsFromEnv, type GitWorkspace } from "@collective/gitops";
+import { gitOpsFromEnv, gitOpsFromTokensFile, type GitWorkspace } from "@collective/gitops";
 import { roleSystemPrompt } from "@collective/agentkit";
 import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, setSessionActivity, endSessionsForIdentity, setSessionTrace, getSessionTrace } from "@collective/core";
 import { AGENT_USERS } from "./agent-users.js";
@@ -35,7 +35,7 @@ import { readFile } from "node:fs/promises";
 import { join, normalize, extname } from "node:path";
 export interface CollectiveApp { app: Hono; injectWebSocket: (server: HttpServer | Http2Server | Http2SecureServer) => void; }
 export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: string | null; sessionTtlMs?: number; maxActivePerEndpoint?: number; maxAgentIdleMs?: number; workerStallMs?: number } = {}): CollectiveApp {
-  const gitWorkspace = opts.git !== undefined ? opts.git : gitOpsFromEnv();
+  const gitWorkspace = opts.git !== undefined ? opts.git : (gitOpsFromEnv() ?? gitOpsFromTokensFile(process.env.FORGEJO_TOKENS_FILE));
   const webDist = opts.webDist !== undefined ? opts.webDist : (process.env.WEB_DIST || null);
   const sessionTtlMs = opts.sessionTtlMs !== undefined ? opts.sessionTtlMs : Number(process.env.SESSION_TTL_MS || 24 * 3600 * 1000);
   // Concurrency model (Spec 05): ONE agent = ONE individual = one active
