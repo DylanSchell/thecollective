@@ -142,6 +142,16 @@ export const SCHEMA_SQL = [
     last_seen_at INTEGER NOT NULL,
     escalated INTEGER NOT NULL DEFAULT 0
   )`,
+  // Per-reader, per-channel read cursor. list_messages is unread-first by
+  // default ("messages I have not seen yet") — this stores the newest timestamp
+  // a given user has already seen in a channel, so repeat reads are incremental
+  // instead of re-dumping the whole history into context.
+  `CREATE TABLE IF NOT EXISTS channel_reads (
+    user_id INTEGER NOT NULL,
+    channel_id INTEGER NOT NULL,
+    last_read_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, channel_id)
+  )`,
 ];
 
 /**
@@ -199,5 +209,13 @@ export const MIGRATION_SQL = [
     first_seen_at INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL,
     escalated INTEGER NOT NULL DEFAULT 0
+  )`,
+  // Backfill the channel_reads read-cursor table for databases created before it
+  // existed (SCHEMA_SQL already covers fresh DBs; this is idempotent too).
+  `CREATE TABLE IF NOT EXISTS channel_reads (
+    user_id INTEGER NOT NULL,
+    channel_id INTEGER NOT NULL,
+    last_read_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, channel_id)
   )`,
 ];
