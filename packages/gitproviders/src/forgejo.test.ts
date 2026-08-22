@@ -107,3 +107,14 @@ describe("ForgejoProvider PR methods", () => {
     expect(out.approvedBy).toEqual(["archi"]);
   });
 });
+describe("ForgejoProvider.pushUrl", () => {
+  it("embeds the token as the basic-auth username (token-as-username works on Forgejo) and keeps the host path", () => {
+    const p = new ForgejoProvider({ kind: "forgejo", token: "tok123", baseUrl: "http://forgejo.schell.io:3001" });
+    expect(p.pushUrl("thecollective", "aipedia")).toBe("http://tok123@forgejo.schell.io:3001/thecollective/aipedia.git");
+  });
+
+  it("encodes token characters that would break a URL", () => {
+    const p = new ForgejoProvider({ kind: "forgejo", token: "a/b@c", baseUrl: "https://g" });
+    expect(p.pushUrl("o", "r")).toBe("https://a%2Fb%40c@g/o/r.git");
+  });
+});

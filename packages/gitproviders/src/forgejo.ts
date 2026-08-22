@@ -40,6 +40,16 @@ export class ForgejoProvider implements GitHostProvider {
     };
   }
 
+  /**
+   * Authenticated push URL (token as username — accepted by Forgejo/Gitea over
+   * HTTP). Forgejo accepts the token alone as the basic-auth username with an
+   * empty password, so no token-owner lookup is needed; the token is the secret
+   * either way and is only used by the deterministic repo seed.
+   */
+  pushUrl(owner: string, repo: string): string {
+    return this.base.replace("://", "://" + encodeURIComponent(this.cfg.token) + "@") + "/" + owner + "/" + repo + ".git";
+  }
+
   async listRepos(opts?: { owner?: string }): Promise<GitRepo[]> {
     const owner = opts?.owner ?? this.owner();
     const data = await request(`${this.base}/api/v1/repos/search?q=&uid=0`, this.cfg.token);

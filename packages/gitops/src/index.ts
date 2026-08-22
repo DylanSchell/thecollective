@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { createGitHostProvider, type GitHostProvider, type PullRequest } from "@collective/gitproviders";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createGitHostProvider, type GitHostProvider, type PullRequest, type GitRepo } from "@collective/gitproviders";
 
 /**
  * gitops: run local git operations against a working tree and turn them into
@@ -62,6 +64,50 @@ export interface PrStatusInput {
   prNumber: number;
 }
 
+/**
+ * Build the seed README for a freshly provisioned repo: the project's display
+ * name as the H1 and the initial project description underneath. Pure, so it
+ * can be unit tested.
+ */
+export function buildSeedReadme(title: string, description?: string): string {
+  const desc = description?.trim();
+  return desc ? `# ${title.trim()}\n\n${desc}\n` : `# ${title.trim()}\n`;
+}
+
+/**
+ * Deterministic repo seed (no LLM): give a newly created EMPTY repo a `main`
+ * branch with an initial commit containing a README.md (project name + initial
+ * description). Without this, a fresh repo has no base branch at all — the
+ * PR discipline forbids agents pushing to main, so the first dev agent cannot
+ * open a PR against a non-existent main (observed on the AIPedia seed: the dev
+ * committed on a feature branch but could not establish the base branch).
+ *
+ * Runs in its own throwaway temp dir (never the agent workspace), so the
+ * workspace's pre-push hook (which blocks refs/heads/main) does not apply —
+ * this is deterministic infrastructure, the same class as the deploy-runner.
+ * Uses the provider's authenticated push URL (token embedded).
+ */
+export function seedEmptyRepo(
+  repo: Pick<GitRepo, "owner" | "name">,
+  pushUrl: string,
+  opts: { title: string; description?: string; author?: { name: string; email: string } },
+): void {
+  const dir = mkdtempSync(join(tmpdir(), "collective-seed-"));
+  const author = opts.author ?? { name: "The Collective", email: "thecollective@thecollective.local" };
+  try {
+    const run = (args: string[], cwd = dir) =>
+      execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+    run(["init", "-q"]);
+    run(["checkout", "-q", "-b", "main"]);
+    writeFileSync(join(dir, "README.md"), buildSeedReadme(opts.title, opts.description));
+    run(["add", "README.md"]);
+    run(["-c", "user.name=" + author.name, "-c", "user.email=" + author.email, "commit", "-q", "-m", "chore: seed repository with initial project README"]);
+    run(["remote", "add", "origin", pushUrl]);
+    run(["push", "-q", "-u", "origin", "main"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 /** A git working directory plus the remote host used to open PRs. */
 export class GitWorkspace {
   constructor(
@@ -267,13 +313,21 @@ export class GitWorkspace {
   }
 
   /** Provision a new repository on the git host (manager: project setup). */
-  async createRepo(input: { name: string; description?: string; private?: boolean; owner?: string }): Promise<import("@collective/gitproviders").GitRepo> {
-    return this.provider.createRepo({
+  async createRepo(input: { name: string; description?: string; private?: boolean; owner?: string; readme?: { title?: string; description?: string } }): Promise<GitRepo> {
+    const repo = await this.provider.createRepo({
       name: input.name,
       description: input.description,
       private: input.private ?? false,
       owner: input.owner,
     });
+    // Deterministic seed: a freshly provisioned repo must have a main branch with
+    // the initial README (project name + description) BEFORE any agent touches it
+    // — otherwise the first dev cannot open a PR against a non-existent main.
+    seedEmptyRepo(repo, this.provider.pushUrl(repo.owner, repo.name), {
+      title: input.readme?.title ?? input.name,
+      description: input.readme?.description ?? input.description,
+    });
+    return repo;
   }
 }
 
