@@ -59,9 +59,9 @@ export function Dashboard() {
   if (!d) return <div style={{ padding: 24 }}>Loading dashboard…</div>;
   const c = d.counts;
   const card = (label: string, value: number) => (
-    <div style={{ flex: 1, minWidth: 120, background: "#fafafa", border: "1px solid #eee", borderRadius: 8, padding: 12 }}>
+    <div style={{ flex: 1, minWidth: 120, background: "var(--bg-subtle)", border: "1px solid var(--border-soft)", borderRadius: 8, padding: 12 }}>
       <div style={{ fontSize: 26, fontWeight: 700 }}>{value}</div>
-      <div style={{ fontSize: 12, color: "#888" }}>{label}</div>
+      <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{label}</div>
     </div>
   );
   const activeIdentities = new Set(d.activeSessions.map((s) => s.identity));
@@ -90,23 +90,23 @@ export function Dashboard() {
         {card("Messages (24h)", c.messagesToday)}
       </div>
       {d.liveWork.length > 0 && (
-        <div style={{ marginBottom: 20, border: "1px solid #e5e7eb", borderRadius: 10, padding: "12px 16px", background: "#fbfdff" }}>
+        <div style={{ marginBottom: 20, border: "1px solid var(--border)", borderRadius: 10, padding: "12px 16px", background: "var(--bg-sunken)" }}>
           <h3 style={{ marginTop: 0, marginBottom: 10, display: "flex", alignItems: "center", gap: 8 }}>
             <span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 10, background: "#22c55e", animation: "livepulse 1.5s infinite" }} />
             Active work now
           </h3>
           {d.liveWork.map((w) => (
-            <div key={w.identity} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderBottom: "1px solid #f0f0f0" }}>
+            <div key={w.identity} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderBottom: "1px solid var(--border-soft)" }}>
               <span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 10, background: liveColor(w.idle), flexShrink: 0 }} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 13 }}>
-                  <strong>{w.identity.split("@")[0]}</strong> <span style={{ color: "#888" }}>({w.role})</span>
+                  <strong>{w.identity.split("@")[0]}</strong> <span style={{ color: "var(--text-muted)" }}>({w.role})</span>
                   {w.idle && <span style={{ marginLeft: 8, fontSize: 11, color: "#b45309", fontWeight: 600 }}>idle {ago(w.secondsSinceActivity)}</span>}
                   {!w.idle && w.lastAction && (
                     <span style={{ marginLeft: 8, fontSize: 11, color: "#16a34a", fontWeight: 600 }}>working · {ago(w.secondsSinceActivity)}</span>
                   )}
                 </div>
-                <div style={{ fontSize: 12, color: "#555", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                <div style={{ fontSize: 12, color: "var(--text-secondary)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                   {w.lastAction ? <><code style={{ color: "#4f46e5" }}>{w.lastAction}</code> {summaryOf(w.lastSummary)}</> : "connected, no tool action yet"}
                 </div>
               </div>
@@ -121,9 +121,9 @@ export function Dashboard() {
             {agents.map((a) => {
               const live = activeIdentities.has(a.email ?? a.name);
               return (
-                <li key={a.id} style={{ padding: "6px 0", borderBottom: "1px solid #eee", fontSize: 13 }}>
+                <li key={a.id} style={{ padding: "6px 0", borderBottom: "1px solid var(--border-soft)", fontSize: 13 }}>
                   <span style={{ display: "inline-block", width: 9, height: 9, borderRadius: 9, background: live ? "#22c55e" : "#d1d5db", marginRight: 8 }} />
-                  <strong>{a.name}</strong> <span style={{ color: "#888" }}>({a.role}{a.kind === "human" ? ", human" : ""})</span>
+                  <strong>{a.name}</strong> <span style={{ color: "var(--text-muted)" }}>({a.role}{a.kind === "human" ? ", human" : ""})</span>
                   {live && <span style={{ marginLeft: 8, fontSize: 11, color: "#16a34a", fontWeight: 600 }}>online</span>}
                 </li>
               );
@@ -137,51 +137,51 @@ export function Dashboard() {
           </ul>
         </>)}
         {panel("Projects", <>
-          {projects.length === 0 && <p style={{ color: "#888" }}>None yet.</p>}
+          {projects.length === 0 && <p style={{ color: "var(--text-muted)" }}>None yet.</p>}
           <ul style={{ listStyle: "none", padding: 0, marginTop: 0 }}>
             {projects.map((p) => (
-              <li key={p.id} style={{ padding: "6px 0", borderBottom: "1px solid #eee", fontSize: 13 }}>
-                <strong>{p.name}</strong> <span style={{ color: "#888" }}>[{p.status}]</span>
+              <li key={p.id} style={{ padding: "6px 0", borderBottom: "1px solid var(--border-soft)", fontSize: 13 }}>
+                <strong>{p.name}</strong> <span style={{ color: "var(--text-muted)" }}>[{p.status}]</span>
                 {p.repo_url && <div><a href={p.repo_url} target="_blank" rel="noreferrer" style={{ color: "#4f46e5", fontSize: 12 }}>{p.git_repo} ↗</a></div>}
               </li>
             ))}
           </ul>
           <h4 style={{ marginBottom: 4, fontSize: 13 }}>Ideas</h4>
           <ul style={{ listStyle: "none", padding: 0, marginTop: 0 }}>
-            {ideas.map((i) => <li key={i.id} style={{ padding: "3px 0", fontSize: 13 }}>{i.title} <span style={{ color: "#888" }}>[{i.status}]</span></li>)}
+            {ideas.map((i) => <li key={i.id} style={{ padding: "3px 0", fontSize: 13 }}>{i.title} <span style={{ color: "var(--text-muted)" }}>[{i.status}]</span></li>)}
           </ul>
         </>)}
         {panel("Recent activity", <>
-          {d.recentActivity.length === 0 && <p style={{ color: "#888" }}>No agent activity yet.</p>}
+          {d.recentActivity.length === 0 && <p style={{ color: "var(--text-muted)" }}>No agent activity yet.</p>}
           <ul style={{ listStyle: "none", padding: 0, marginTop: 0 }}>
             {d.recentActivity.map((a) => (
-              <li key={a.id} style={{ padding: "6px 0", borderBottom: "1px solid #eee", fontSize: 13 }}>
-                <strong>{a.actor_email ?? "user #" + a.actor_id}</strong> <span style={{ color: "#888" }}>({a.actor_role})</span>
+              <li key={a.id} style={{ padding: "6px 0", borderBottom: "1px solid var(--border-soft)", fontSize: 13 }}>
+                <strong>{a.actor_email ?? "user #" + a.actor_id}</strong> <span style={{ color: "var(--text-muted)" }}>({a.actor_role})</span>
                 <div>{a.summary}</div>
-                <div style={{ color: "#aaa", fontSize: 11 }}>{fmt(a.created_at)}</div>
+                <div style={{ color: "var(--text-faint)", fontSize: 11 }}>{fmt(a.created_at)}</div>
               </li>
             ))}
           </ul>
         </>)}
         {panel("Recent messages", <>
           {d.recentMessages.map((m) => (
-            <div key={m.id} style={{ padding: "6px 0", borderBottom: "1px solid #eee", fontSize: 13 }}>
-              <strong>{m.author}</strong> in <span style={{ color: "#555" }}>#{m.channel}</span>
+            <div key={m.id} style={{ padding: "6px 0", borderBottom: "1px solid var(--border-soft)", fontSize: 13 }}>
+              <strong>{m.author}</strong> in <span style={{ color: "var(--text-secondary)" }}>#{m.channel}</span>
               <div style={{ whiteSpace: "pre-wrap" }}>{m.body.slice(0, 200)}{m.body.length > 200 ? "…" : ""}</div>
-              <div style={{ color: "#aaa", fontSize: 11 }}>{fmt(m.created_at)}</div>
+              <div style={{ color: "var(--text-faint)", fontSize: 11 }}>{fmt(m.created_at)}</div>
             </div>
           ))}
         </>)}
         {panel("Sessions (audit)", <>
-          {sessions.length === 0 && <p style={{ color: "#888" }}>No sessions yet.</p>}
+          {sessions.length === 0 && <p style={{ color: "var(--text-muted)" }}>No sessions yet.</p>}
           <ul style={{ listStyle: "none", padding: 0, marginTop: 0 }}>
             {sessions.map((s) => {
               const linkable = s.has_trace;
               return (
-                <li key={s.id} style={{ padding: "6px 0", borderBottom: "1px solid #eee", fontSize: 12 }}>
+                <li key={s.id} style={{ padding: "6px 0", borderBottom: "1px solid var(--border-soft)", fontSize: 12 }}>
                   <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 8, background: s.status === "active" ? "#22c55e" : "#d1d5db", marginRight: 6 }} />
                   <strong>{s.identity}</strong> ({s.role})
-                  <div style={{ color: "#aaa" }}>{fmt(s.started_at)}{s.ended_at ? " → " + fmt(s.ended_at) : " · active"}</div>
+                  <div style={{ color: "var(--text-faint)" }}>{fmt(s.started_at)}{s.ended_at ? " → " + fmt(s.ended_at) : " · active"}</div>
                   {linkable && (
                     <button
                       onClick={() => setTraceSession(s)}
@@ -196,19 +196,19 @@ export function Dashboard() {
       </div>
       {traceSession && (
         <div onClick={() => setTraceSession(null)} style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: 24 }}>
-          <div onClick={(e) => e.stopPropagation()} style={{ background: "#fff", borderRadius: 12, maxWidth: 860, width: "100%", maxHeight: "86vh", display: "flex", flexDirection: "column", boxShadow: "0 20px 50px rgba(0,0,0,.3)" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "14px 18px", borderBottom: "1px solid #eee" }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ background: "var(--bg-elevated)", borderRadius: 12, maxWidth: 860, width: "100%", maxHeight: "86vh", display: "flex", flexDirection: "column", boxShadow: "0 20px 50px rgba(0,0,0,.3)" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "14px 18px", borderBottom: "1px solid var(--border-soft)" }}>
               <div>
                 <strong style={{ fontSize: 14 }}>Session trace</strong>
-                <div style={{ fontSize: 12, color: "#666" }}>{traceSession.identity} ({traceSession.role}) · id #{traceSession.id}{traceSession.ended_at ? " · completed " + fmt(traceSession.ended_at) : ""}</div>
+                <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>{traceSession.identity} ({traceSession.role}) · id #{traceSession.id}{traceSession.ended_at ? " · completed " + fmt(traceSession.ended_at) : ""}</div>
               </div>
-              <button onClick={() => setTraceSession(null)} style={{ background: "#f1f5f9", border: "none", borderRadius: 8, padding: "4px 10px", cursor: "pointer", fontSize: 13 }}>✕ Close</button>
+              <button onClick={() => setTraceSession(null)} style={{ background: "var(--bg-muted)", border: "none", borderRadius: 8, padding: "4px 10px", cursor: "pointer", fontSize: 13 }}>✕ Close</button>
             </div>
             <div style={{ padding: "8px 18px 18px", overflowY: "auto" }}>
-              {traceLoading && <p style={{ color: "#888", fontSize: 13 }}>Loading trace…</p>}
+              {traceLoading && <p style={{ color: "var(--text-muted)", fontSize: 13 }}>Loading trace…</p>}
               {!traceLoading && traceError && !traceHtml && <p style={{ color: "#b45309", fontSize: 13 }}>{traceError}</p>}
               {!traceLoading && traceHtml && (
-                <iframe title="Session trace" srcDoc={traceHtml} style={{ width: "100%", height: "62vh", border: "1px solid #e5e7eb", borderRadius: 8, background: "#fff" }} />
+                <iframe title="Session trace" srcDoc={traceHtml} style={{ width: "100%", height: "62vh", border: "1px solid var(--border)", borderRadius: 8, background: "var(--bg-elevated)" }} />
               )}
             </div>
           </div>
