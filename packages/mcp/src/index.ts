@@ -574,7 +574,7 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "create_repo",
-    description: "Provision a git repository on the configured host for a project (manager: complete project setup).",
+    description: "Provision a git repository on the configured host for a project (manager: complete project setup). The new repo is deterministically seeded with an initial README.md (project name + description) committed on main, so agents always have a base branch to work against.",
     inputSchema: {
       type: "object",
       properties: {
@@ -591,6 +591,10 @@ export const TOOLS: CollectiveTool[] = [
       const repo = await ctx.git.createRepo({
         name: project.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "project-" + project.id,
         description: project.description || undefined,
+        // README title/description come from the project's DISPLAY data (the
+        // repo name is a slug — "aipedia" — while the README should say
+        // "AIPedia").
+        readme: { title: project.name, description: project.description },
       });
       ctx.db.run("UPDATE projects SET git_host = ?, git_repo = ?, updated_at = ? WHERE id = ?", ctx.git.kind, repo.fullName, Date.now(), project.id);
       return text({ projectId: project.id, repo: repo.fullName, cloneUrl: repo.cloneUrl });

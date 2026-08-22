@@ -88,6 +88,11 @@ export interface GitHostProvider {
   readonly defaultOwner?: string;
   /** Create an empty repository and return its metadata. */
   createRepo(opts: { owner?: string; name: string; description?: string; private?: boolean }): Promise<GitRepo>;
+  /**
+   * Authenticated git push/clone URL for a repo (token embedded). Used by the
+   * deterministic repo seed (README commit to main) — never exposed to agents.
+   */
+  pushUrl(owner: string, repo: string): string;
   listRepos(opts?: { owner?: string }): Promise<GitRepo[]>;
   getRepo(owner: string, name: string): Promise<GitRepo | undefined>;
   /** Open a pull request from head onto base. */

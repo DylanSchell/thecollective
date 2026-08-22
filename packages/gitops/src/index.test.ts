@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GitWorkspace, gitOpsFromEnv, gitOpsFromTokensFile, resolveRepoRoot } from "./index.js";
+import { GitWorkspace, gitOpsFromEnv, gitOpsFromTokensFile, resolveRepoRoot, buildSeedReadme } from "./index.js";
 import type { GitHostProvider } from "@collective/gitproviders";
 
 function fakeProvider(): GitHostProvider {
@@ -10,6 +10,7 @@ function fakeProvider(): GitHostProvider {
   return {
     kind: "forgejo",
     defaultOwner: "dylan",
+    pushUrl: () => "http://g/dylan/r.git",
     createRepo: async () => ({ name: "r", owner: "dylan", fullName: "dylan/r", cloneUrl: "u", defaultBranch: "main", createdAt: "t" }),
     listRepos: async () => [],
     getRepo: async () => undefined,
@@ -109,5 +110,16 @@ describe("git host resolution resilience (issue #109: .env is gitignored, so the
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("buildSeedReadme", () => {
+  it("headings the display name and carries the initial description verbatim", () => {
+    expect(buildSeedReadme("AIPedia", "AI-generated wiki-like search.")).toBe("# AIPedia\n\nAI-generated wiki-like search.\n");
+  });
+
+  it("omits the description block when there is none", () => {
+    expect(buildSeedReadme("Plain", "")).toBe("# Plain\n");
+    expect(buildSeedReadme("Plain")).toBe("# Plain\n");
   });
 });

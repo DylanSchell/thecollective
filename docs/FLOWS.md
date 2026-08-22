@@ -192,7 +192,7 @@ flowchart TD
   H -->|"idea filed — human"| ID
   ID -->|"manager peek lists unseeded ideas only — det"| Q
   Q -->|"create_project(ideaId): seeds the idea — LLM:manager"| SEED
-  SEED -->|"create_repo: provisions the git repo — LLM:manager"| REPO
+  SEED -->|"create_repo: provisions the git repo + seeds main with the initial README — deterministic"| REPO
   REPO -->|"create_issue: task on the project (idea consumed) — LLM:manager"| ISS
   ISS -->|"spec gate onward — det"| F1
 ```

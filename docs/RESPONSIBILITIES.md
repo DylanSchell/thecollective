@@ -63,7 +63,7 @@ either not implemented or not enforced.
 
 ### F1 — Feature request → shipped
 1. Human or supportbot files an **idea** (or supportbot files an issue from #support).
-2. **Manager** seeds the idea into a project (`create_project` + `create_repo`). `create_project(ideaId)` **deterministically** creates the initial feature-request ticket from the idea record (title + description, linked to the new project) — the manager never writes it, no LLM decides it.
+2. **Manager** seeds the idea into a project (`create_project` + `create_repo`). `create_project(ideaId)` **deterministically** creates the initial feature-request ticket from the idea record (title + description, linked to the new project) — the manager never writes it, no LLM decides it. `create_repo` **deterministically seeds the new repo** with an initial README.md (project name + description) committed on `main`, so the first PR always has a base branch to target (an empty repo has no `main`, and the PR discipline forbids agents pushing to main — the seed closes that dead end).
 3. **Archi** (one-item cycle) writes the **spec** + junior/senior classification (`update_issue spec=…, specRank=…`). **The rank deterministically assigns the issue in the same write** (junior → junior agent, senior → devon) — no manager step.
 4. **Dispatcher** (spec gate passed) claims it → launches a worker with a fresh container-local checkout of the project repo, scoped to the issue, no inbox.
 6. **Devon/Junior** implements, commits, pushes, `open_pr(issueId)` → board advances to **review** with the PR back-link.

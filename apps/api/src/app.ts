@@ -12,7 +12,7 @@ import { TOOLS, callTool, maybeMergeApprovedReview, type ToolCtx } from "@collec
 import * as issues from "@collective/issues";
 import * as releases from "@collective/releases";
 import { gitHostFromEnv } from "@collective/gitproviders";
-import { gitOpsFromEnv, gitOpsFromTokensFile, type GitWorkspace } from "@collective/gitops";
+import { gitOpsFromEnv, gitOpsFromTokensFile, seedEmptyRepo, type GitWorkspace } from "@collective/gitops";
 import { roleSystemPrompt } from "@collective/agentkit";
 import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, setSessionActivity, endSessionsForIdentity, setSessionTrace, getSessionTrace } from "@collective/core";
 import { AGENT_USERS } from "./agent-users.js";
@@ -361,7 +361,17 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       return c.json({ error: "no git host configured", hint: "set GIT_HOST_KIND, GIT_HOST_TOKEN (and GIT_HOST_BASE_URL for forgejo)" }, 400);
     }
     try {
-      const repo = await host.createRepo({ name: project.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "project-" + project.id });
+      const repo = await host.createRepo({
+        name: project.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "project-" + project.id,
+        description: project.description || undefined,
+      });
+      // Deterministic seed (same as the create_repo tool path): the fresh repo
+      // must have a main branch with the initial README before any agent works
+      // against it — an empty repo has no base branch for the first PR.
+      seedEmptyRepo(repo, host.pushUrl(repo.owner, repo.name), {
+        title: project.name,
+        description: project.description,
+      });
       const updated = projects.updateProjectGit(db, project.id, host.kind, repo.fullName);
       return c.json({ project: updated, repo });
     } catch (err) {

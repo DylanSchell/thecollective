@@ -36,6 +36,16 @@ export class GitHubProvider implements GitHostProvider {
     return this.map(data);
   }
 
+  /**
+   * Authenticated push URL for the deterministic repo seed: GitHub requires a
+   * username, so the fine-grained/app token rides as the conventional
+   * "x-access-token" user with the token as password.
+   */
+  pushUrl(owner: string, repo: string): string {
+    const host = this.cfg.baseUrl ?? "https://github.com";
+    return host.replace("://", "://x-access-token:" + encodeURIComponent(this.cfg.token) + "@") + "/" + owner + "/" + repo + ".git";
+  }
+
   async listRepos(opts?: { owner?: string }): Promise<GitRepo[]> {
     const owner = opts?.owner ?? this.owner();
     const data = await request(`${BASE}/users/${owner}/repos?per_page=100`, this.cfg.token);
