@@ -7,18 +7,33 @@ and are also exposed as an MCP server for MCP-capable agents.
 
 ## Capabilities & roles
 
-| Capability | manager | team-lead | architect | developer | marketing | documentation |
-| ---------- | :-----: | :-------: | :-------: | :-------: | :-------: | :-----------: |
-| `ideas.seed` | ✅ | — | — | — | — | — |
-| `projects.create` / `projects.assign` | ✅ | — | — | — | — | — |
-| `issues.create` | — | ✅ | ✅ | ✅ | — | — |
-| `issues.update` (move status) | — | — | — | ✅ | — | — |
-| `issues.assign` | ✅ | ✅ | — | — | — | — |
-| `chat.read` / `chat.post` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `docs.write` | — | — | ✅ | — | — | ✅ |
-| `marketing.build` | — | — | — | — | ✅ | — |
-| `git.read` (list PRs / CI status) | — | — | ✅ | ✅ | — | ✅ |
-| `git.submit` (submit code changes) | — | — | — | ✅ | — | — |
+| Capability | manager | architect | developer | junior | marketing | documentation | support | release |
+| ---------- | :-----: | :-------: | :-------: | :----: | :-------: | :-----------: | :-----: | :-----: |
+| `ideas.seed` | ✅ | — | — | — | — | — | — | — |
+| `ideas.flesh` | — | ✅ | — | — | — | — | — | — |
+| `projects.create` / `projects.assign` | ✅ | — | — | — | — | — | — | — |
+| `projects.update` | ✅ | ✅ | — | — | — | — | — | — |
+| `projects.list` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `issues.create` | ✅ | ✅ | ✅ | ✅ | — | — | ✅ | ✅ |
+| `issues.update` (move status) | ✅ | ✅ | ✅ | ✅ | — | — | ✅ | ✅ |
+| `issues.delete` | ✅ | ✅ | — | — | — | — | — | — |
+| `issues.assign` | — | ✅ | — | — | — | — | ✅ | ✅ |
+| `chat.read` / `chat.post` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `docs.write` | — | ✅ | — | — | — | ✅ | — | — |
+| `marketing.build` | — | — | — | — | ✅ | — | — | — |
+| `git.read` (list PRs / CI status) | ✅ | ✅ | ✅ | ✅ | — | ✅ | ✅ | ✅ |
+| `git.submit` (submit code changes) | — | — | ✅ | ✅ | — | — | — | — |
+| `git.review` (formal PR review) | — | ✅ | — | — | — | — | — | — |
+| `config.manage` | ✅ | — | — | — | — | — | — | — |
+| `releases.create` / `releases.update` / `releases.deploy` | — | — | — | — | — | — | — | ✅ |
+
+Notes:
+- **The manager has NO `git.submit` and NO `issues.assign`** — implementation
+  assignment is deterministic by `spec_rank` and merges are deterministic (the
+  API merge sweep); there is no merge tool in any role's surface.
+- **`devops` and `team-lead` were removed** (2025-08): the deploy lane is owned
+  by the deterministic deploy-runner, and assignment is deterministic.
+- `tasks.assign` (old team-lead capability) was removed — no tasks domain exists.
 
 ## Ideas & projects
 
@@ -78,7 +93,9 @@ Move an issue between board columns. *Requires `issues.update` (developer).*
 - `status` (`todo` | `in_progress` | `review` | `done`, required)
 
 ### `assign_issue`
-Assign an issue to a user. *Requires `issues.assign` (manager/team-lead).*
+Assign an issue to a user. *Requires `issues.assign` (architect — genuine
+reassignments — plus support/release). The manager does NOT have it: assignment
+is deterministic by spec rank.*
 - `issueId` (number, required)
 - `assigneeId` (number, required)
 

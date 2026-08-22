@@ -11,7 +11,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { identityToken } from "./dispatcher.mjs";
+import { identityToken } from "./src/dispatcher.js";
 
 const ROOT = join(__dirname, "..", "..");
 const COMPOSE = join(ROOT, "docker-compose.yml");
@@ -72,12 +72,9 @@ describe("issue #110 — workers hold exactly one token, their own (impersonatio
     expect(block).not.toContain("FORGEJO_TOKENS_HOST_FILE");
   });
 
-  it("compose: devops-worker does NOT mount or reference the all-identities tokens file", () => {
+  it("compose: the devops-worker service was removed (deploy lane owned by the deterministic deploy-runner)", () => {
     const yaml = require("node:fs").readFileSync(COMPOSE, "utf8");
-    const block = serviceBlock(yaml, "devops-worker");
-    expect(block).not.toContain("/run/secrets/forgejo-tokens.json");
-    expect(block).not.toContain("FORGEJO_TOKENS_FILE");
-    expect(block).not.toContain("FORGEJO_TOKENS_HOST_FILE");
+    expect(yaml).not.toMatch(/^  devops-worker:/m);
   });
 
   it("compose: the dispatcher (trusted infra) mounts the tokens file to inject per-identity tokens", () => {

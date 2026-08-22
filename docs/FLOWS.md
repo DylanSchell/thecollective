@@ -73,7 +73,7 @@ flowchart TD
 
   subgraph S6["Merge & ship"]
     MG{"open + approved +<br/>CI not failing?"}:::det
-    DPL["Issue (deploy), owned by devops"]:::lane
+    DPL["Issue (deploy), owned by the deploy-runner"]:::lane
     DN["Issue (done)"]:::lane
   end
 
@@ -95,7 +95,7 @@ flowchart TD
   AP -->|"merge policy runs immediately + 60s sweep: open+approved+CI ok — det"| MG
   MG -->|"merge → routeMergedIssue — det"| DPL
   MG -->|"non-deployable project → done — det"| DN
-  DPL -->|"devops worker ships via runbook, then deploy→done — LLM:devops"| DN
+  DPL -->|"deploy-runner ships (site container / platform self-deploy), then deploy→done — det"| DN
 
   %% deterministic recovery back-edges (kept readable as annotations)
   IP -.->|"session end is NOT a transition; dead claim → todo, same dev re-dispatched — det"| T
@@ -118,7 +118,7 @@ flowchart TD
 | APPROVED → merged → deploy\|done | merge policy | `det` — open + formally approved + CI not failing ⇒ merge; routed by board state (deployable project → deploy, else done). Runs immediately on APPROVED + re-checked every 60s |
 | APPROVED → rework (in_progress + note) | review_pr wrapper | `det` — REQUEST_CHANGES moves the issue back with the feedback note; assignee + open-PR kept. **Junior escalation**: if the rejected work was junior-written, the assignee is deterministically switched to the senior developer (devon) |
 | rework → re-implementation | Dispatcher | `det` — re-dispatches the dev (in_progress first); dev pushes to the SAME PR (`open_pr` refuses duplicates). Junior-written rejections were escalated to senior at the verdict |
-| deploy → done | DevOpsBot | `LLM:devops` — ships via the runbook, then the deploy→done transition (gated to that single exit) |
+| deploy → done | deploy-runner | `det` — deterministic runbook: build → up → HTTP-verify → done (site containers on `deploy_port`; platform self-deploy via ff-merge + compose build + image verify). The deploy→done transition is gated to that single exit. |
 
 ## 2. Bug report → shipped
 
@@ -161,7 +161,7 @@ flowchart TD
   AP -->|"merge policy — det"| MG
   MG -->|"merged → routeMergedIssue — det"| DPL
   MG -->|"non-deployable → done — det"| DN
-  DPL -->|"devops ships — LLM:devops"| DN
+  DPL -->|"deploy-runner ships — det"| DN
 ```
 
 | Transition | Actor | Decision entity |

@@ -49,7 +49,6 @@ describe("deterministic role guards", () => {
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Archi','archi@t','architect','agent',0)");
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@t','developer','agent',0)");
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Mgr','mgr@t','manager','agent',0)");
-    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('DevOpsBot','devops@t','devops','agent',0)");
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('JuniorBot','junior@t','junior','agent',0)");
     // The manager can NO longer assign (deterministic by spec rank) — these tests
     // act as the architect, who retains issues.assign for genuine reassignments.
@@ -65,13 +64,13 @@ describe("deterministic role guards", () => {
     expect(db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id = ?", i.id)!.assignee_id).toBeNull();
   });
 
-  it("assign_issue refuses assigning implementation work to devops (its dispatch lane only deploys)", async () => {
+  it("assign_issue refuses assigning implementation work to the manager (assignment is deterministic by spec rank)", async () => {
     const { db, ctx } = seed();
-    const devops = db.get<{ id: number }>("SELECT id FROM users WHERE role='devops'")!.id;
+    const mgr = db.get<{ id: number }>("SELECT id FROM users WHERE role='manager'")!.id;
     const i = createIssue(db, { title: "Implement a feature" }); // status todo
-    const out = await callTool("assign_issue", { issueId: i.id, assigneeId: devops }, ctx);
+    const out = await callTool("assign_issue", { issueId: i.id, assigneeId: mgr }, ctx);
     expect(out).toMatch(/refused/);
-    expect(out).toMatch(/devops/);
+    expect(out).toMatch(/manager/);
     expect(db.get<{ assignee_id: number | null }>("SELECT assignee_id FROM issues WHERE id = ?", i.id)!.assignee_id).toBeNull();
   });
 
@@ -329,14 +328,16 @@ describe("deterministic pr_number back-link + merge resolution", () => {
     // forgejo semantics: a merged PR reports state "closed" + merged=true
     mergePr: async () => ({ number: 42, state: "closed", merged: true, title: "PR", url: "u" }),
   };
-  const mgrCtx = (db: any) => ({ db, actorId: 1, actorRole: "manager" as const, git: fakeGit as any });
+  // open_pr requires git.submit — held by developer/junior (implementation
+  // roles). The manager never submits or merges code (git.submit was revoked).
+  const devCtx = (db: any) => ({ db, actorId: 1, actorRole: "developer" as const, git: fakeGit as any });
 
   it("open_pr resolves the repo from the claimed in_progress issue when repo/issueId are omitted", async () => {
     const { db, issue } = seed();
     db.run("UPDATE issues SET status='in_progress', claimed_by='devon@thecollective.com', pr_number=NULL, pr_repo=NULL WHERE id=?", issue.id);
     let called: any = null;
     const ctx = {
-      db, actorId: 1, actorRole: "manager" as const,
+      db, actorId: 1, actorRole: "developer" as const,
       actorEmail: "devon@thecollective.com", actorName: "Devon",
       git: { openPr: async (args: any) => { called = args; return { number: 42, state: "open", merged: false, title: "PR", url: "u", head: "feat/x" }; } } as any,
     };
@@ -348,7 +349,7 @@ describe("deterministic pr_number back-link + merge resolution", () => {
 
   it("open_pr errors with explicit guidance when no repo is resolvable", async () => {
     const { db } = seed();
-    const out = await callTool("open_pr", { head: "feat/x", title: "PR" }, mgrCtx(db));
+    const out = await callTool("open_pr", { head: "feat/x", title: "PR" }, devCtx(db));
     expect(out).toMatch(/could not determine repo owner\/name/);
     expect(out).toMatch(/issueId=<N>/);
   });
@@ -556,7 +557,7 @@ describe("deterministic pr_number back-link + merge resolution", () => {
   it("open_pr records pr_number + pr_repo and advances to review", async () => {
     const { db, issue } = seed();
     db.run("UPDATE issues SET status='todo', pr_number=NULL, pr_repo=NULL WHERE id=?", issue.id);
-    const out = JSON.parse(await callTool("open_pr", { head: "feat/x", title: "PR", issueId: issue.id }, mgrCtx(db)));
+    const out = JSON.parse(await callTool("open_pr", { head: "feat/x", title: "PR", issueId: issue.id }, devCtx(db)));
     expect(out.issueAdvancedToReview).toBe(true);
     const row = db.get<{ status: string; pr_number: number; pr_repo: string }>("SELECT status, pr_number, pr_repo FROM issues WHERE id=?", issue.id)!;
     expect(row.status).toBe("review");

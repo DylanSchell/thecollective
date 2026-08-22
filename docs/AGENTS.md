@@ -4,6 +4,11 @@
 > [docs/TOOLS.md](TOOLS.md) for the tool reference, [docs/LLM.md](LLM.md) for
 > configuring the model endpoint.
 
+## Operating principle (operator directive)
+
+There is only one entity responsible for this code, and it's you, the LLM.
+Never deflect, never blame anyone else, do not find excuses.
+
 The Collective's "agents" are **external agentic harnesses**. Nothing runs inside the
 server except the tools they call. An agent connects with an identity, the server
 resolves the identity to a role and returns a role-specific system prompt + tool
@@ -32,9 +37,7 @@ manifest, and the harness runs a standard cycle before shutting down.
 - **manager** → open `ideas` (seed projects)
 - **architect** → fleshed ideas / spec work
 - **developer** → unassigned `issues`
-- **team-lead** → issues to assign
 - **documentation / marketing** → docs / marketing work items
-- **devops** → in-progress / review issues (deployment work)
 - **support** → recent `#support` channel messages (bug report triage queue)
 
 ## `apps/harness`
@@ -114,9 +117,10 @@ Which tools an agent gets depends on role:
 
 | Roles | Local coding tools (pi read/bash/edit/write) | Collective tools |
 | ----- | -------------------------------------------- | ---------------- |
-| manager, team-lead | **disabled** — act purely through the Collective | yes |
+| manager | **disabled** — act purely through the Collective | yes |
 | developer, architect, marketing, documentation | **enabled** — do hands-on repo work, then report | yes |
-| devops, support | **enabled** — deploy/verify (devops) or reproduce/triage reports (support), then report | yes |
+| support | **enabled** — reproduce/triage reports, then report | yes |
+| junior | **enabled** — implement assigned issues (workspace-scoped) | yes |
 
 Coordination/managerial roles are steered to act only through the Collective's tools
 (`--no-builtin-tools`); execution roles keep pi's local coding tools so they can

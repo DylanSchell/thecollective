@@ -127,6 +127,36 @@ export const AssignIssueToReleaseInput = z.object({
 export type ReleaseDto = z.infer<typeof ReleaseSchema>;
 export type ReleaseReadinessDto = z.infer<typeof ReleaseReadinessSchema>;
 
+// ---------- Agent dispatch (consumed by the dispatcher + deploy-runner) ----------
+export const DispatchPendingRowSchema = z.object({
+  identity: z.string(),
+  role: z.string(),
+  endpoint: z.string().nullable(),
+  endpointBusy: z.boolean(),
+  identityBusy: z.boolean(),
+  stalled: z.boolean(),
+  work: z.number(),
+  repo: z.string().nullable(),
+  issueId: z.number().nullable(),
+  reviewPr: z.number().nullable(),
+  reworkPr: z.number().nullable(),
+  reworkPrBranch: z.string().nullable(),
+});
+export const DispatchPendingResponseSchema = z.object({
+  reviewBacklog: z.number(),
+  maxPerEndpoint: z.number(),
+  pending: z.array(DispatchPendingRowSchema),
+});
+// GET /api/releases/:id — the deploy-runner consumes { release, issues, readiness }.
+export const ReleaseDetailSchema = z.object({
+  release: ReleaseSchema,
+  issues: z.array(IssueSchema),
+  readiness: ReleaseReadinessSchema,
+});
+export type DispatchPendingRow = z.infer<typeof DispatchPendingRowSchema>;
+export type DispatchPendingResponse = z.infer<typeof DispatchPendingResponseSchema>;
+export type ReleaseDetailDto = z.infer<typeof ReleaseDetailSchema>;
+
 // Issue schema carries release_id so the board/API can show release grouping.
 export const ReleaseIdPatchSchema = z.object({ releaseId: z.number().nullable() });
 

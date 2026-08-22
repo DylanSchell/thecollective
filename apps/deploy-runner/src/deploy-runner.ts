@@ -5,26 +5,36 @@
 //      project is built, run on its port, verified over HTTP, then moved to done)
 // and executes the guarded runbook (build -> up -> verify) for each.
 //
+// The deploy lane is FULLY owned by this runner — there is no devops agent
+// (removed 2025-08). Coverage:
+//   - platform self-deploy  -> deployPlatform()   (thecollective repo)
+//   - site project releases -> deployRelease()    (deployable + deploy_port)
+//   - stray deploy-lane     -> deployLaneIssue()  (not in a release)
+//
 // Needs host docker (socket mount) + a deploy checkout of the project repos
 // (see Spec 02 for the guarded docker wrapper / protected-container rules).
 // Set RUN_DRY=1 to transition without touching docker (for CI/tests).
 import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
+import type { IssueDto, ProjectDto, ReleaseDetailDto, ReleaseDto } from "@collective/contracts";
 
 const API = process.env.DSH_API ?? "http://api:3000";
 const TICK = Number(process.env.DEPLOY_TICK_MS ?? 30 * 1000);
 const DEPLOY_DIR = process.env.COLLECTIVE_DEPLOY_DIR ?? "/deploy";
 const RUN_DRY = process.env.RUN_DRY === "1";
+const PLATFORM_REPO = process.env.PLATFORM_REPO ?? "dylan/thecollective";
 const PROTECTED = ["thecollective-api", "thecollective-agents", "thecollective-dispatcher", "docker_dind", "runner"];
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-async function j(path) {
+async function j<T>(path: string): Promise<T> {
   const res = await fetch(API + path);
   if (!res.ok) throw new Error("GET " + path + " -> " + res.status);
-  return res.json();
+  return (await res.json()) as T;
 }
 
-async function patch(path, body) {
+async function patch(path: string, body: Record<string, unknown>): Promise<unknown> {
   const res = await fetch(API + path, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -34,32 +44,32 @@ async function patch(path, body) {
   return res.json();
 }
 
-function sh(args, cwd) {
-  return new Promise((resolve, reject) => {
-    execFile("docker", args, { cwd }, (err, stdout, stderr) => {
+function sh(args: string[], cwd?: string): Promise<string> {
+  return new Promise((resolve2, reject) => {
+    execFile("docker", args, { encoding: "utf8", cwd }, (err, stdout, stderr) => {
       if (err) reject(new Error((stderr || err.message).trim()));
-      else resolve(stdout.trim());
+      else resolve2(stdout.trim());
     });
   });
 }
 
 /** Run a git command on the host (the deploy mount), separate from docker. */
-function gsh(args, cwd) {
-  return new Promise((resolve, reject) => {
-    execFile("git", args, { cwd }, (err, stdout, stderr) => {
+function gsh(args: string[], cwd?: string): Promise<string> {
+  return new Promise((resolve2, reject) => {
+    execFile("git", args, { encoding: "utf8", cwd }, (err, stdout, stderr) => {
       if (err) reject(new Error((stderr || err.message).trim()));
-      else resolve(stdout.trim());
+      else resolve2(stdout.trim());
     });
   });
 }
 
 /** ID of the freshly built platform image (host daemon, via the socket mount). */
-async function builtImageId() {
+async function builtImageId(): Promise<string> {
   return (await sh(["inspect", "thecollective:latest", "--format", "{{.Id}}"])) ?? "";
 }
 
 /** ID of the image the running api container was created from ("" when gone). */
-async function apiImageId() {
+async function apiImageId(): Promise<string> {
   try {
     return (await sh(["inspect", "thecollective-api", "--format", "{{.Image}}"])) ?? "";
   } catch {
@@ -76,7 +86,7 @@ async function apiImageId() {
  * per-run worker clones), so reset --hard is safe and correct: fetch, checkout
  * main, align to origin/main. Any divergence from a prior run is discarded.
  */
-async function refreshCheckout(workDir) {
+async function refreshCheckout(workDir: string): Promise<string> {
   await gsh(["fetch", "origin", "main"], workDir);
   await gsh(["checkout", "main"], workDir);
   await gsh(["reset", "--hard", "origin/main"], workDir);
@@ -84,21 +94,27 @@ async function refreshCheckout(workDir) {
 }
 
 /** Guarded docker wrapper: refuse operations that target protected containers. */
-function guard(containerName) {
+function guard(containerName: string): void {
   if (PROTECTED.includes(containerName)) {
     throw new Error("refusing to touch protected container: " + containerName);
   }
 }
 
 /** Resolve issue -> project -> git repo + deployable flag + port. */
-async function issueProject(issueId) {
-  const projects = await j("/api/projects");
-  const issues = await j("/api/issues");
+async function issueProject(issueId: number): Promise<{ repo: string | null; deployable: boolean; port: number | null; name: string } | null> {
+  const projects = await j<ProjectDto[]>("/api/projects");
+  const issues = await j<IssueDto[]>("/api/issues");
   const issue = issues.find((i) => i.id === issueId);
   if (!issue) return null;
   const project = projects.find((p) => p.id === issue.project_id);
   if (!project) return null;
   return { repo: project.git_repo, deployable: project.deployable === true, port: project.deploy_port ?? null, name: project.name };
+}
+
+/** Pure: site-container name / image slug from a project name (single-container
+ *  convention — image `thecollective/<repo>:local`, container `<repo>`). */
+export function slugify(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "project";
 }
 
 /**
@@ -107,7 +123,7 @@ async function issueProject(issueId) {
  * Convention: image `thecollective/<repo>:local`, container `<repo>`, port from
  * the project's deploy_port (e.g. aircade=8084, marketing=8081).
  */
-async function deployLaneIssue(issue) {
+async function deployLaneIssue(issue: IssueDto): Promise<void> {
   const info = await issueProject(issue.id);
   if (!info || !info.deployable) {
     // Not deployable: the issue should never have been parked here — move it done.
@@ -117,11 +133,12 @@ async function deployLaneIssue(issue) {
   }
   if (!info.repo || !info.port) {
     // No deploy_port => not a single-container site (e.g. the platform itself).
-    // Leave in deploy: the platform self-deploy path (issue #52) owns it.
-    console.log("[deploy-runner] issue #" + issue.id + " project has no deploy_port (" + info.name + ") — leaving for self-deploy");
+    // The platform path is handled in scheduleReleases (PLATFORM_REPO check) —
+    // leave the item here rather than wrongly close it.
+    console.log("[deploy-runner] issue #" + issue.id + " project has no deploy_port (" + info.name + ") — leaving in deploy (platform path)");
     return;
   }
-  const [owner, name] = info.repo.split("/", 2);
+  const name = info.repo.split("/", 2)[1] ?? slugify(info.name);
   const image = "thecollective/" + name + ":local";
   const workDir = DEPLOY_DIR + "/data/workspace/" + name;
   console.log("[deploy-runner] deploy-lane issue #" + issue.id + " (" + info.name + ") image=" + image + " port=" + info.port + " workDir=" + workDir + " dry=" + RUN_DRY);
@@ -142,7 +159,7 @@ async function deployLaneIssue(issue) {
     // Recreate the container on the project's host port (container name = repo name).
     guard(name);
     await sh(["rm", "-f", name]).catch(() => undefined);
-    await sh(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", info.port + ":80", image]);
+    await sh(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", String(info.port) + ":80", image]);
     // Verify with retry: the container may still be starting.
     let code = 0;
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -154,30 +171,35 @@ async function deployLaneIssue(issue) {
     await patch("/api/issues/" + issue.id, { status: "done" });
     console.log("[deploy-runner] issue #" + issue.id + " -> done (HTTP " + code + ")");
   } catch (e) {
-    console.error("[deploy-runner] deploy of issue #" + issue.id + " FAILED: " + (e.message || e));
-    // Leave it in deploy so it surfaces; the stuck-work detector can escalate.
+    console.error("[deploy-runner] deploy of issue #" + issue.id + " FAILED: " + ((e as Error).message || e));
+    // Leave it in deploy so it surfaces on the board; a later tick retries.
   }
 }
 
-async function deployRelease(release) {
+async function deployRelease(release: ReleaseDto): Promise<void> {
   console.log("[deploy-runner] deploying release #" + release.id + " \"" + release.name + "\" (dry=" + RUN_DRY + ")");
-  const detail = await j("/api/releases/" + release.id);
+  const detail = await j<ReleaseDetailDto>("/api/releases/" + release.id);
   const ids = detail.issues.map((i) => i.id);
-  const projects = await j("/api/projects");
-  const issues = await j("/api/issues");
-  const projOf = new Map();
+  const projects = await j<ProjectDto[]>("/api/projects");
+  const issues = await j<IssueDto[]>("/api/issues");
+  const projOf = new Map<number, string | null>();
   for (const p of projects) {
     const owned = issues.filter((i) => i.project_id === p.id);
     for (const i of owned) projOf.set(i.id, p.git_repo);
   }
-  let repo = null;
-  for (const id of ids) { if (projOf.get(id)) { repo = projOf.get(id); break; } }
+  let repo: string | null = null;
+  for (const id of ids) {
+    if (projOf.get(id)) {
+      repo = projOf.get(id) ?? null;
+      break;
+    }
+  }
   if (!repo) {
     console.log("[deploy-runner] release #" + release.id + " has no project repo — rolling back");
     await patch("/api/releases/" + release.id, { status: "rolled_back" });
     return;
   }
-  const [owner, name] = repo.split("/", 2);
+  const name = repo.split("/", 2)[1] ?? "";
   // The project checkout lives under the deploy mount's workspace dir.
   const workDir = DEPLOY_DIR + "/data/workspace/" + name;
   console.log("[deploy-runner] repo=" + repo + " workDir=" + workDir);
@@ -192,8 +214,8 @@ async function deployRelease(release) {
   try {
     // Single-container site convention (aircade/marketing/...): image
     // thecollective/<repo>:local, container <repo>, port from the project.
-    const projectsAll = await j("/api/projects");
-    const projOfIssue = new Map();
+    const projectsAll = await j<ProjectDto[]>("/api/projects");
+    const projOfIssue = new Map<number, ProjectDto>();
     for (const p of projectsAll) {
       const owned = issues.filter((i) => i.project_id === p.id);
       for (const i of owned) projOfIssue.set(i.id, p);
@@ -207,7 +229,7 @@ async function deployRelease(release) {
     await sh(["build", "-t", image, workDir]);
     guard(name);
     await sh(["rm", "-f", name]).catch(() => undefined);
-    await sh(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", port + ":80", image]);
+    await sh(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", String(port) + ":80", image]);
     // Verify with retry: the container may still be starting (nginx healthcheck
     // takes a moment) — poll up to ~20s before declaring failure.
     let code = 0;
@@ -219,7 +241,7 @@ async function deployRelease(release) {
     if (code !== 200) throw new Error("verify failed: HTTP " + code + " on :" + port);
     await patch("/api/releases/" + release.id, { status: "deployed" });
     // Ship complete: close the release's issues (deploy-lane -> done).
-    const shipped = await j("/api/releases/" + release.id);
+    const shipped = await j<ReleaseDetailDto>("/api/releases/" + release.id);
     for (const iss of shipped.issues) {
       if (iss.status === "deploy" || iss.status === "in_progress") {
         await patch("/api/issues/" + iss.id, { status: "done" });
@@ -228,8 +250,12 @@ async function deployRelease(release) {
     }
     console.log("[deploy-runner] release #" + release.id + " -> deployed");
   } catch (e) {
-    console.error("[deploy-runner] deploy of #" + release.id + " FAILED: " + (e.message || e));
-    try { await patch("/api/releases/" + release.id, { status: "rolled_back" }); } catch { /* ignore */ }
+    console.error("[deploy-runner] deploy of #" + release.id + " FAILED: " + ((e as Error).message || e));
+    try {
+      await patch("/api/releases/" + release.id, { status: "rolled_back" });
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -248,7 +274,7 @@ async function deployRelease(release) {
  *      foreground "compose up" and recreates services when the image changes,
  *      restarting even the deploy-runner itself (avoids the self-recreate race).
  */
-async function deployPlatform() {
+async function deployPlatform(): Promise<boolean> {
   // The Collective's own workspace checkout of the platform repo. The operator
   // checkout (the /deploy mount root) is the human's working tree and is never
   // used as a build source for self-improvement.
@@ -302,7 +328,7 @@ async function deployPlatform() {
     console.error("[deploy-runner] api did NOT come up on the built image within the verify window — leaving issues in deploy (truthful board)");
     return false;
   } catch (e) {
-    console.error("[deploy-runner] platform self-deploy FAILED: " + (e.message || e));
+    console.error("[deploy-runner] platform self-deploy FAILED: " + ((e as Error).message || e));
     return false;
   }
 }
@@ -316,7 +342,7 @@ async function deployPlatform() {
  * plus REGISTRY_HOST / REGISTRY_USER / REGISTRY_TOKEN. Never fails the deploy:
  * a registry outage only skips the push.
  */
-async function pushToRegistry(workDir) {
+async function pushToRegistry(workDir: string): Promise<void> {
   if (process.env.REGISTRY_PUSH !== "1") return;
   const host = process.env.REGISTRY_HOST;   // e.g. forgejo.schell.io:3001
   const user = process.env.REGISTRY_USER;   // e.g. devon
@@ -333,9 +359,27 @@ async function pushToRegistry(workDir) {
     await sh(["push", image], workDir);
     console.log("[deploy-runner] pushed " + image + " to registry");
   } catch (e) {
-    console.error("[deploy-runner] registry push skipped (best-effort): " + (e.message || e));
+    console.error("[deploy-runner] registry push skipped (best-effort): " + ((e as Error).message || e));
   }
 }
+
+/** Pure: is this project the platform repo itself (self-deploy target)? */
+export function isPlatformProject(project: Pick<ProjectDto, "git_repo"> | null | undefined, platformRepo: string): boolean {
+  return project?.git_repo === platformRepo;
+}
+
+/** Pure: group deploy-lane issues by project id (null project ids skipped). */
+export function groupDeployIssuesByProject(issues: IssueDto[]): Map<number, IssueDto[]> {
+  const byProject = new Map<number, IssueDto[]>();
+  for (const i of issues) {
+    if (i.project_id == null) continue;
+    const list = byProject.get(i.project_id) ?? [];
+    list.push(i);
+    byProject.set(i.project_id, list);
+  }
+  return byProject;
+}
+
 /**
  * Release scheduler (deterministic, no LLM): group deploy-lane issues into
  * releases automatically so shipping is fully automated. Every tick:
@@ -346,29 +390,22 @@ async function pushToRegistry(workDir) {
  *      counts 'deploy' as ready) + CI green.
  *   4. Auto trigger_deploy -> 'deploying' -> deployRelease ships it.
  */
-async function scheduleReleases() {
-  const deployIssues = await j("/api/issues?status=deploy");
-  const projects = await j("/api/projects");
-  let releases = await j("/api/releases");
-  const issues = await j("/api/issues");
+async function scheduleReleases(): Promise<void> {
+  const deployIssues = await j<IssueDto[]>("/api/issues?status=deploy");
+  const projects = await j<ProjectDto[]>("/api/projects");
+  let releases = await j<ReleaseDto[]>("/api/releases");
+  const issues = await j<IssueDto[]>("/api/issues");
   const projectOf = new Map(projects.map((p) => [p.id, p]));
 
-  // Group deploy-lane issues by project.
-  const byProject = new Map();
-  for (const i of deployIssues) {
-    if (i.project_id == null) continue;
-    if (!byProject.has(i.project_id)) byProject.set(i.project_id, []);
-    byProject.get(i.project_id).push(i);
-  }
+  const byProject = groupDeployIssuesByProject(deployIssues);
 
   for (const [projectId, laneIssues] of byProject) {
     const project = projectOf.get(projectId);
     // Platform self-deploy: the platform repo has no deploy_port (not a single-
     // port site) — its deploy-lane items are platform merges awaiting the
     // self-deploy runbook. Run it (idempotent), close issues ONLY on success.
-    const isPlatform = project.git_repo === (process.env.PLATFORM_REPO ?? "dylan/thecollective");
-    if (isPlatform) {
-      console.log("[deploy-runner] project \"" + project.name + "\" is the platform — self-deploy");
+    if (isPlatformProject(project, PLATFORM_REPO)) {
+      console.log("[deploy-runner] project \"" + project?.name + "\" is the platform — self-deploy");
       const shipped = await deployPlatform();
       if (!shipped) {
         console.error("[deploy-runner] platform self-deploy failed — leaving " + laneIssues.length + " issue(s) in deploy");
@@ -401,7 +438,7 @@ async function scheduleReleases() {
     // re-targeted instead of creating a fresh duplicate every tick.
     let rel = releases.find((r) => r.project_id === projectId && r.status !== "deployed");
     if (!rel) {
-      const name = project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + new Date().toISOString().slice(0, 10);
+      const name = slugify(project.name) + "-" + new Date().toISOString().slice(0, 10);
       console.log("[deploy-runner] auto-creating release \"" + name + "\" for " + project.name);
       const created = await fetch(API + "/api/releases", {
         method: "POST",
@@ -409,8 +446,8 @@ async function scheduleReleases() {
         body: JSON.stringify({ name, projectId }),
       });
       if (!created.ok) throw new Error("create release -> " + created.status + " " + (await created.text()));
-      rel = await created.json();
-      releases = await j("/api/releases");
+      rel = (await created.json()) as ReleaseDto;
+      releases = await j<ReleaseDto[]>("/api/releases");
     }
     // Assign each deploy-lane issue to this release. An issue placed in a release
     // of a DIFFERENT project is a genuine human override — leave it. An issue in
@@ -429,12 +466,12 @@ async function scheduleReleases() {
       }
     }
     // Promote when ready (all merged + CI green assumed) and auto-trigger deploy.
-    const detail = await j("/api/releases/" + rel.id);
+    const detail = await j<ReleaseDetailDto>("/api/releases/" + rel.id);
     let relFresh = rel;
     if (detail.readiness.ready && (relFresh.status === "draft" || relFresh.status === "rolled_back")) {
       console.log("[deploy-runner] release #" + rel.id + " ready — promoting + deploying");
       await patch("/api/releases/" + rel.id, { status: "ready" });
-      relFresh = await j("/api/releases/" + rel.id);
+      relFresh = (await j<ReleaseDetailDto>("/api/releases/" + rel.id)).release;
     }
     if (relFresh.status === "ready") {
       try {
@@ -442,34 +479,40 @@ async function scheduleReleases() {
         if (!resp.ok) throw new Error("trigger deploy -> " + resp.status + " " + (await resp.text()));
         console.log("[deploy-runner] release #" + rel.id + " deploy triggered");
       } catch (e) {
-        console.error("[deploy-runner] trigger deploy #" + rel.id + " failed: " + (e.message || e));
+        console.error("[deploy-runner] trigger deploy #" + rel.id + " failed: " + ((e as Error).message || e));
       }
     }
   }
 }
 
-async function tick() {
+async function tick(): Promise<void> {
   try {
     // Queue 0: auto-schedule releases from the deploy lane (deterministic).
     await scheduleReleases();
     // Queue 1: releases in 'deploying'
-    const releases = await j("/api/releases?status=deploying");
+    const releases = await j<ReleaseDto[]>("/api/releases?status=deploying");
     for (const r of releases) await deployRelease(r);
     // Queue 2: deploy-lane issues NOT in a release (every-merge-ships fallback)
-    const deployIssues = await j("/api/issues?status=deploy");
-    const issues = await j("/api/issues");
+    const deployIssues = await j<IssueDto[]>("/api/issues?status=deploy");
+    const issues = await j<IssueDto[]>("/api/issues");
     for (const i of deployIssues) {
       const placed = issues.find((x) => x.id === i.id);
       if (placed && placed.release_id != null) continue; // handled via its release
       await deployLaneIssue(i);
     }
   } catch (e) {
-    console.error("[deploy-runner] tick error: " + (e.message || e));
+    console.error("[deploy-runner] tick error: " + ((e as Error).message || e));
   }
 }
 
-console.log("[deploy-runner] running | api=" + API + " tick=" + TICK + "ms dry=" + RUN_DRY + " deployDir=" + DEPLOY_DIR);
-while (true) {
-  await tick();
-  await sleep(TICK);
+// The main loop runs only when executed directly (tsx src/deploy-runner.ts),
+// never when the pure helpers above are imported by tests.
+const isMain = !!process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
+  console.log("[deploy-runner] running | api=" + API + " tick=" + TICK + "ms dry=" + RUN_DRY + " deployDir=" + DEPLOY_DIR);
+  while (true) {
+    await tick();
+    await sleep(TICK);
+  }
 }

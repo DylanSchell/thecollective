@@ -20,11 +20,9 @@ jobs:
       - run: pnpm -r typecheck
       - run: pnpm test
       - run: pnpm --filter @collective/web build
-      # Runtime syntax guard: the .mjs entrypoints (deploy-runner, dispatcher)
-      # are plain JS — typecheck/vitest never load them. A parse error there
-      # killed the whole stack at deploy (duplicate `sleep` declaration crashed
-      # the runner on boot; the launchd's --abort-on-container-exit then stopped
-      # the project on every restart). node --check parses without executing.
+      # Runtime guard: the dispatcher + deploy-runner are now TypeScript (tsx)
+      # with unit tests + typecheck — the mjs runtime guards below still parse
+      # any remaining plain-JS entrypoints (the check script itself).
       - run: find apps scripts packages -name '*.mjs' -exec node --check {} +
       # Runtime IMPORT guard: node --check cannot catch identifiers used but
       # never imported (the deploy-runner fs-import bug: convergence functions

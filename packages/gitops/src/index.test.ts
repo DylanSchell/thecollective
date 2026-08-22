@@ -79,8 +79,8 @@ describe("git host resolution resilience (issue #109: .env is gitignored, so the
     const dir = mkdtempSync(join(tmpdir(), "gitops-tokens-"));
     try {
       const file = join(dir, "tokens.json");
-      writeFileSync(file, JSON.stringify({ devon: "d", archi: "a", devopsbot: "9c78..." }));
-      const ws = gitOpsFromTokensFile(file, env as any, "devopsbot");
+      writeFileSync(file, JSON.stringify({ devon: "d", archi: "a", juniorbot: "9c78..." }));
+      const ws = gitOpsFromTokensFile(file, env as any, "juniorbot");
       expect(ws).not.toBeNull();
       expect(ws!.kind).toBe("forgejo");
     } finally {
@@ -92,7 +92,7 @@ describe("git host resolution resilience (issue #109: .env is gitignored, so the
     const dir = mkdtempSync(join(tmpdir(), "gitops-tokens-"));
     try {
       const file = join(dir, "tokens.json");
-      writeFileSync(file, JSON.stringify({ devopsbot: "t" }));
+      writeFileSync(file, JSON.stringify({ juniorbot: "t" }));
       expect(gitOpsFromTokensFile(file, { ...env, GIT_HOST_KIND: "" } as any)).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -103,7 +103,7 @@ describe("git host resolution resilience (issue #109: .env is gitignored, so the
     const dir = mkdtempSync(join(tmpdir(), "gitops-tokens-"));
     try {
       const file = join(dir, "tokens.json");
-      writeFileSync(file, JSON.stringify({ devopsbot: "t" }));
+      writeFileSync(file, JSON.stringify({ juniorbot: "t" }));
       expect(gitOpsFromTokensFile(join(dir, "nope.json"), env as any)).toBeNull();
       expect(gitOpsFromTokensFile(file, env as any, "ghost")).toBeNull();
     } finally {

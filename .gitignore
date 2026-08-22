@@ -12,3 +12,6 @@ data
 .npm-cache
 .npmrc
 .node-gyp-cache*.tsbuildinfo
+
+# accidental pi trace artifact committed once (2026-08)
+.archi-trace.jsonl

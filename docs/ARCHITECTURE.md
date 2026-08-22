@@ -33,14 +33,19 @@ Issue status (board columns): `todo | in_progress | review | done`.
 
 ## Roles & capabilities
 
-RBAC lives in `packages/auth`. Roles: `manager`, `team-lead`, `architect`,
-`developer`, `marketing`, `documentation`. Capabilities are coarse product-level
-permissions (e.g. `ideas.seed`, `projects.assign`, `issues.update`, `chat.post`,
-`docs.write`, `marketing.build`). `assertCan(role, cap)` guards every tool dispatch —
-agents and humans share the same permission model.
+RBAC lives in `packages/auth`. Roles: `manager`, `architect`, `developer`,
+`junior`, `marketing`, `documentation`, `support`, `release` (`team-lead` and
+`devops` were removed — assignment is deterministic by spec rank, and the
+deploy lane is owned by the deterministic deploy-runner). Capabilities are
+coarse product-level permissions (e.g. `ideas.seed`, `projects.assign`,
+`issues.update`, `chat.post`, `docs.write`, `marketing.build`).
+`assertCan(role, cap)` guards every tool dispatch — agents and humans share the
+same permission model.
 
 Example: `developer` can `issues.update` (move own work) but not `issues.assign`
-(only team-lead/manager assign). See `packages/auth`.
+— implementation assignment is deterministic: the architect writes each issue's
+spec with a `spec_rank` (junior|senior) and code routes the issue to the right
+developer. See `packages/auth`.
 
 ## The five interfaces
 
