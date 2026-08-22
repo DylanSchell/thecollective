@@ -12,10 +12,10 @@ const MASKED = "\u2022\u2022\u2022\u2022"; // "••••"
 // empty -> null (clear / "no key"); otherwise -> the typed value (set).
 const apiKeyPayload = (v: string): string | null | undefined => (v === MASKED ? undefined : v || null);
 
-const label: CSSProperties = { fontSize: 12, color: "#666", fontWeight: 600, display: "block", marginBottom: 4 };
-const input: CSSProperties = { width: "100%", padding: 7, borderRadius: 6, border: "1px solid #ccc", boxSizing: "border-box" };
-const readonlyRow: CSSProperties = { fontSize: 12, color: "#555", padding: "3px 0" };
-const card: CSSProperties = { background: "#fff", border: "1px solid #eee", borderRadius: 8, padding: 16, marginBottom: 16 };
+const label: CSSProperties = { fontSize: 12, color: "var(--text-secondary)", fontWeight: 600, display: "block", marginBottom: 4 };
+const input: CSSProperties = { width: "100%", padding: 7, borderRadius: 6, border: "1px solid var(--border-strong)", boxSizing: "border-box" };
+const readonlyRow: CSSProperties = { fontSize: 12, color: "var(--text-secondary)", padding: "3px 0" };
+const card: CSSProperties = { background: "var(--bg-elevated)", border: "1px solid var(--border-soft)", borderRadius: 8, padding: 16, marginBottom: 16 };
 
 function Field({ labelText, value, onChange, placeholder, disabled }: {
   labelText: string; value: string; onChange: (v: string) => void; placeholder?: string; disabled?: boolean;
@@ -23,7 +23,7 @@ function Field({ labelText, value, onChange, placeholder, disabled }: {
   return (
     <div>
       <label style={label}>{labelText}</label>
-      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} disabled={disabled} style={{ ...input, background: disabled ? "#f4f4f5" : "#fff" }} />
+      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} disabled={disabled} style={{ ...input, background: disabled ? "var(--bg-muted)" : "var(--bg-elevated)" }} />
     </div>
   );
 }
@@ -34,9 +34,9 @@ function Chain({ parts, win }: { parts: string[]; win: string }) {
     <div style={{ fontSize: 12 }}>
       {parts.map((p) => (
         <span key={p} style={{
-          background: p === win ? "#eef2ff" : "transparent",
-          border: p === win ? "1px solid #4f46e5" : "1px solid #ddd",
-          color: p === win ? "#4338ca" : "#666",
+          background: p === win ? "var(--accent-soft)" : "transparent",
+          border: p === win ? "1px solid var(--accent)" : "1px solid var(--border)",
+          color: p === win ? "var(--accent-text)" : "var(--text-secondary)",
           borderRadius: 999, padding: "1px 8px", marginRight: 6, fontWeight: p === win ? 600 : 400,
         }}>
           {p}{p === win ? " ✓" : ""}
@@ -162,14 +162,14 @@ export function Settings() {
   return (
     <div style={{ padding: 24, overflowY: "auto", height: "100%", maxWidth: 900 }}>
       <h2 style={{ marginTop: 0 }}>Settings — Agent runtime</h2>
-      <p style={{ fontSize: 13, color: "#666", marginTop: -8 }}>
+      <p style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: -8 }}>
         Configure each role's provider/model/base URL/API key and the global default. Empty fields inherit
         down the chain: <strong>role → global → env → built-in</strong>. An empty API key means <em>no key</em>
         is sent for that endpoint.
       </p>
 
-      {error && <div style={{ background: "#fef2f2", color: "#b91c1c", border: "1px solid #fecaca", borderRadius: 8, padding: 10, marginBottom: 12 }}>{error}</div>}
-      {saved && <div style={{ background: "#f0fdf4", color: "#15803d", border: "1px solid #bbf7d0", borderRadius: 8, padding: 10, marginBottom: 12 }}>✓ Saved.</div>}
+      {error && <div style={{ background: "var(--danger-bg)", color: "var(--danger-text)", border: "1px solid var(--danger-border)", borderRadius: 8, padding: 10, marginBottom: 12 }}>{error}</div>}
+      {saved && <div style={{ background: "var(--success-bg)", color: "var(--success-text)", border: "1px solid var(--success-border)", borderRadius: 8, padding: 10, marginBottom: 12 }}>✓ Saved.</div>}
 
       {/* Defaults card */}
       <div style={card}>
@@ -184,22 +184,22 @@ export function Settings() {
           <div style={label}>Fallback chain (effective for a role with no override)</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <span style={{ width: 70, fontSize: 12, color: "#888" }}>provider</span>
+              <span style={{ width: 70, fontSize: 12, color: "var(--text-muted)" }}>provider</span>
               <Chain parts={["role", "global", "env", "builtin"]} win={globalEff?.source.provider ?? "builtin"} />
               <span style={readonlyRow}>(global: {globalProvider || "—"} · env: {env.provider || "—"} · builtin: {builtin.provider})</span>
             </div>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <span style={{ width: 70, fontSize: 12, color: "#888" }}>model</span>
+              <span style={{ width: 70, fontSize: 12, color: "var(--text-muted)" }}>model</span>
               <Chain parts={["role", "global", "env", "builtin"]} win={globalEff?.source.model ?? "builtin"} />
               <span style={readonlyRow}>(global: {globalModel || "—"} · env: {env.model || "—"} · builtin: {builtin.model})</span>
             </div>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <span style={{ width: 70, fontSize: 12, color: "#888" }}>base url</span>
+              <span style={{ width: 70, fontSize: 12, color: "var(--text-muted)" }}>base url</span>
               <Chain parts={["role", "global", "env", "builtin"]} win={globalEff?.source.base_url ?? "builtin"} />
               <span style={readonlyRow}>(global: {globalBase || "—"} · env: {env.base_url || "—"} · builtin: {builtin.base_url})</span>
             </div>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <span style={{ width: 70, fontSize: 12, color: "#888" }}>api key</span>
+              <span style={{ width: 70, fontSize: 12, color: "var(--text-muted)" }}>api key</span>
               <Chain parts={["role", "global", "env", "builtin"]} win={globalEff?.source.api_key ?? "builtin"} />
               <span style={readonlyRow}>(global: {globalApiKey ? "••••••" : "—"} · env: {env.api_key ? "••••••" : "—"} · builtin: —)</span>
             </div>
@@ -212,7 +212,7 @@ export function Settings() {
         <h3 style={{ marginTop: 0 }}>Roles</h3>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
           <thead>
-            <tr style={{ textAlign: "left", color: "#666" }}>
+            <tr style={{ textAlign: "left", color: "var(--text-secondary)" }}>
               <th style={{ padding: "6px 8px" }}>Role</th>
               <th style={{ padding: "6px 8px" }}>Provider</th>
               <th style={{ padding: "6px 8px" }}>Model</th>
@@ -228,15 +228,15 @@ export function Settings() {
               const eff = effectiveByRole.get(role);
               const inherit = !f.provider && !f.model && !f.base_url;
               return (
-                <tr key={role} style={{ borderTop: "1px solid #eee", verticalAlign: "top" }}>
+                <tr key={role} style={{ borderTop: "1px solid var(--border-soft)", verticalAlign: "top" }}>
                   <td style={{ padding: "8px 8px", fontWeight: 600 }}>{role}</td>
                   <td style={{ padding: "4px 8px" }}><input value={f.provider} onChange={(e) => setRole(role, { provider: e.target.value })} style={{ ...input, width: 110 }} placeholder="inherit" /></td>
                   <td style={{ padding: "4px 8px" }}><input value={f.model} onChange={(e) => setRole(role, { model: e.target.value })} style={{ ...input, width: 150 }} placeholder="inherit" /></td>
                   <td style={{ padding: "4px 8px" }}><input value={f.base_url} onChange={(e) => setRole(role, { base_url: e.target.value })} style={{ ...input, width: 150 }} placeholder="inherit" /></td>
                   <td style={{ padding: "4px 8px" }}><input type="password" value={f.api_key} onChange={(e) => setRole(role, { api_key: e.target.value })} style={{ ...input, width: 150 }} placeholder="inherit" /></td>
                   <td style={{ padding: "8px 8px" }}><input type="checkbox" checked={f.enabled} onChange={(e) => setRole(role, { enabled: e.target.checked })} /></td>
-                  <td style={{ padding: "8px 8px", fontSize: 12, color: "#555" }}>
-                    {inherit ? <span style={{ color: "#888" }}>inherit</span>
+                  <td style={{ padding: "8px 8px", fontSize: 12, color: "var(--text-secondary)" }}>
+                    {inherit ? <span style={{ color: "var(--text-muted)" }}>inherit</span>
                       : <span>{eff ? `${eff.provider} / ${eff.model}` : "—"}{!eff?.enabled ? " · disabled" : ""}</span>}
                   </td>
                 </tr>
@@ -250,7 +250,7 @@ export function Settings() {
       <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
         <button onClick={save} disabled={!dirty} style={{ padding: "8px 18px" }}>Save</button>
         <button onClick={reset} style={{ padding: "8px 18px" }}>Reset to defaults</button>
-        <span style={{ fontSize: 12, color: "#888" }}>Reset clears all role rows back to "inherit".</span>
+        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Reset clears all role rows back to "inherit".</span>
       </div>
     </div>
   );

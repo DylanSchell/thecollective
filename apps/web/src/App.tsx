@@ -6,6 +6,8 @@ import { Board } from "./Board.js";
 import { Settings } from "./Settings.js";
 import { Releases } from "./Releases.js";
 import { FeatureRequest } from "./FeatureRequest.js";
+import { ThemeToggle } from "./ThemeToggle.js";
+import { useTheme } from "./useTheme.js";
 
 // Public intake route (issue #63). The SPA fallback serves index.html for these
 // paths, so we read the pathname to render the feature-request form standalone.
@@ -26,7 +28,7 @@ function viewFromPath(p: string): View {
 function renderBody(body: string) {
   return body.split(MENTION_RE).map((part, idx) =>
     part.startsWith("@")
-      ? <span key={idx} style={{ color: "#4f46e5", fontWeight: 600, background: "#eef2ff", borderRadius: 4, padding: "0 2px" }}>{part}</span>
+      ? <span key={idx} style={{ color: "#4f46e5", fontWeight: 600, background: "var(--accent-soft)", borderRadius: 4, padding: "0 2px" }}>{part}</span>
       : <span key={idx}>{part}</span>,
   );
 }
@@ -48,6 +50,7 @@ export function App() {
   const [mentionUnread, setMentionUnread] = useState(false);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const [userScrolledUp, setUserScrolledUp] = useState(false);
+  const { mode, setMode, effective } = useTheme();
 
   // Scroll to bottom helper — only scrolls if user hasn't manually scrolled up.
   // Scrolls the chat container DIRECTLY (scrollTop = scrollHeight) rather than
@@ -62,8 +65,8 @@ export function App() {
   }, [userScrolledUp]);
 
   const tabStyle = (active: boolean): CSSProperties => ({
-    padding: "6px 14px", borderRadius: 6, border: "1px solid " + (active ? "#4f46e5" : "#ccc"),
-    background: active ? "#eef2ff" : "#fff", cursor: "pointer", fontWeight: active ? 600 : 400,
+    padding: "6px 14px", borderRadius: 6, border: "1px solid " + (active ? "#4f46e5" : "var(--border-strong)"),
+    background: active ? "var(--accent-soft)" : "var(--bg-elevated)", cursor: "pointer", fontWeight: active ? 600 : 400,
   });
 
   useEffect(() => {
@@ -169,13 +172,14 @@ export function App() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh", fontFamily: "system-ui, sans-serif" }}>
-      <nav style={{ display: "flex", gap: 8, padding: "8px 12px", borderBottom: "1px solid #ddd", background: "#fff", flexShrink: 0, alignItems: "center" }}>
+      <nav style={{ display: "flex", gap: 8, padding: "8px 12px", borderBottom: "1px solid var(--border)", background: "var(--bg-elevated)", flexShrink: 0, alignItems: "center" }}>
         <button onClick={() => navigate("/chat")} style={tabStyle(view === "chat")}>Chat</button>
         <button onClick={() => navigate("/board")} style={tabStyle(view === "board")}>Board</button>
         <button onClick={() => navigate("/dashboard")} style={tabStyle(view === "dashboard")}>Dashboard</button>
         <button onClick={() => navigate("/settings")} style={tabStyle(view === "settings")}>Settings</button>
         <button onClick={() => navigate("/releases")} style={tabStyle(view === "releases")}>Releases</button>
         <button onClick={() => navigate("/feature-request")} title="Public feature request form" style={{ ...tabStyle(false), background: "#4f46e5", color: "#fff", borderColor: "#4f46e5" }}>Request a feature</button>
+        <ThemeToggle mode={mode} effective={effective} onChange={setMode} />
         <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12 }}>
           {(() => {
             const total = Object.values(unread).reduce((a, b) => a + b, 0);
@@ -188,7 +192,7 @@ export function App() {
               </button>
             );
           })()}
-          <span style={{ color: "#888", fontSize: 12, alignSelf: "center" }}>The Collective</span>
+          <span style={{ color: "var(--text-muted)", fontSize: 12, alignSelf: "center" }}>The Collective</span>
         </span>
       </nav>
       {view === "dashboard" ? (
@@ -201,7 +205,7 @@ export function App() {
         <div style={{ flex: 1, minHeight: 0 }}><Releases /></div>
       ) : (
         <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-      <aside style={{ width: 220, borderRight: "1px solid #ddd", padding: 12, background: "#fafafa" }}>
+      <aside style={{ width: 220, borderRight: "1px solid var(--border)", padding: 12, background: "var(--bg-subtle)" }}>
         <h2 style={{ fontSize: 15, marginTop: 0 }}>Channels</h2>
         <ul style={{ listStyle: "none", padding: 0 }}>
           {channels.map((c) => (
@@ -217,18 +221,18 @@ export function App() {
         <ul style={{ listStyle: "none", padding: 0, fontSize: 13 }}>
           {projects.map((p) => (
             <li key={p.id} style={{ padding: "4px 0" }}>
-              <strong>{p.name}</strong> <span style={{ color: "#888" }}>[{p.status}]</span>
+              <strong>{p.name}</strong> <span style={{ color: "var(--text-muted)" }}>[{p.status}]</span>
             </li>
           ))}
         </ul>
         <h2 style={{ fontSize: 15, marginTop: 20 }}>Ideas</h2>
         <ul style={{ listStyle: "none", padding: 0, fontSize: 13 }}>
-          {ideas.map((i) => <li key={i.id}>{i.title} <span style={{ color: "#888" }}>[{i.status}]</span></li>)}
+          {ideas.map((i) => <li key={i.id}>{i.title} <span style={{ color: "var(--text-muted)" }}>[{i.status}]</span></li>)}
         </ul>
       </aside>
 
       <main style={{ flex: 1, display: "flex", flexDirection: "column" }}>
-        <header style={{ padding: "10px 16px", borderBottom: "1px solid #ddd" }}>
+        <header style={{ padding: "10px 16px", borderBottom: "1px solid var(--border)" }}>
           <strong>{activeChannel ? `# ${activeChannel.name}` : "Select a channel"}</strong>
         </header>
         <div
@@ -240,46 +244,46 @@ export function App() {
             setUserScrolledUp(el.scrollHeight - el.scrollTop - el.clientHeight > 100);
           }}
         >
-          {active != null && messages.length === 0 && <p style={{ color: "#888" }}>No messages in the last 24 hours.</p>}
+          {active != null && messages.length === 0 && <p style={{ color: "var(--text-muted)" }}>No messages in the last 24 hours.</p>}
           {messages.map((m) => (
             <div key={m.id} style={{ marginBottom: 10, borderLeft: m.mentions.length > 0 ? "3px solid #4f46e5" : "3px solid transparent", paddingLeft: 8 }}>
-              <span style={{ color: "#555", fontSize: 12 }}>
+              <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>
                 <strong>{m.author}</strong> · {new Date(m.created_at).toLocaleTimeString()}
                 {m.mentions.length > 0 && <span style={{ marginLeft: 8, fontSize: 11, color: "#4f46e5", fontWeight: 600 }}>mentions {m.mentions.join(", ")}</span>}
               </span>
               <div style={{ whiteSpace: "pre-wrap" }}>{renderBody(m.body)}</div>
             </div>
           ))}
-          {active == null && <p style={{ color: "#888" }}>Pick a channel to chat.</p>}
+          {active == null && <p style={{ color: "var(--text-muted)" }}>Pick a channel to chat.</p>}
         </div>
-        <footer style={{ display: "flex", gap: 8, padding: 12, borderTop: "1px solid #ddd" }}>
+        <footer style={{ display: "flex", gap: 8, padding: 12, borderTop: "1px solid var(--border)" }}>
           <input
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && send()}
             placeholder="Message..."
-            style={{ flex: 1, padding: 8, borderRadius: 6, border: "1px solid #ccc" }}
+            style={{ flex: 1, padding: 8, borderRadius: 6, border: "1px solid var(--border-strong)" }}
           />
           <button onClick={send} disabled={active == null}>Send</button>
         </footer>
       </main>
 
-      <aside style={{ width: 260, borderLeft: "1px solid #ddd", padding: 12, background: "#fafafa" }}>
+      <aside style={{ width: 260, borderLeft: "1px solid var(--border)", padding: 12, background: "var(--bg-subtle)" }}>
         <h2 style={{ fontSize: 15, marginTop: 0 }}>Seed an idea</h2>
-        <input value={ideaTitle} onChange={(e) => setIdeaTitle(e.target.value)} placeholder="Idea title" style={{ width: "100%", padding: 8, marginBottom: 8, border: "1px solid #ccc", borderRadius: 6 }} />
-        <textarea value={ideaDesc} onChange={(e) => setIdeaDesc(e.target.value)} placeholder="Description" rows={4} style={{ width: "100%", padding: 8, marginBottom: 8, border: "1px solid #ccc", borderRadius: 6 }} />
+        <input value={ideaTitle} onChange={(e) => setIdeaTitle(e.target.value)} placeholder="Idea title" style={{ width: "100%", padding: 8, marginBottom: 8, border: "1px solid var(--border-strong)", borderRadius: 6 }} />
+        <textarea value={ideaDesc} onChange={(e) => setIdeaDesc(e.target.value)} placeholder="Description" rows={4} style={{ width: "100%", padding: 8, marginBottom: 8, border: "1px solid var(--border-strong)", borderRadius: 6 }} />
         <button onClick={submitIdea} style={{ width: "100%" }}>Submit idea</button>
-        <p style={{ fontSize: 12, color: "#888" }}>The manager agent can turn an open idea into a project.</p>
+        <p style={{ fontSize: 12, color: "var(--text-muted)" }}>The manager agent can turn an open idea into a project.</p>
         <h2 style={{ fontSize: 15, marginTop: 20 }}>Board</h2>
         {board && board.columns.map((col) => (
           <div key={col.status} style={{ marginBottom: 10 }}>
             <strong style={{ fontSize: 13 }}>{col.title} ({col.issues.length})</strong>
             <ul style={{ listStyle: "none", padding: 0, fontSize: 12 }}>
               {col.issues.map((i) => (
-                <li key={i.id} style={{ padding: "3px 0", borderBottom: "1px solid #eee" }}>
-                  {i.title} <span style={{ color: "#888" }}>[{i.priority}]</span>
-                  {i.labels.length > 0 && <span style={{ color: "#4338ca", fontSize: 11 }}> {i.labels.join(", ")}</span>}
-                  {i.due_date != null && <span style={{ color: "#888", fontSize: 11 }}> · due {new Date(i.due_date).toLocaleDateString()}</span>}
+                <li key={i.id} style={{ padding: "3px 0", borderBottom: "1px solid var(--border-soft)" }}>
+                  {i.title} <span style={{ color: "var(--text-muted)" }}>[{i.priority}]</span>
+                  {i.labels.length > 0 && <span style={{ color: "var(--accent-text)", fontSize: 11 }}> {i.labels.join(", ")}</span>}
+                  {i.due_date != null && <span style={{ color: "var(--text-muted)", fontSize: 11 }}> · due {new Date(i.due_date).toLocaleDateString()}</span>}
                 </li>
               ))}
             </ul>

@@ -5,7 +5,7 @@ import { api, type FeatureRequestResult } from "./api.js";
 const MIN_DESC = 20;
 
 const inputStyle: CSSProperties = {
-  width: "100%", padding: 10, borderRadius: 6, border: "1px solid #ccc",
+  width: "100%", padding: 10, borderRadius: 6, border: "1px solid var(--border-strong)",
   boxSizing: "border-box", fontSize: 14, marginTop: 4,
 };
 
@@ -73,13 +73,13 @@ export function FeatureRequest({ onDone, onBack }: Props) {
   if (result) {
     return (
       <div style={{ maxWidth: 520, margin: "80px auto", padding: 24, fontFamily: "system-ui, sans-serif" }}>
-        <div style={{ padding: 24, border: "1px solid #ddd", borderRadius: 10, background: "#fff" }}>
+        <div style={{ padding: 24, border: "1px solid var(--border)", borderRadius: 10, background: "var(--bg-elevated)" }}>
           <h1 style={{ fontSize: 20, marginTop: 0 }}>✓ Request submitted</h1>
           <p>Thanks! Your feature request was logged as <strong>issue #{result.id}</strong> on <strong>{selectedProject?.name ?? ("project #" + result.projectId)}</strong>.</p>
-          <p style={{ color: "#555", fontSize: 14 }}>The architect will pick it up to flesh out the spec, and a developer will implement it.</p>
+          <p style={{ color: "var(--text-secondary)", fontSize: 14 }}>The architect will pick it up to flesh out the spec, and a developer will implement it.</p>
           <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
             <a href="/" style={{ display: "inline-block", padding: "8px 16px", background: "#4f46e5", color: "#fff", borderRadius: 6, textDecoration: "none" }}>View the board</a>
-            <button onClick={() => { setResult(null); setDescription(""); }} style={{ padding: "8px 16px", borderRadius: 6, border: "1px solid #ccc", background: "#fff", cursor: "pointer" }}>Submit another</button>
+            <button onClick={() => { setResult(null); setDescription(""); }} style={{ padding: "8px 16px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>Submit another</button>
           </div>
         </div>
       </div>
@@ -92,7 +92,7 @@ export function FeatureRequest({ onDone, onBack }: Props) {
         <button onClick={onBack} style={{ marginBottom: 16, background: "none", border: "none", color: "#4f46e5", cursor: "pointer", fontSize: 14 }}>← Back to The Collective</button>
       )}
       <h1 style={{ fontSize: 24, marginTop: 0 }}>Request a feature</h1>
-      <p style={{ color: "#555", marginTop: 0 }}>Pick a project and describe the feature you'd like. It becomes a real issue on the board for the team to spec, build, and ship.</p>
+      <p style={{ color: "var(--text-secondary)", marginTop: 0 }}>Pick a project and describe the feature you'd like. It becomes a real issue on the board for the team to spec, build, and ship.</p>
 
       <label style={{ display: "block", marginBottom: 14, fontWeight: 600, fontSize: 14 }}>
         Project
@@ -103,17 +103,17 @@ export function FeatureRequest({ onDone, onBack }: Props) {
       </label>
 
       <label style={{ display: "block", marginBottom: 14, fontWeight: 600, fontSize: 14 }}>
-        Feature description <span style={{ color: "#888", fontWeight: 400 }}>(at least {MIN_DESC} characters)</span>
+        Feature description <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>(at least {MIN_DESC} characters)</span>
         <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={6} placeholder="Tell us what you'd like to see…" style={inputStyle} />
       </label>
 
       <div style={{ display: "flex", gap: 12 }}>
         <label style={{ flex: 1, display: "block", marginBottom: 14, fontWeight: 600, fontSize: 14 }}>
-          Your name <span style={{ color: "#888", fontWeight: 400 }}>(optional)</span>
+          Your name <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>(optional)</span>
           <input value={requesterName} onChange={(e) => setRequesterName(e.target.value)} placeholder="Jane Doe" style={inputStyle} />
         </label>
         <label style={{ flex: 1, display: "block", marginBottom: 14, fontWeight: 600, fontSize: 14 }}>
-          Your email <span style={{ color: "#888", fontWeight: 400 }}>(optional)</span>
+          Your email <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>(optional)</span>
           <input value={requesterEmail} onChange={(e) => setRequesterEmail(e.target.value)} placeholder="you@example.com" style={inputStyle} />
         </label>
       </div>
@@ -124,7 +124,7 @@ export function FeatureRequest({ onDone, onBack }: Props) {
       </div>
 
       {(error || clientError) && (
-        <div style={{ padding: 10, borderRadius: 6, background: "#fef2f2", color: "#b91c1c", border: "1px solid #fecaca", marginBottom: 12, fontSize: 14 }}>
+        <div style={{ padding: 10, borderRadius: 6, background: "var(--danger-bg)", color: "var(--danger-text)", border: "1px solid var(--danger-border)", marginBottom: 12, fontSize: 14 }}>
           {error ?? clientError}
         </div>
       )}
@@ -136,7 +136,7 @@ export function FeatureRequest({ onDone, onBack }: Props) {
       >
         {submitting ? "Submitting…" : "Submit feature request"}
       </button>
-      <p style={{ fontSize: 12, color: "#888", marginBottom: 0 }}>Submissions are rate-limited to prevent spam.</p>
+      <p style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 0 }}>Submissions are rate-limited to prevent spam.</p>
     </div>
   );
 }

@@ -222,11 +222,17 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
         kind: "project", id: p.id, title: p.name, hint: "Market this project / build a landing page.",
       }));
     case "devops":
-      // The DEPLOY lane is devops' primary queue: merged work that the manager
-      // parked in 'deploy' (not 'done') because it still needs shipping. Deploy
-      // it, verify over HTTP, then move the issue to done.
+      // The DEPLOY lane is devops' queue to SUPERVISE, not execute: a verified merge is
+      // the only thing that enters it, and the no-LLM deploy-runner owns every ship from
+      // there (runbook -> verify over HTTP -> done), including the platform self-deploy.
+      // DevOpsBot verifies shipped state and escalates stuck items — it never ships by
+      // hand or marks an unshipped issue done. in_progress/review entries are context for
+      // that supervision, not work to implement.
       return [...listIssues(db, { status: "deploy" }), ...listIssues(db, { status: "in_progress" }), ...listIssues(db, { status: "review" })].map((i): WorkItem => ({
-        kind: "issue", id: i.id, title: i.title, hint: "Deployment/release task: deploy this work (deploy lane first), verify it over HTTP, then move the issue to done.",
+        kind: "issue", id: i.id, title: i.title,
+        hint: i.status === "deploy"
+          ? "Deploy-lane item — SUPERVISE, do NOT ship: the no-LLM deploy-runner owns this ship deterministically (build -> verify over HTTP -> move to done), including the platform self-deploy. Do NOT run the deploy yourself and do NOT mark it done before the ship is verified — a false 'done' silently loses unshipped work. Verify the shipped state over HTTP (or docker ps); if the item is STUCK in the deploy lane, diagnose safely (is thecollective-deploy-runner running? what do its logs say?) and escalate in #management with your findings."
+          : "In-flight board work — context for your deployment supervision only: you never implement or review it; note its state only if it affects a deployment.",
       }));
     case "release": {
       // Release manager pending work (Spec 06): group issues into draft releases,

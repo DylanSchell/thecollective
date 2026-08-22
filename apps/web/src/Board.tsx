@@ -52,8 +52,8 @@ const liveClaimersFrom = (sessions: SessionRow[]): Set<string> => {
 function RankBadge({ rank }: { rank: string | null | undefined }) {
   if (rank !== "junior" && rank !== "senior") return null;
   const style: CSSProperties = rank === "junior"
-    ? { background: "#dcfce7", color: "#166534" }
-    : { background: "#ede9fe", color: "#6d28d9" };
+    ? { background: "var(--success-bg)", color: "var(--success-text)" }
+    : { background: "var(--accent-soft)", color: "#6d28d9" };
   return (
     <span title={"Ranked " + rank} style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, fontWeight: 600, ...style }}>
       {rank}
@@ -239,7 +239,7 @@ export function Board() {
   }, [board, filters, load]);
 
   const cardStyle = (i: IssueDto, dragging: boolean): CSSProperties => ({
-    background: "#fff", border: "1px solid " + (dragging ? "#4f46e5" : "#e2e8f0"),
+    background: "var(--bg-elevated)", border: "1px solid " + (dragging ? "#4f46e5" : "var(--border)"),
     borderRadius: 8, padding: "8px 10px", marginBottom: 8, cursor: "grab",
     boxShadow: dragging ? "0 4px 12px rgba(79,70,229,.25)" : "0 1px 2px rgba(0,0,0,.06)",
     opacity: dragging ? 0.6 : 1,
@@ -257,14 +257,14 @@ export function Board() {
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
         <label style={{ fontSize: 13 }}>Priority
           <select value={filters.priority ?? ""} onChange={(e) => setFilters((f) => ({ ...f, priority: e.target.value || undefined }))}
-            style={{ marginLeft: 6, padding: "5px 8px", borderRadius: 6, border: "1px solid #ccc" }}>
+            style={{ marginLeft: 6, padding: "5px 8px", borderRadius: 6, border: "1px solid var(--border-strong)" }}>
             <option value="">all</option>
             {["low", "medium", "high", "urgent"].map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
         </label>
         <label style={{ fontSize: 13 }}>Assignee
           <select value={filters.assigneeId ?? ""} onChange={(e) => setFilters((f) => ({ ...f, assigneeId: e.target.value ? Number(e.target.value) : undefined }))}
-            style={{ marginLeft: 6, padding: "5px 8px", borderRadius: 6, border: "1px solid #ccc" }}>
+            style={{ marginLeft: 6, padding: "5px 8px", borderRadius: 6, border: "1px solid var(--border-strong)" }}>
             <option value="">anyone</option>
             {users.map((u) => <option key={u.id} value={u.id}>{u.name} ({u.role})</option>)}
           </select>
@@ -274,19 +274,19 @@ export function Board() {
             Labels
             {labelOptions.map((l) => (
               <button key={l} onClick={() => toggleLabel(l)}
-                style={{ fontSize: 12, padding: "3px 10px", borderRadius: 999, border: "1px solid #cbd5e1",
-                  background: filters.label === l ? "#4f46e5" : "#fff", color: filters.label === l ? "#fff" : "#334155", cursor: "pointer" }}>
+                style={{ fontSize: 12, padding: "3px 10px", borderRadius: 999, border: "1px solid var(--border-strong)",
+                  background: filters.label === l ? "var(--accent)" : "var(--bg-elevated)", color: filters.label === l ? "#fff" : "var(--text-secondary)", cursor: "pointer" }}>
                 {l}
               </button>
             ))}
           </span>
         )}
         {Object.keys(filters).length > 0 && (
-          <button onClick={() => setFilters({})} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid #ccc", background: "#fff", cursor: "pointer" }}>Clear filters</button>
+          <button onClick={() => setFilters({})} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>Clear filters</button>
         )}
-        <span style={{ marginLeft: "auto", fontSize: 12, color: "#888" }}>WIP limits: in_progress ≤ 1 · review ≤ 2 · deploy = pending deployment · drag within a lane to reorder</span>
+        <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--text-muted)" }}>WIP limits: in_progress ≤ 1 · review ≤ 2 · deploy = pending deployment · drag within a lane to reorder</span>
       </div>
-      {notice && <div style={{ marginBottom: 10, padding: "8px 12px", borderRadius: 6, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: 13 }}>{notice}</div>}
+      {notice && <div style={{ marginBottom: 10, padding: "8px 12px", borderRadius: 6, background: "var(--danger-bg)", border: "1px solid var(--danger-border)", color: "var(--danger-text)", fontSize: 13 }}>{notice}</div>}
       <style>{"@keyframes livepulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }"}</style>
 
       <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
@@ -309,17 +309,17 @@ export function Board() {
                 else moveIssue(dragId, col.status);
               }}
               style={{
-                flex: 1, minWidth: 220, background: isOver ? "#eef2ff" : "#f8fafc",
-                border: "1px solid " + (isOver ? "#4f46e5" : "#e2e8f0"), borderRadius: 10, padding: 10,
+                flex: 1, minWidth: 220, background: isOver ? "var(--accent-soft)" : "var(--bg-sunken)",
+                border: "1px solid " + (isOver ? "#4f46e5" : "var(--border)"), borderRadius: 10, padding: 10,
                 minHeight: 200,
               }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                 <strong style={{ fontSize: 14 }}>{col.title}</strong>
-                <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 999, background: full ? "#fee2e2" : "#e2e8f0", color: full ? "#b91c1c" : "#475569", fontWeight: 600 }}>
+                <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 999, background: full ? "var(--danger-bg)" : "var(--border)", color: full ? "var(--danger-text)" : "var(--text-secondary)", fontWeight: 600 }}>
                   {limit > 0 ? col.issues.length + "/" + limit : col.issues.length}
                 </span>
               </div>
-              {col.issues.length === 0 && <div style={{ color: "#94a3b8", fontSize: 12, textAlign: "center", padding: "20px 0" }}>Drop issues here</div>}
+              {col.issues.length === 0 && <div style={{ color: "var(--text-faint)", fontSize: 12, textAlign: "center", padding: "20px 0" }}>Drop issues here</div>}
               {col.issues.map((i, idx) => {
                 const u = i.assignee_id != null ? userById.get(i.assignee_id) : undefined;
                 // Avatar = the LIVE WORKER (the claim), only while running — NOT the
@@ -359,7 +359,7 @@ export function Board() {
                           <button
                             title="Delete this item"
                             onClick={(e) => { e.stopPropagation(); removeIssue(i.id, i.title); }}
-                            style={{ background: "none", border: "none", cursor: "pointer", color: "#cbd5e1", fontSize: 14, padding: "0 2px", lineHeight: 1 }}
+                            style={{ background: "none", border: "none", cursor: "pointer", color: "var(--border-strong)", fontSize: 14, padding: "0 2px", lineHeight: 1 }}
                           >
                             🗑
                           </button>
@@ -386,7 +386,7 @@ export function Board() {
                       </div>
                       {/* Spec badge + rank badge (issue #103) */}
                       {i.spec && i.spec.trim() !== "" && (
-                        <span title="Has a spec" style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "#fef3c7", color: "#92400e", fontWeight: 600 }}>
+                        <span title="Has a spec" style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "var(--warning-bg)", color: "var(--warning-text)", fontWeight: 600 }}>
                           spec
                         </span>
                       )}
@@ -394,7 +394,7 @@ export function Board() {
                       {i.labels.length > 0 && (
                         <div style={{ display: "flex", gap: 4, marginTop: 6, flexWrap: "wrap" }}>
                           {i.labels.map((l) => (
-                            <span key={l} style={{ fontSize: 11, padding: "1px 8px", borderRadius: 999, background: "#e0e7ff", color: "#4338ca" }}>{l}</span>
+                            <span key={l} style={{ fontSize: 11, padding: "1px 8px", borderRadius: 999, background: "var(--accent-soft)", color: "var(--accent-text)" }}>{l}</span>
                           ))}
                         </div>
                       )}
@@ -410,7 +410,7 @@ export function Board() {
                           </a>
                         </div>
                       )}
-                      <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontSize: 11, color: "#64748b" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontSize: 11, color: "var(--text-muted)" }}>
                         <span>{u ? u.name : "unassigned"}</span>
                         {i.due_date != null && (
                           <span style={{ color: isOverdue(i) ? "#dc2626" : "#64748b", fontWeight: isOverdue(i) ? 700 : 400 }}>
@@ -427,7 +427,7 @@ export function Board() {
           );
         })}
       </div>
-      {!board && <p style={{ color: "#888" }}>Loading board…</p>}
+      {!board && <p style={{ color: "var(--text-muted)" }}>Loading board…</p>}
 
       {/* Detail view popup */}
       {detailIssue && (
@@ -442,7 +442,7 @@ export function Board() {
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
-              background: "#fff", borderRadius: 12, padding: 24, maxWidth: 640,
+              background: "var(--bg-elevated)", borderRadius: 12, padding: 24, maxWidth: 640,
               width: "90%", maxHeight: "80vh", overflowY: "auto",
               boxShadow: "0 8px 32px rgba(0,0,0,.2)",
             }}
@@ -455,21 +455,22 @@ export function Board() {
                   {/* Issue #106: priority was read-only (a static chip) — items
                       created via intake or by agents default to "medium" and the
                       reporter saw no way to update severity. It is now an inline
-                      select persisted via PATCH issues/:id. */}
+                      select persisted via PATCH issues/:id. Colors use theme
+                      tokens so it reads correctly in dark mode (#225). */}
                   <select
                     value={detailIssue.priority}
                     title="Set priority"
                     onChange={(e) => savePriority(detailIssue.id, e.target.value as IssueDto["priority"])}
-                    style={{ fontSize: 12, padding: "2px 6px", borderRadius: 999, border: "1px solid #cbd5e1", background: PRIORITY_COLORS[detailIssue.priority] ?? "#94a3b8", color: "#fff", fontWeight: 600, cursor: "pointer" }}
+                    style={{ fontSize: 12, padding: "2px 6px", borderRadius: 999, border: "1px solid var(--border-strong)", background: PRIORITY_COLORS[detailIssue.priority] ?? "#94a3b8", color: "#fff", fontWeight: 600, cursor: "pointer" }}
                   >
                     {(["low", "medium", "high", "urgent"] as const).map((p) => <option key={p} value={p}>{p}</option>)}
                   </select>
-                  <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 999, background: "#e2e8f0", color: "#475569" }}>{detailIssue.status}</span>
+                  <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 999, background: "var(--bg-muted)", color: "var(--text-secondary)" }}>{detailIssue.status}</span>
                   {detailIssue.labels.length > 0 && detailIssue.labels.map((l) => (
-                    <span key={l} style={{ fontSize: 11, padding: "1px 8px", borderRadius: 999, background: "#e0e7ff", color: "#4338ca" }}>{l}</span>
+                    <span key={l} style={{ fontSize: 11, padding: "1px 8px", borderRadius: 999, background: "var(--accent-soft)", color: "var(--accent-text)" }}>{l}</span>
                   ))}
                   {detailIssue.spec && detailIssue.spec.trim() !== "" && (
-                    <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "#fef3c7", color: "#92400e", fontWeight: 600 }}>spec</span>
+                    <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "var(--warning-bg)", color: "var(--warning-text)", fontWeight: 600 }}>spec</span>
                   )}
                   {/* Issue #103: show the assigned rank in the detail header too */}
                   <RankBadge rank={detailIssue.spec_rank} />
@@ -477,7 +478,7 @@ export function Board() {
               </div>
               <button
                 onClick={() => setDetailIssue(null)}
-                style={{ background: "none", border: "none", fontSize: 20, cursor: "pointer", color: "#64748b", lineHeight: 1 }}
+                style={{ background: "none", border: "none", fontSize: 20, cursor: "pointer", color: "var(--text-muted)", lineHeight: 1 }}
               >
                 ✕
               </button>
@@ -485,7 +486,7 @@ export function Board() {
 
             {/* Description */}
             <div style={{ marginBottom: 16 }}>
-              <strong style={{ fontSize: 13, color: "#64748b" }}>Description</strong>
+              <strong style={{ fontSize: 13, color: "var(--text-muted)" }}>Description</strong>
               <div style={{ fontSize: 13, whiteSpace: "pre-wrap", marginTop: 4, lineHeight: 1.5 }}>{detailIssue.description || "(no description)"}</div>
             </div>
 
@@ -493,32 +494,32 @@ export function Board() {
                 apply them. This editor adds/removes labels on the item, persisted
                 via PATCH issues/:id. Existing board labels are quick-add chips. */}
             <div style={{ marginBottom: 16 }}>
-              <strong style={{ fontSize: 13, color: "#64748b" }}>Labels</strong>
+              <strong style={{ fontSize: 13, color: "var(--text-muted)" }}>Labels</strong>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6, alignItems: "center" }}>
                 {detailIssue.labels.map((l) => (
                   <span key={l} title="Click to remove"
                     onClick={() => removeLabel(detailIssue.id, l)}
-                    style={{ fontSize: 12, padding: "2px 10px", borderRadius: 999, background: "#e0e7ff", color: "#4338ca", cursor: "pointer", border: "1px solid #c7d2fe" }}>
+                    style={{ fontSize: 12, padding: "2px 10px", borderRadius: 999, background: "var(--accent-soft)", color: "var(--accent-text)", cursor: "pointer", border: "1px solid var(--accent-border)" }}>
                     {l} ✕
                   </span>
                 ))}
-                {detailIssue.labels.length === 0 && <span style={{ fontSize: 12, color: "#94a3b8", fontStyle: "italic" }}>no labels</span>}
+                {detailIssue.labels.length === 0 && <span style={{ fontSize: 12, color: "var(--text-faint)", fontStyle: "italic" }}>no labels</span>}
                 <input
                   value={labelDraft}
                   onChange={(e) => setLabelDraft(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addLabel(detailIssue.id, labelDraft); } }}
                   placeholder="new label…"
-                  style={{ padding: "5px 8px", borderRadius: 6, border: "1px solid #ccc", fontSize: 12, width: 110 }}
+                  style={{ padding: "5px 8px", borderRadius: 6, border: "1px solid var(--border-strong)", fontSize: 12, width: 110 }}
                 />
                 <button onClick={() => addLabel(detailIssue.id, labelDraft)}
-                  style={{ fontSize: 12, padding: "5px 10px", borderRadius: 6, border: "1px solid #ccc", background: "#fff", cursor: "pointer" }}>Add</button>
+                  style={{ fontSize: 12, padding: "5px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>Add</button>
               </div>
               {labelOptions.length > 0 && (
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8, alignItems: "center" }}>
-                  <span style={{ fontSize: 11, color: "#94a3b8" }}>Existing:</span>
+                  <span style={{ fontSize: 11, color: "var(--text-faint)" }}>Existing:</span>
                   {labelOptions.filter((l) => !detailIssue.labels.includes(l)).map((l) => (
                     <button key={l} onClick={() => addLabel(detailIssue.id, l)}
-                      style={{ fontSize: 11, padding: "2px 10px", borderRadius: 999, border: "1px dashed #cbd5e1", background: "#f8fafc", color: "#334155", cursor: "pointer" }}>
+                      style={{ fontSize: 11, padding: "2px 10px", borderRadius: 999, border: "1px dashed var(--border-strong)", background: "var(--bg-sunken)", color: "var(--text-secondary)", cursor: "pointer" }}>
                       + {l}
                     </button>
                   ))}
@@ -527,7 +528,7 @@ export function Board() {
             </div>
 
             {/* Metadata */}
-            <div style={{ display: "flex", gap: 16, fontSize: 12, color: "#64748b", marginBottom: 16, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", gap: 16, fontSize: 12, color: "var(--text-muted)", marginBottom: 16, flexWrap: "wrap" }}>
               <span>Created: {fmtDate(detailIssue.created_at)}</span>
               <span>Updated: {fmtDate(detailIssue.updated_at)}</span>
               {detailIssue.assignee_id != null && (
@@ -551,7 +552,7 @@ export function Board() {
                   <button
                     onClick={() => setTraceSession(liveSession)}
                     title="The worker re-exports its rendered session trace every minute — this follows the running session live."
-                    style={{ fontSize: 12, fontWeight: 600, color: "#047857", background: "#ecfdf5", border: "1px solid #a7f3d0", borderRadius: 6, padding: "6px 12px", cursor: "pointer" }}
+                    style={{ fontSize: 12, fontWeight: 600, color: "var(--success-text)", background: "var(--success-bg)", border: "1px solid var(--success-border)", borderRadius: 6, padding: "6px 12px", cursor: "pointer" }}
                   >● Live session trace — click to view</button>
                 </div>
               ) : null;
@@ -560,16 +561,16 @@ export function Board() {
             {/* Spec */}
             {detailIssue.spec && detailIssue.spec.trim() !== "" ? (
               <div>
-                <strong style={{ fontSize: 13, color: "#64748b" }}>Spec</strong>
+                <strong style={{ fontSize: 13, color: "var(--text-muted)" }}>Spec</strong>
                 <div style={{
                   fontSize: 13, whiteSpace: "pre-wrap", marginTop: 4, lineHeight: 1.5,
-                  padding: 12, background: "#f8fafc", borderRadius: 8, border: "1px solid #e2e8f0",
+                  padding: 12, background: "var(--bg-sunken)", borderRadius: 8, border: "1px solid var(--border)",
                 }}>
                   {detailIssue.spec}
                 </div>
               </div>
             ) : (
-              <div style={{ fontSize: 13, color: "#94a3b8", fontStyle: "italic" }}>No spec yet</div>
+              <div style={{ fontSize: 13, color: "var(--text-faint)", fontStyle: "italic" }}>No spec yet</div>
             )}
           </div>
         </div>
