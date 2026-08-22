@@ -75,7 +75,7 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "create_project",
-    description: "Create a new project in the store.",
+    description: "Create a new project in the store. When ideaId is given, the idea is consumed (status seeded) and its title + description become the project's initial feature-request ticket (created deterministically — linked to the new project).",
     inputSchema: {
       type: "object",
       properties: {

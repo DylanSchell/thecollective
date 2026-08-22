@@ -17,9 +17,44 @@ function seed(db: Db): void {
   db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-inprog','','in_progress','medium',1,1)");
   db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-done','','done','medium',1,1)");
 }
+describe("createProject deterministic initial ticket", () => {
+  let db: Db;
+  beforeEach(() => { db = makeDb(); });
+
+  it("seeding an idea creates the initial feature-request issue from the idea record (no LLM involved)", () => {
+    db.run("INSERT INTO ideas (title, description, submitted_by, status, created_at) VALUES ('My Idea','my idea description',1,'open',1)");
+    const ideaId = db.get<{ id: number }>("SELECT id FROM ideas WHERE title='My Idea'")!.id;
+    const proj = createProject(db, { name: "MyProject", ideaId });
+    // Project created + idea consumed deterministically.
+    expect(getProject(db, proj.id)?.idea_id).toBe(ideaId);
+    expect(db.get<{ status: string }>("SELECT status FROM ideas WHERE id=?", ideaId)?.status).toBe("seeded");
+    // Initial ticket exists, linked to the new project, carrying the idea verbatim.
+    const issues = db.query<{ project_id: number; title: string; description: string; status: string }>(
+      "SELECT project_id, title, description, status FROM issues",
+    );
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({
+      project_id: proj.id, title: "My Idea", description: "my idea description", status: "todo",
+    });
+  });
+
+  it("a project created WITHOUT an idea gets no initial ticket", () => {
+    const proj = createProject(db, { name: "Plain" });
+    expect(db.query("SELECT * FROM issues")).toHaveLength(0);
+    expect(getProject(db, proj.id)?.idea_id).toBeNull();
+  });
+
+  it("an ideaId with no idea row still creates the project (no ticket, no crash)", () => {
+    const proj = createProject(db, { name: "Ghost", ideaId: 999 });
+    expect(getProject(db, proj.id)?.name).toBe("Ghost");
+    expect(db.query("SELECT * FROM issues")).toHaveLength(0);
+  });
+});
+
 describe("getPendingWork role-matched queue", () => {
   let db: Db;
   beforeEach(() => { db = makeDb(); seed(db); });
+
   it("manager sees unseeded ideas + manager-assigned issues only — NEVER unassigned todos (assignment is deterministic)", () => {
     const w = getPendingWork(db, "manager");
     // idea-open is unseeded (seeding is the manager's job). issue-todo is
