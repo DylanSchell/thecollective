@@ -124,6 +124,28 @@ export function Board() {
     });
   }, [flash, load, filters]);
 
+  // Issue #106: items always showed "medium" because intake/agent-created
+  // issues default to it and there was no way to change severity. The detail
+  // popup edits priority through the same PATCH issues/:id route used for
+  // labels; optimistic in-place update (detail + board), revert with a notice
+  // if the server rejects.
+  const savePriority = useCallback((id: number, priority: IssueDto["priority"]) => {
+    setDetailIssue((d) => (d && d.id === id ? { ...d, priority } : d));
+    setBoard((b) => (b
+      ? {
+          ...b,
+          columns: b.columns.map((c) => ({
+            ...c,
+            issues: c.issues.map((i) => (i.id === id ? { ...i, priority } : i)),
+          })),
+        }
+      : b));
+    api.updateIssue(id, { priority }).catch(() => {
+      flash("Failed to update priority");
+      load(filters);
+    });
+  }, [flash, load, filters]);
+
   // Add a label to the detail popup's issue: trims, dedupes, and ignores blanks.
   const addLabel = (id: number, raw: string) => {
     const label = raw.trim().replace(/\s+/g, " ");
@@ -429,8 +451,19 @@ export function Board() {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16 }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: 18 }}>{detailIssue.title}</h3>
-                <div style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
-                  <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 999, background: PRIORITY_COLORS[detailIssue.priority] ?? "#94a3b8", color: "#fff" }}>{detailIssue.priority}</span>
+                <div style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap", alignItems: "center" }}>
+                  {/* Issue #106: priority was read-only (a static chip) — items
+                      created via intake or by agents default to "medium" and the
+                      reporter saw no way to update severity. It is now an inline
+                      select persisted via PATCH issues/:id. */}
+                  <select
+                    value={detailIssue.priority}
+                    title="Set priority"
+                    onChange={(e) => savePriority(detailIssue.id, e.target.value as IssueDto["priority"])}
+                    style={{ fontSize: 12, padding: "2px 6px", borderRadius: 999, border: "1px solid #cbd5e1", background: PRIORITY_COLORS[detailIssue.priority] ?? "#94a3b8", color: "#fff", fontWeight: 600, cursor: "pointer" }}
+                  >
+                    {(["low", "medium", "high", "urgent"] as const).map((p) => <option key={p} value={p}>{p}</option>)}
+                  </select>
                   <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 999, background: "#e2e8f0", color: "#475569" }}>{detailIssue.status}</span>
                   {detailIssue.labels.length > 0 && detailIssue.labels.map((l) => (
                     <span key={l} style={{ fontSize: 11, padding: "1px 8px", borderRadius: 999, background: "#e0e7ff", color: "#4338ca" }}>{l}</span>
