@@ -1024,8 +1024,9 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         };
       }
       case "devops":
-        // The DEPLOY lane is devops's queue (status 'deploy' -> done via the
-        // runbook). NOT in_progress/review — those belong to the dev + architect;
+        // The DEPLOY lane is devops's queue to SUPERVISE (status 'deploy' -> done via the
+        // no-LLM deploy-runner, which ships it deterministically). NOT in_progress/review —
+        // those belong to the dev + architect;
         // counting them made a devops worker launch on unrelated state (e.g. a
         // rework sitting in in_progress) and squat the single-worker slot while
         // the deploy lane was empty.
