@@ -66,7 +66,7 @@ export function App() {
 
   const tabStyle = (active: boolean): CSSProperties => ({
     padding: "6px 14px", borderRadius: 6, border: "1px solid " + (active ? "#4f46e5" : "var(--border-strong)"),
-    background: active ? "#eef2ff" : "#fff", cursor: "pointer", fontWeight: active ? 600 : 400,
+    background: active ? "var(--accent-soft)" : "var(--bg-elevated)", cursor: "pointer", fontWeight: active ? 600 : 400,
   });
 
   useEffect(() => {

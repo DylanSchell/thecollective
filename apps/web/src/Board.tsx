@@ -253,7 +253,7 @@ export function Board() {
             {labelOptions.map((l) => (
               <button key={l} onClick={() => toggleLabel(l)}
                 style={{ fontSize: 12, padding: "3px 10px", borderRadius: 999, border: "1px solid var(--border-strong)",
-                  background: filters.label === l ? "#4f46e5" : "#fff", color: filters.label === l ? "#fff" : "#334155", cursor: "pointer" }}>
+                  background: filters.label === l ? "var(--accent)" : "var(--bg-elevated)", color: filters.label === l ? "#fff" : "var(--text-secondary)", cursor: "pointer" }}>
                 {l}
               </button>
             ))}
@@ -287,13 +287,13 @@ export function Board() {
                 else moveIssue(dragId, col.status);
               }}
               style={{
-                flex: 1, minWidth: 220, background: isOver ? "#eef2ff" : "#f8fafc",
+                flex: 1, minWidth: 220, background: isOver ? "var(--accent-soft)" : "var(--bg-sunken)",
                 border: "1px solid " + (isOver ? "#4f46e5" : "var(--border)"), borderRadius: 10, padding: 10,
                 minHeight: 200,
               }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                 <strong style={{ fontSize: 14 }}>{col.title}</strong>
-                <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 999, background: full ? "#fee2e2" : "var(--border)", color: full ? "#b91c1c" : "#475569", fontWeight: 600 }}>
+                <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 999, background: full ? "var(--danger-bg)" : "var(--border)", color: full ? "var(--danger-text)" : "var(--text-secondary)", fontWeight: 600 }}>
                   {limit > 0 ? col.issues.length + "/" + limit : col.issues.length}
                 </span>
               </div>
@@ -465,7 +465,7 @@ export function Board() {
                 {detailIssue.labels.map((l) => (
                   <span key={l} title="Click to remove"
                     onClick={() => removeLabel(detailIssue.id, l)}
-                    style={{ fontSize: 12, padding: "2px 10px", borderRadius: 999, background: "var(--accent-soft)", color: "var(--accent-text)", cursor: "pointer", border: "1px solid #c7d2fe" }}>
+                    style={{ fontSize: 12, padding: "2px 10px", borderRadius: 999, background: "var(--accent-soft)", color: "var(--accent-text)", cursor: "pointer", border: "1px solid var(--accent-border)" }}>
                     {l} ✕
                   </span>
                 ))}
@@ -518,7 +518,7 @@ export function Board() {
                   <button
                     onClick={() => setTraceSession(liveSession)}
                     title="The worker re-exports its rendered session trace every minute — this follows the running session live."
-                    style={{ fontSize: 12, fontWeight: 600, color: "#047857", background: "var(--success-bg)", border: "1px solid #a7f3d0", borderRadius: 6, padding: "6px 12px", cursor: "pointer" }}
+                    style={{ fontSize: 12, fontWeight: 600, color: "var(--success-text)", background: "var(--success-bg)", border: "1px solid var(--success-border)", borderRadius: 6, padding: "6px 12px", cursor: "pointer" }}
                   >● Live session trace — click to view</button>
                 </div>
               ) : null;
