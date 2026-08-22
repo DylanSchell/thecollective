@@ -1,0 +1,96 @@
+/* Theme tokens for the Collective web UI (issue #100).
+ *
+ * The app styles with inline CSS, so components reference these tokens through
+ * var(--...) so a theme switch is a single attribute flip on <html> rather than
+ * re-skinning every component. The light palette matches the previous
+ * hard-coded values; the dark palette is tuned for readability.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* surfaces */
+  --bg: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #fafafa;
+  --bg-sunken: #f8fafc;
+  --bg-muted: #f1f5f9;
+
+  /* text */
+  --text: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --text-faint: #94a3b8;
+
+  /* borders */
+  --border: #e2e8f0;
+  --border-soft: #eee;
+  --border-strong: #cbd5e1;
+
+  /* accent (indigo) */
+  --accent: #4f46e5;
+  --accent-soft: #eef2ff;
+  --accent-text: #4338ca;
+  --accent-border: #c7d2fe;
+
+  /* semantic */
+  --danger-bg: #fef2f2;
+  --danger-border: #fecaca;
+  --danger-text: #b91c1c;
+  --success-bg: #f0fdf4;
+  --success-border: #bbf7d0;
+  --success-text: #15803d;
+  --warning-bg: #fef3c7;
+  --warning-text: #92400e;
+
+  --code-bg: #f8fafc;
+  --overlay: rgba(15, 23, 42, 0.55);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* surfaces */
+  --bg: #0b1120;
+  --bg-elevated: #0f172a;
+  --bg-subtle: #0f172a;
+  --bg-sunken: #0b1220;
+  --bg-muted: #1e293b;
+
+  /* text */
+  --text: #e2e8f0;
+  --text-secondary: #94a3b8;
+  --text-muted: #94a3b8;
+  --text-faint: #64748b;
+
+  /* borders */
+  --border: #1e293b;
+  --border-soft: #1e293b;
+  --border-strong: #334155;
+
+  /* accent (indigo) */
+  --accent: #6366f1;
+  --accent-soft: #312e81;
+  --accent-text: #c7d2fe;
+  --accent-border: #4338ca;
+
+  /* semantic */
+  --danger-bg: #450a0a;
+  --danger-border: #7f1d1d;
+  --danger-text: #fecaca;
+  --success-bg: #052e16;
+  --success-border: #166534;
+  --success-text: #bbf7d0;
+  --warning-bg: #451a03;
+  --warning-text: #fcd34d;
+
+  --code-bg: #0b1220;
+  --overlay: rgba(0, 0, 0, 0.72);
+}
+
+/* Smooth the theme transition without being distracting. */
+html,
+body {
+  background: var(--bg);
+  color: var(--text);
+}

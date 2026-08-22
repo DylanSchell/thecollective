@@ -4,6 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>The Collective</title>
+    <script>
+      // Issue #100: apply the effective theme before first paint so there is no
+      // flash of the wrong theme. Reads the persisted mode (default "system")
+      // and resolves it against the OS preference, then sets data-theme on <html>.
+      (function () {
+        try {
+          var m = localStorage.getItem("collective.theme");
+          if (m !== "light" && m !== "dark") m = "system";
+          var dark = m === "dark" || (m === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          var eff = dark ? "dark" : "light";
+          document.documentElement.setAttribute("data-theme", eff);
+          document.documentElement.style.colorScheme = eff;
+        } catch (e) { /* ignore */ }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
