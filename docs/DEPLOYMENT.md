@@ -62,6 +62,44 @@ collective's own repo. This mount is optional — it is not needed for project w
 
 See [docs/TOOLS.md](TOOLS.md) and [docs/AGENTS.md](AGENTS.md).
 
+### Agent identity push access (Forgejo write collaborators)
+
+Every agent acts on the git host as **itself** — the per-identity token from the
+`FORGEJO_TOKENS_FILE` map (`~/.collective/forgejo-agent-tokens.json` on the host,
+keyed by email local-part, e.g. `rex`). For an agent to push feature branches and
+open PRs it must be a **write collaborator** on the repos it works on.
+
+> **Root cause (issue #111):** agents (rex, juniorbot, pebble, vitruvius) are members
+> of the `thecollective` ORG, which grants push on **org-owned** repos, but the
+> canonical project repo lives under a **personal** namespace (`dylan/thecollective`)
+> — and personal repos do **not** inherit org membership. An agent that is not an
+> explicit write collaborator there is rejected at pre-receive:
+> `"User rex is not allowed to push to branch feat/..."`, even though its token is
+> valid and scoped for write (the same token has push on the org repos). This is a
+> Forgejo **config** gap, not a code bug — it must not be "fixed" in code or by
+> weakening branch protection (main stays protected; feature branches stay open).
+
+Audit every agent identity's push access (read-only, no changes):
+
+```bash
+FORGEJO_BASE_URL="$GIT_HOST_BASE_URL" FORGEJO_TOKENS_FILE=~/.collective/forgejo-agent-tokens.json \
+  bash scripts/forgejo-agent-provision.sh --audit
+```
+
+Grant a missing write collaborator (requires a repo-owner/admin token on the target
+repo):
+
+```bash
+FORGEJO_ADMIN_TOKEN=<owner-admin-token> \
+FORGEJO_BASE_URL="$GIT_HOST_BASE_URL" FORGEJO_TOKENS_FILE=~/.collective/forgejo-agent-tokens.json \
+  bash scripts/forgejo-agent-provision.sh --apply
+```
+
+The script is idempotent, verifies each token authenticates as the intended identity
+(impersonation guard), and re-checks push with the **agent's** token after each grant.
+`MANAGE_REPOS` (default `dylan/thecollective`) and `IDENTITIES` (default: all token
+file keys) let you scope the run.
+
 ## Running agents outside Docker
 
 The `agents` service is optional. If you prefer to run agents on the host — e.g. to
