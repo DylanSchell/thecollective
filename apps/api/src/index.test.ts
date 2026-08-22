@@ -1276,10 +1276,10 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     const bad = await req(app, "/api/feature-requests", { body: { projectId: 999, description: "A brand new feature worth adding here" } });
     expect(bad.status).toBe(422);
 
-    // non-public project -> 422
+    // non-deployable project -> still accepted (feature intake is not restricted to deployable projects)
     const internal = db.get<{ id: number }>("SELECT id FROM projects WHERE name='Internal'")!.id;
     const notPublic = await req(app, "/api/feature-requests", { body: { projectId: internal, description: "A brand new feature worth adding here" } });
-    expect(notPublic.status).toBe(422);
+    expect(notPublic.status).toBe(201);
 
     // description too short -> 422
     const pub = db.get<{ id: number }>("SELECT id FROM projects WHERE name='Aircade'")!.id;

@@ -503,7 +503,6 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     }
     const project = projects.getProject(db, input.projectId);
     if (!project) return c.json({ error: "unknown project", projectId: input.projectId }, 422);
-    if (!project.deployable) return c.json({ error: "project is not accepting feature requests", projectId: input.projectId }, 422);
     const description = input.description.trim();
     if (description.length < 20) {
       return c.json({ error: "feature description too short — please add at least 20 characters" }, 422);
