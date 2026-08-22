@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { IssueDto } from "@collective/contracts";
 import { api, type BoardDto, type BoardQuery } from "./api.js";
+import { TraceModal, type TraceSession } from "./TraceModal.js";
 
 const PRIORITY_COLORS: Record<string, string> = { low: "#64748b", medium: "#d97706", high: "#dc2626", urgent: "#7f1d1d" };
 const COLUMNS: { status: string; title: string }[] = [
@@ -59,6 +60,10 @@ export function Board() {
   const [notice, setNotice] = useState<string | null>(null);
   // Detail view popup: which issue is being viewed.
   const [detailIssue, setDetailIssue] = useState<IssueDto | null>(null);
+  // Session trace popup: which session's trace is being viewed. Opened in place
+  // (a modal) instead of navigating to /dashboard?trace=... so the board tab
+  // does not silently switch away (issue #101).
+  const [traceSession, setTraceSession] = useState<TraceSession | null>(null);
 
   const load = useCallback((q: BoardQuery) => {
     api.board(q).then(setBoard).catch(console.error);
@@ -303,7 +308,7 @@ export function Board() {
                           );
                           return liveSession ? (
                             <span
-                              onClick={(e) => { e.stopPropagation(); window.location.href = "/dashboard?trace=" + liveSession.id; }}
+                              onClick={(e) => { e.stopPropagation(); setTraceSession(liveSession); }}
                               style={{ marginLeft: "auto", display: "inline-flex" }}
                             >{chip}</span>
                           ) : (
@@ -422,7 +427,7 @@ export function Board() {
               return liveSession ? (
                 <div style={{ marginBottom: 16 }}>
                   <button
-                    onClick={() => { window.location.href = "/dashboard?trace=" + liveSession.id; }}
+                    onClick={() => setTraceSession(liveSession)}
                     title="The worker re-exports its rendered session trace every minute — this follows the running session live."
                     style={{ fontSize: 12, fontWeight: 600, color: "#047857", background: "#ecfdf5", border: "1px solid #a7f3d0", borderRadius: 6, padding: "6px 12px", cursor: "pointer" }}
                   >● Live session trace — click to view</button>
@@ -447,6 +452,11 @@ export function Board() {
           </div>
         </div>
       )}
+
+      {/* Session trace popup (issue #101): view a live/recorded trace without
+          leaving the board tab — it renders as a modal here instead of
+          navigating to /dashboard?trace=... */}
+      {traceSession && <TraceModal session={traceSession} onClose={() => setTraceSession(null)} />}
     </div>
   );
 }
