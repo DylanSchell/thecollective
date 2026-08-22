@@ -9,6 +9,12 @@
 // Polls GET /api/dispatch/pending; needs host docker (socket mount) + the deploy
 // checkout (compose project + .env). See spec 06 / docs/specs/01 + docs/specs/05.
 import { execFile, spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
+// Only run the dispatch loop when executed directly (not when imported by a
+// test, which needs identityToken without entering the infinite loop).
+const isMain = process.argv[1] != null && import.meta.url === pathToFileURL(process.argv[1]).href;
 
 const API = process.env.DSH_API ?? "http://api:3000";
 const TICK = Number(process.env.DISPATCH_TICK_MS ?? 30 * 1000);
@@ -26,6 +32,24 @@ async function pending() {
   const res = await fetch(API + "/api/dispatch/pending");
   if (!res.ok) throw new Error("dispatch/pending " + res.status);
   return res.json();
+}
+
+/**
+ * Resolve the token for ONE dispatched identity from the dispatcher's mounted
+ * tokens file (FORGEJO_TOKENS_FILE — the dispatcher is trusted infra with no
+ * LLM, so it holds the file; workers never do). Returns exactly the identity's
+ * OWN token, or "" when absent/unreadable. The dispatcher injects ONLY this
+ * single token into the worker as FG_TOKEN — a worker can never read another
+ * identity's token (issue #110).
+ */
+export function identityToken(identity, tokensFile = process.env.FORGEJO_TOKENS_FILE) {
+  if (!tokensFile) return "";
+  try {
+    const tokens = JSON.parse(readFileSync(tokensFile, "utf8"));
+    return tokens[String(identity).split("@")[0]] || "";
+  } catch {
+    return "";
+  }
 }
 
 function workerRunning() {
@@ -82,6 +106,7 @@ function killWorker(name) {
   });
 }
 
+if (isMain) {
 console.log("[dispatcher] running | api=" + API + " tick=" + TICK + "ms");
 // Round-robin across identities with work: a single identity with a long queue
 // (e.g. devon: 9 items) must not starve everyone else (devopsbot deploys,
@@ -123,6 +148,12 @@ function launch(identity, repo, role, issueId, reviewPr, reworkPr, endpoint, rew
   // Endpoint stamp: lets the per-endpoint launch gate read a running worker's
   // endpoint via docker inspect (startup window before its session connects).
   if (endpoint) args.push("-e", "DSH_DISPATCH_ENDPOINT=" + endpoint);
+  // Per-identity git secret (issue #110): inject ONLY this identity's token as
+  // FG_TOKEN. The all-identities tokens file is not mounted into the worker, so
+  // the worker's sole credential is its own identity's token — impersonation is
+  // structurally impossible.
+  const token = identityToken(identity);
+  if (token) args.push("-e", "FG_TOKEN=" + token);
   // Identity stamp: lets the 30-min no-tokens watchdog (stalled flag in the
   // pending payload) find + kill the exact container for a stalled worker.
   args.push("-e", "DSH_DISPATCH_IDENTITY=" + identity);
@@ -245,3 +276,5 @@ while (true) {
   }
   await sleep(waitMs);
 }
+}
+
