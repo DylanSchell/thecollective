@@ -564,3 +564,77 @@ describe("deterministic pr_number back-link + merge resolution", () => {
     expect(row.pr_repo).toBe("dylan/thecollective");
   });
 });
+
+describe("list_messages (bounded unread-first MCP tool)", () => {
+  function setup(readerId = 1) {
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    // list_messages is support-role-only at the API gate (#214). callTool here
+    // exercises the bounding logic directly, so model the realistic caller: the
+    // SUPPORT agent reads messages posted by another user.
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Support','support@t.com','support','agent',?)", Date.now());
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@t.com','developer','agent',?)", Date.now());
+    const ch = db.run("INSERT INTO channels (name, kind, created_at) VALUES ('general','team',?)", Date.now());
+    const channelId = Number(ch.lastInsertRowid);
+    const ctx = { db, actorId: readerId, actorRole: "support" as const };
+    function addMsg(body: string, createdAt: number): void {
+      db.run("INSERT INTO messages (channel_id, author_id, body, thread_root_id, mentions, created_at) VALUES (?, 2, ?, NULL, '[]', ?)", channelId, body, createdAt);
+    }
+    return { db, channelId, ctx, addMsg };
+  }
+
+  it("default is unread+24h: recent message returned, older-than-24h excluded", async () => {
+    const { channelId, ctx, addMsg } = setup();
+    const now = Date.now();
+    addMsg("old news", now - 48 * 3600_000);   // outside the 24h window
+    addMsg("recent update", now - 1 * 3600_000); // inside the window
+    const out = JSON.parse(await callTool("list_messages", { channelId }, ctx));
+    expect(out.mode).toBe("unread+24h");
+    expect(out.messages.map((m: any) => m.body)).toEqual(["recent update"]);
+    expect(out.truncated).toBe(false);
+  });
+
+  it("repeated reads are incremental (unread exclusion) after a new message arrives", async () => {
+    const { channelId, ctx, addMsg } = setup();
+    const now = Date.now();
+    addMsg("first", now - 1 * 3600_000);
+    const first = JSON.parse(await callTool("list_messages", { channelId }, ctx));
+    expect(first.messages.map((m: any) => m.body)).toEqual(["first"]);
+    // the first call advanced actorId's read cursor; a later message is now "new"
+    addMsg("second", now + 5 * 60_000);
+    const second = JSON.parse(await callTool("list_messages", { channelId }, ctx));
+    expect(second.messages.map((m: any) => m.body)).toEqual(["second"]);
+  });
+
+  it("all:true opts into full history and is still hard size-capped", async () => {
+    const { channelId, ctx, addMsg } = setup();
+    const now = Date.now();
+    // many long recent messages so the full dump exceeds the ~50K char budget
+    for (let i = 0; i < 60; i++) addMsg("m" + i + " " + "x".repeat(1200), now - 3600_000 + i * 1000);
+    const full = JSON.parse(await callTool("list_messages", { channelId, all: true }, ctx));
+    expect(full.mode).toBe("full-history(bounded)");
+    expect(full.truncated).toBe(true);
+    expect(full.omitted).toBeGreaterThan(0);
+    // the bounded messages array re-serializes under the ~50K char ceiling
+    expect(JSON.stringify(full.messages, null, 2).length).toBeLessThanOrEqual(50_000);
+  });
+
+  it("all:true on a small set returns full history (old included) untruncated", async () => {
+    const { channelId, ctx, addMsg } = setup();
+    const now = Date.now();
+    addMsg("very old", now - 72 * 3600_000); // outside the default window
+    addMsg("recent", now - 1 * 3600_000);
+    const full = JSON.parse(await callTool("list_messages", { channelId, all: true }, ctx));
+    expect(full.messages.map((m: any) => m.body)).toEqual(["very old", "recent"]);
+    expect(full.truncated).toBe(false);
+  });
+
+  it("stringified 'true' for all is honored (agent HTTP/MCP boundary tolerance)", async () => {
+    const { channelId, ctx, addMsg } = setup();
+    const now = Date.now();
+    addMsg("very old", now - 72 * 3600_000);
+    const full = JSON.parse(await callTool("list_messages", { channelId, all: "true" }, ctx));
+    expect(full.mode).toBe("full-history(bounded)");
+    expect(full.messages.map((m: any) => m.body)).toContain("very old");
+  });
+});

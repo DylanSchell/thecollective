@@ -382,10 +382,36 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "list_messages",
-    description: "List messages in a chat channel.",
-    inputSchema: { type: "object", properties: { channelId: { type: "number", description: "Id of the channel to read" } }, required: ["channelId"], additionalProperties: false },
+    description: "List messages in a chat channel (bounded, unread-first). By default returns ONLY messages you have not already seen and no older than 24h (same window as the web UI), so repeat reads are incremental and a single result stays small. Pass all: true to request FULL history — it is still size-capped (~50K chars) so one result can never blow up your context; an optional since (epoch ms) bounds how far back the full dump goes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channelId: { type: "number", description: "Id of the channel to read" },
+        all: { type: "boolean", description: "Opt into FULL history (bypasses unread + 24h window). Still size-capped. Default false." },
+        since: { type: "number", description: "Epoch-ms floor for created_at, honored only with all: true (0 = from the start). Optional." },
+      },
+      required: ["channelId"],
+      additionalProperties: false,
+    },
     async run(args, ctx) {
-      return text(chat.listMessages(ctx.db, Number(args.channelId)));
+      const channelId = Number(args.channelId);
+      // Tolerate both native JSON booleans and stringified "true" (agents pass
+      // these interchangeably over the HTTP/MCP boundary).
+      const all = args.all === true || String(args.all ?? "") === "true";
+      let sinceMs: number | undefined;
+      if (args.since != null && String(args.since) !== "") {
+        const n = Number(args.since);
+        if (Number.isFinite(n)) sinceMs = n;
+      }
+      const res = chat.listMessagesForReader(ctx.db, channelId, { readerId: ctx.actorId, all, sinceMs });
+      return text({
+        count: res.messages.length,
+        truncated: res.truncated,
+        omitted: res.omitted,
+        mode: all ? "full-history(bounded)" : "unread+24h",
+        sinceMs: res.sinceMs,
+        messages: res.messages,
+      });
     },
   },
   {
