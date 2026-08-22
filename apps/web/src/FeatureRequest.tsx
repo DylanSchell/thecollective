@@ -17,7 +17,7 @@ interface Props {
 /**
  * Public feature-request intake form (issue #63). No auth — this is the
  * community intake path. Submitting creates a real board issue in todo on the
- * selected (public/deployable) project, unassigned, so the architect specs it.
+ * selected project, unassigned, so the architect specs it.
  */
 export function FeatureRequest({ onDone, onBack }: Props) {
   const [projects, setProjects] = useState<ProjectDto[]>([]);
@@ -34,10 +34,10 @@ export function FeatureRequest({ onDone, onBack }: Props) {
   useEffect(() => {
     api.projects()
       .then((ps) => {
-        // Only public/deployable projects accept feature requests.
-        const publicOnes = ps.filter((p) => p.deployable);
-        setProjects(publicOnes);
-        if (publicOnes.length === 1) setProjectId(String(publicOnes[0].id));
+        // Any project can accept feature requests (deployability is a deploy-lane concern, not an intake concern).
+        const projects = ps;
+        setProjects(projects);
+        if (projects.length === 1) setProjectId(String(projects[0].id));
       })
       .catch((e) => setError("Could not load projects: " + ((e as Error).message ?? e)));
   }, []);
