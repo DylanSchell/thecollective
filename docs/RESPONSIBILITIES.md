@@ -17,10 +17,10 @@ either not implemented or not enforced.
 | Actor | Where | Responsibility |
 |---|---|---|
 | **API + board** | `apps/api` | The single source of truth (SQLite). Session lifecycle, tool dispatch, every gate and sweep below — including the deterministic merge sweep. |
-| **Merge policy** | `maybeMergeApprovedReview` (shared mcp/api) | **Merges are deterministic — no LLM ever merges.** An open PR that is formally APPROVED (required_approvals gate) is merged by code: immediately when the APPROVED verdict lands (`review_pr`), and re-checked by the API sweep every 60s + every dispatch poll (operator token, so it works even when the reviewer's token cannot). CI blocks only when FAILING; unknown/pending (no CI) does not hold the merge. The merge is the only event that enters the deploy lane (routeMergedIssue: deployable project → deploy owned by devops, else done). |
+| **Merge policy** | `maybeMergeApprovedReview` (shared mcp/api) | **Merges are deterministic — no LLM ever merges.** An open PR that is formally APPROVED (required_approvals gate) is merged by code: immediately when the APPROVED verdict lands (`review_pr`), and re-checked by the API sweep every 60s + every dispatch poll (operator token, so it works even when the reviewer's token cannot). CI blocks only when FAILING; unknown/pending (no CI) does not hold the merge. The merge is the only event that enters the deploy lane (routeMergedIssue: deployable project → deploy owned by the deterministic deploy-runner, else done). |
 | **Scheduler** | `apps/agents` (agentkit) | Peek-per-role (`/api/agent/work/peek`), change fingerprint + cooldown decide run/no-run. NO LLM in the decision. Launches coordination pi runs (manager, archi) via the executor. |
-| **Dispatcher** | `apps/workers/dispatcher.mjs` | Polls `/api/dispatch/pending` every 5 min. **While the review lane is non-empty it dispatches ONLY the review worker**; otherwise round-robins execution work across identities. Claims the item deterministically, launches one ephemeral worker container per run. |
-| **Deploy-runner** | `apps/deploy-runner` | NO LLM. Watches releases in `deploying`, executes the guarded deploy runbook, marks `deployed`/`rolled_back`. |
+| **Dispatcher** | `apps/workers` (tsx, shared contracts) | Polls `/api/dispatch/pending` every ~30s. **While the review lane is non-empty it dispatches ONLY the review worker**; otherwise round-robins execution work across identities. Claims the item deterministically, launches one ephemeral worker container per run. Deploys are NOT dispatchable — the deploy lane belongs to the deploy-runner. |
+| **Deploy-runner** | `apps/deploy-runner` (tsx, shared contracts) | NO LLM. **Owns the deploy lane end-to-end**: platform self-deploy (thecollective repo), releases in `deploying`, and every-merge-ships site deploys (deployable + `deploy_port`) — build → up → HTTP-verify → done. There is no devops agent (removed). |
 | **Worker entrypoint + pi bridge** | `apps/workers/agent-entrypoint.sh`, `integrations/pi` | Per-run container-local workspace: clones `WORKSPACE_REPO` clean at `/workspace/<repo>` (default branch), fetches the PR head for review runs, cwd inside the repo. Connects its own session, heartbeats, ends the session on every exit path (incl. SIGTERM/SIGINT from deploys), exports a trace per run. |
 | **Forgejo** | external | PRs, reviews, merges. Branch protection on `main`: PRs-only, `required_approvals = 1`, status check. |
 | **llama-swap** | external | Model endpoint routing per role (e.g. junior on its own endpoint). Registered in pi as a plain OpenAI-compatible provider via the bridge-written `~/.pi/agent/models.json` (reasoning-capable models, per-request 4k reasoning budget) — no provider extension. |
@@ -31,7 +31,7 @@ either not implemented or not enforced.
 |---|---|
 | Identity gate | One live session per persona. Stale rows superseded on next connect; 60s liveness sweep (2.5 min window, tied to the 45s heartbeat); boot sweep. A run can never wedge an identity. |
 | **Spec gate** | **An issue without a `spec` cannot move to `in_progress`.** `/api/dispatch/claim` refuses it; the dispatcher's candidate query filters spec-less items (they are archi's spec work). |
-| Wrong-role guard | `assign_issue` refuses implementation lanes for `{architect, support, release, manager, team-lead, devops}` — their queues can never surface assigned implementation work. |
+| Wrong-role guard | `assign_issue` refuses implementation lanes for `{architect, support, release, manager}` — their queues can never surface assigned implementation work. |
 | Idea consumption | `create_issue(ideaId)` marks the idea `seeded` — one idea can never be double-processed. |
 | Review hold-off | Dispatcher: `reviewBacklog > 0` → dispatch only the review worker; execution resumes when the lane drains. Only UNREVIEWED PRs are review-dispatchable — an already-approved PR is the merge sweep's job, never a re-review. |
 | PR-less sweep | Review item with no `pr_number`/`pr_repo` back-link → bounced to todo after a 10-min grace (assignee kept). A review that can never merge must not freeze the lane. |
@@ -55,7 +55,6 @@ either not implemented or not enforced.
 | **Devon** | developer (senior) | Scoped claimed issue (repo + spec + assigned). | Implement in the per-run workspace, commit, push, `open_pr`. | Coordinate. |
 | **JuniorBot** | junior | Scoped claimed issue (same contract). | Same as devon. | Decide what to work on (the dispatcher claims). |
 | **SupportBot** | support | Unhandled #support reports (no reply yet). | Triage: file issues, reply in threads. | Implementation, board moves beyond triage. |
-| **DevOpsBot** | devops | Deploy-lane items (`deploy`/`in_progress`/`review` with git repo). | Deploy releases via the runbook (host docker socket). | Implementation — the guard refuses todo assignments to devops. |
 | *(ReleaseBot)* | release | Releases (grouping, readiness). | Group issues into releases, trigger deploys. | Implementation. |
 
 ---
@@ -70,7 +69,7 @@ either not implemented or not enforced.
 6. **Devon/Junior** implements, commits, pushes, `open_pr(issueId)` → board advances to **review** with the PR back-link.
 7. **Dispatcher** (review hold-off) launches the **archi review worker** for an unreviewed PR — same workspace contract, PR head checked out. Already-approved PRs are never re-dispatched.
 8. **Archi** inspects the real code and submits `review_pr`:
-   - APPROVED → the **merge policy runs immediately** (open + approved + CI not failing) → merged → routed to **deploy** → **DevOpsBot** deploys → **done**. If CI is still running/failing at that instant, the API sweep re-checks every 60s and merges when green — no agent involved.
+   - APPROVED → the **merge policy runs immediately** (open + approved + CI not failing) → merged → routed to **deploy** → the **deterministic deploy-runner** deploys (site container or platform self-deploy) → **done**. If CI is still running/failing at that instant, the API sweep re-checks every 60s and merges when green — no agent involved.
    - REQUEST_CHANGES → issue returns to **in_progress** with the review feedback attached as a note (open-PR back-link kept) → the **dev rework run** is dispatched (same issue, rework instruction, no duplicate PR allowed) → pushes fixes to the SAME branch → the PR updates → review re-runs. If the rejected work was **junior-written, it is deterministically re-assigned to the senior developer** (devon) for the rework.
 
 ### F2 — Bug report (support path)

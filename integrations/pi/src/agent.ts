@@ -106,11 +106,11 @@ const workspaceProject = await (async () => {
 const sessionFile = writeSession(session);
 
 // Role-dependent tool surface:
-//  - coordination-only roles (manager, team-lead, architect, support, release) act purely
+//  - coordination-only roles (manager, architect, support, release) act purely
 //    through the Collective's tools and never edit source / write product code
-//  - execution roles (developer, junior, marketing, documentation, devops) also keep pi's
+//  - execution roles (developer, junior, marketing, documentation) also keep pi's
 //    local coding tools (read/bash/edit/write) so they can write code/sites/docs in the repo
-const COORDINATION_ONLY = new Set(["manager", "team-lead", "architect", "support", "release"]);
+const COORDINATION_ONLY = new Set(["manager", "architect", "support", "release"]);
 // Review runs (REVIEW_PR set): the architect reviews a PR in a worker with the
 // repo checked out — it needs LOCAL tools to inspect the actual code, so the
 // run acts like an execution worker, NOT coordination-only. The review

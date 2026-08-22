@@ -303,19 +303,20 @@ export function enforceSeniorFallback(db: Db, busyEmails: Set<string> = new Set(
 /**
  * Deterministically route a merged issue's lane (issue #47). The deploy lane is
  * a state transition that ONLY a successful, verified merge may cause: a
- * deployable project's merged issue lands in 'deploy' (auto-owned by devops so
- * it can't sit unassigned), otherwise it goes straight to 'done'. Agents never
- * judge the lane by hand.
+ * deployable project's merged issue lands in 'deploy' (owned by the
+ * deterministic deploy-runner — the implementer stays the assignee for
+ * attribution, the runner closes it when shipped), otherwise it goes straight
+ * to 'done'. Agents never judge the lane by hand.
  */
 export function routeMergedIssue(
   db: Db,
   id: number,
-  opts: { deployable: boolean; devopsUserId: number },
+  opts: { deployable: boolean },
 ): Issue | undefined {
   const issue = getIssue(db, id);
   if (!issue) return undefined;
   if (opts.deployable) {
-    return updateIssue(db, id, { status: "deploy", assigneeId: opts.devopsUserId });
+    return updateIssue(db, id, { status: "deploy" });
   }
   return updateIssue(db, id, { status: "done" });
 }
@@ -330,7 +331,7 @@ export function canEditStatus(db: Db, id: number, next: IssueStatus): boolean {
   if (next === "deploy") return false; // only a verified merge enters deploy
   const cur = getIssue(db, id);
   if (!cur) return true;
-  // A merged, deployable issue is owned by devops until shipped+verified. The
+  // A merged, deployable issue sits in 'deploy' until shipped+verified. The
   // ONLY exit from the deploy lane is the deterministic shipping-completion
   // (deploy -> done) performed by the deploy-runner after a successful deploy;
   // agents must not drag it back into the pipeline.

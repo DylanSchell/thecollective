@@ -45,7 +45,7 @@ function err(e: unknown): string {
 // devops is included: the devops dispatch lane only covers deploy/in_progress/
 // review — a todo implementation issue assigned to devops would NEVER be
 // dispatched (observed: #78 space-invaders feature stranded on DevOpsBot).
-const NON_IMPL_ROLES = new Set<Role>(["architect", "support", "release", "manager", "team-lead", "devops"]);
+const NON_IMPL_ROLES = new Set<Role>(["architect", "support", "release", "manager"]);
 
 export const TOOLS: CollectiveTool[] = [
   {
@@ -542,9 +542,10 @@ export const TOOLS: CollectiveTool[] = [
           ctx.db.run("UPDATE issues SET claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=?", Date.now(), iid);
           moved = true;
         }
-        // Deterministic pr_number back-link (no LLM dependency): merge_pr can
-        // later resolve this issue from the PR number alone, even when the
-        // manager forgets to pass issueId. The repo is the issue's project repo.
+        // Deterministic pr_number back-link (no LLM dependency): the merge sweep
+        // (maybeMergeApprovedReview) later resolves this issue from the PR number
+        // alone, even when the model forgets to pass issueId. The repo is the
+        // issue's project repo.
         const repoRow = ctx.db.get<{ git_repo: string | null }>(
           "SELECT p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.id = ? AND p.git_repo IS NOT NULL",
           iid,
@@ -913,10 +914,8 @@ export async function maybeMergeApprovedReview(
   if (st.reviewState !== "approved") return { merged: false, reason: "not-approved" };
   const merged = await git.mergePr({ owner, repo, prNumber: row.pr_number });
   if (merged.merged !== true && merged.state !== "merged") return { merged: false, reason: "merge-rejected" };
-  const devops = db.get<{ id: number }>("SELECT id FROM users WHERE role='devops' ORDER BY id LIMIT 1");
   const out = issues.routeMergedIssue(db, opts.issueId, {
     deployable: row.deployable === 1,
-    devopsUserId: devops?.id ?? 0,
   });
   return { merged: true, routed: out ? { status: out.status } : undefined };
 }

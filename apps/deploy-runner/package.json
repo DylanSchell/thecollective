@@ -1,0 +1,23 @@
+{
+  "name": "@collective/deploy-runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/deploy-runner.ts",
+  "types": "src/deploy-runner.ts",
+  "exports": {
+    ".": "./src/deploy-runner.ts"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "tsx src/deploy-runner.ts"
+  },
+  "dependencies": {
+    "@collective/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

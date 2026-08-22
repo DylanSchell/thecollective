@@ -257,25 +257,25 @@ describe("issues", () => {
     expect(listIssues(db, { status: "todo" }).map((i) => i.id)).toEqual([b.id, a.id]);
   });
 
-  it("routeMergedIssue routes a deployable project's merged issue to deploy owned by devops", () => {
+  it("routeMergedIssue routes a deployable project's merged issue to deploy (owned by the deterministic deploy-runner; assignee kept for attribution)", () => {
     const db = seed();
     const i = createIssue(db, { title: "Ship" });
-    const out = routeMergedIssue(db, i.id, { deployable: true, devopsUserId: 6 });
+    const out = routeMergedIssue(db, i.id, { deployable: true });
     expect(out?.status).toBe("deploy");
-    expect(out?.assignee_id).toBe(6);
+    expect(out?.assignee_id).toBeNull(); // no assignee set — the runner owns the lane
     expect(getIssue(db, i.id)?.status).toBe("deploy");
   });
 
   it("routeMergedIssue routes a non-deployable project's merged issue straight to done", () => {
     const db = seed();
     const i = createIssue(db, { title: "CLI" });
-    const out = routeMergedIssue(db, i.id, { deployable: false, devopsUserId: 6 });
+    const out = routeMergedIssue(db, i.id, { deployable: false });
     expect(out?.status).toBe("done");
   });
 
   it("routeMergedIssue returns undefined for a missing issue", () => {
     const db = seed();
-    expect(routeMergedIssue(db, 999, { deployable: true, devopsUserId: 6 })).toBeUndefined();
+    expect(routeMergedIssue(db, 999, { deployable: true })).toBeUndefined();
   });
 
   it("canEditStatus rejects any hand-written move INTO deploy", () => {
@@ -287,7 +287,7 @@ describe("issues", () => {
   it("canEditStatus only allows deploy -> done (deterministic shipping-completion)", () => {
     const db = seed();
     const i = createIssue(db, { title: "Y" });
-    routeMergedIssue(db, i.id, { deployable: true, devopsUserId: 6 });
+    routeMergedIssue(db, i.id, { deployable: true });
     expect(getIssue(db, i.id)?.status).toBe("deploy");
     expect(canEditStatus(db, i.id, "done")).toBe(true); // deploy-runner shipping-completion
     expect(canEditStatus(db, i.id, "todo")).toBe(false);

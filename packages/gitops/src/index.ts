@@ -316,7 +316,7 @@ export function gitOpsFromEnv(env: NodeJS.ProcessEnv = process.env, opts: { toke
  * Returns null when the file is missing/unparseable or the identity has no
  * token, or when GIT_HOST_KIND is not configured (mirrors gitOpsFromEnv).
  */
-export function gitOpsFromTokensFile(tokensFile: string | undefined, env: NodeJS.ProcessEnv = process.env, identity = "devopsbot"): GitWorkspace | null {
+export function gitOpsFromTokensFile(tokensFile: string | undefined, env: NodeJS.ProcessEnv = process.env, identity = "devon"): GitWorkspace | null {
   if (!tokensFile) return null;
   try {
     const tokens = JSON.parse(readFileSync(tokensFile, "utf8")) as Record<string, string>;

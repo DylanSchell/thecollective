@@ -107,6 +107,19 @@ importers:
         specifier: ^5.6.0
         version: 5.9.3
 
+  apps/deploy-runner:
+    dependencies:
+      '@collective/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+    devDependencies:
+      tsx:
+        specifier: ^4.19.0
+        version: 4.23.12
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
+
   apps/harness:
     dependencies:
       '@collective/agentkit':
@@ -147,6 +160,19 @@ importers:
       vite:
         specifier: ^5.4.0
         version: 5.4.21(@types/node@22.20.1)
+
+  apps/workers:
+    dependencies:
+      '@collective/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+    devDependencies:
+      tsx:
+        specifier: ^4.19.0
+        version: 4.23.12
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
 
   integrations/pi:
     dependencies:

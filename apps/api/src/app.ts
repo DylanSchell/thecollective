@@ -18,7 +18,7 @@ import { getCounts, listActivity, listSessions, listUsers, startSession, endSess
 import { AGENT_USERS } from "./agent-users.js";
 
 /** Roles driven by the scheduler tick, not the dispatcher. */
-const COORDINATION_ROLES = new Set(["manager", "team-lead", "release", "architect"]);
+const COORDINATION_ROLES = new Set(["manager", "release", "architect"]);
 import type { Db, Role } from "@collective/core";
 import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput, UpdateProjectInput, CreateReleaseInput, UpdateReleaseInput } from "@collective/contracts";
 
@@ -72,12 +72,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // it: hidden from the manifest AND refused at the dispatch layer, so the
     // class is impossible, not just discouraged.
     manager: new Set(["list_messages"]),
-    "team-lead": new Set(["list_messages"]),
     developer: new Set(["list_messages"]),
     junior: new Set(["list_messages"]),
     marketing: new Set(["list_messages"]),
     documentation: new Set(["list_messages"]),
-    devops: new Set(["list_messages"]),
     release: new Set(["list_messages"]),
   };
   const toolsForRole = (role: string) => TOOLS.filter((t) => !ROLE_TOOL_BLOCKLIST[role]?.has(t.name));
@@ -415,8 +413,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const patch = c.req.valid("json");
     const id = Number(c.req.param("id"));
     // Deterministic deploy lane (issue #47): only a verified merge may move
-    // an issue to deploy, and a merged deploy item stays owned by devops until
-    // shipped — the merge sweep performs it, no agent judgment call. Reject agent/UI edits that would violate this.
+    // an issue to deploy, and a merged deploy item stays in the lane until the
+    // deploy-runner ships it (deterministic — no agent judgment call). Reject agent/UI edits that would violate this.
     if (patch.status !== undefined && !issues.canEditStatus(db, id, patch.status)) {
       return c.json({ error: "deploy is a deterministic lane: only a verified merge may move an issue to deploy" }, 409);
     }
@@ -934,7 +932,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
 
   // ---------- Dispatch (execution-role auto-launch) ----------
   // The dispatcher service polls this to decide which worker container to launch.
-  // Coordination roles (manager/team-lead) are scheduler-driven and excluded; the
+  // Coordination roles (manager/release) are scheduler-driven and excluded; the
+  // architect stays dispatchable (review workers) alongside the execution roles.
   // result is "dispatchable work" per identity: how many open items, and the git
   // repo of the FIRST dispatchable item (from its project) so the dispatcher can
   // launch the worker into the right workspace. Falls back to a static per-identity
@@ -1023,23 +1022,6 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           reworkPrBranch,
         };
       }
-      case "devops":
-        // The DEPLOY lane is devops's queue to SUPERVISE (status 'deploy' -> done via the
-        // no-LLM deploy-runner, which ships it deterministically). NOT in_progress/review —
-        // those belong to the dev + architect;
-        // counting them made a devops worker launch on unrelated state (e.g. a
-        // rework sitting in in_progress) and squat the single-worker slot while
-        // the deploy lane was empty.
-        return {
-          work: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE status='deploy'")?.n ?? 0,
-          repo: candidate(
-            "SELECT i.id, p.git_repo FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.status='deploy' AND p.git_repo IS NOT NULL ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.created_at ASC LIMIT 1",
-          )?.git_repo ?? null,
-          issueId: null,
-          reviewPr: null,
-          reworkPr: null,
-          reworkPrBranch: null,
-        };
       case "support":
         // Only unhandled reports count as dispatchable work: exclude the support
         // agent's own reports and threads that already have a reply.
@@ -1167,10 +1149,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         const proj = db.get<{ deployable: number }>(
           "SELECT p.deployable FROM projects p JOIN issues i ON i.project_id = p.id WHERE i.id = ?", it.id,
         );
-        const devops = db.get<{ id: number }>("SELECT id FROM users WHERE role = 'devops' ORDER BY id LIMIT 1");
         const out = issues.routeMergedIssue(db, it.id, {
           deployable: proj?.deployable === 1,
-          devopsUserId: devops?.id ?? 0,
         });
         if (out) console.log("[reconcile] issue " + it.id + " (merged PR #" + it.pr_number + ") routed to " + out.status);
       } catch (e) {

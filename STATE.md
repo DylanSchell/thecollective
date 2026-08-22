@@ -4,6 +4,30 @@
 > Written end of session (2026-08-19, ~12:15 local / 10:15 UTC). Not committed (see .gitignore).
 > Previous state file was from the marketing-site era (issue #18) — superseded; this replaces it.
 
+## ▶ Architecture review changes (2026-08-22 — NOT yet deployed)
+
+This session removed roles + ported the two orchestration entrypoints to TS, per the
+architecture review. **The running stack still runs the old code until the next
+self-deploy ships this branch.**
+
+1. **devops role + DevOpsBot agent removed.** The deploy lane is now FULLY owned by
+   the deterministic deploy-runner (it already covered all three paths: platform
+   self-deploy via `PLATFORM_REPO` check, releases in `deploying`, and stray
+   deploy-lane site deploys). Removed: `devops` from RBAC/personas/prompts/queues,
+   `devops-worker` compose service + `devops` profile, dispatcher's devops routing,
+   `routeMergedIssue`'s devops assignee (implementer stays the assignee).
+2. **team-lead role removed** (contradicted deterministic assignment; its only unique
+   capability `tasks.assign` was vestigial — no tasks domain exists).
+3. **Manager tool surface fixed**: removed `merge_pr` (a tool that never existed in
+   TOOLS) and `assign_issue` (manager lacks `issues.assign`) from the persona, and
+   revoked the manager's `git.submit` — the manager never submits or merges code.
+4. **dispatcher.mjs + deploy-runner.mjs → TS** (`apps/workers/src/dispatcher.ts`,
+   `apps/deploy-runner/src/deploy-runner.ts`) with shared DTO contracts
+   (`packages/contracts`: dispatch pending rows, release detail). Compose now runs
+   them via `pnpm --filter @collective/{workers,deploy-runner} start` (tsx).
+   Pure decision logic extracted + unit-tested (job selection, rotation, endpoint
+   cap, release grouping).
+
 ## ▶ Start here next session
 
 1. **Read this file**, then check the live state: `curl -s localhost:3000/api/issues | python3 -m json.tool | head` (or open http://localhost:3000).

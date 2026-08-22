@@ -14,13 +14,12 @@ const byName = (names: string[]) => TOOLS.filter((t) => names.includes(t.name));
 export const PERSONAS: Record<Role, Persona> = {
   manager: {
     name: "ManagerBot", role: "manager",
-    tools: byName(["list_ideas", "create_idea", "create_project", "create_repo", "update_project", "list_projects", "list_issues", "list_board", "list_channels", "post_message", "create_issue", "update_issue_status", "assign_issue", "list_prs", "get_pr_status", "merge_pr"]),
+    // Deterministic control plane only: the manager NEVER assigns implementation
+    // work (issues.assign was revoked — spec_rank routes issues in code) and
+    // NEVER merges (no merge tool exists; the API merge sweep is deterministic).
+    // Its git surface is read-only coordination (list_prs / get_pr_status).
+    tools: byName(["list_ideas", "create_idea", "create_project", "create_repo", "update_project", "list_projects", "list_issues", "list_board", "list_channels", "post_message", "create_issue", "update_issue_status", "list_prs", "get_pr_status"]),
     systemPrompt: roleSystemPrompt("manager"),
-  },
-  "team-lead": {
-    name: "TeamLeadBot", role: "team-lead",
-    tools: byName(["list_projects", "list_issues", "list_board", "assign_issue", "create_issue", "list_channels", "post_message"]),
-    systemPrompt: roleSystemPrompt("team-lead"),
   },
   architect: {
     name: "ArchiBot", role: "architect",
@@ -47,14 +46,9 @@ export const PERSONAS: Record<Role, Persona> = {
     tools: byName(["list_projects", "list_issues", "list_board", "list_channels", "post_message"]),
     systemPrompt: roleSystemPrompt("documentation"),
   },
-  devops: {
-    name: "DevOpsBot", role: "devops",
-    tools: byName(["list_projects", "list_issues", "list_board", "create_issue", "update_issue_status", "list_channels", "post_message", "submit_change", "open_pr", "list_prs", "get_pr_status"]),
-    systemPrompt: roleSystemPrompt("devops"),
-  },
   support: {
     name: "SupportBot", role: "support",
-    tools: byName(["list_channels", "list_messages", "post_message", "list_projects", "list_issues", "list_board", "create_issue", "update_issue_status", "assign_issue", "list_prs", "get_pr_status"]),
+    tools: byName(["list_channels", "post_message", "list_projects", "list_issues", "list_board", "create_issue", "update_issue_status", "assign_issue", "list_prs", "get_pr_status"]),
     systemPrompt: roleSystemPrompt("support"),
   },
   release: {

@@ -6,11 +6,10 @@ export type Capability =
   | "ideas.flesh"       // architect: expand an idea into a spec
   | "projects.create"
   | "projects.update"   // manager/architect: edit project fields incl. lifecycle stage
-  | "projects.assign"   // management/team-lead: assign agents to projects
+  | "projects.assign"   // management: assign agents to projects
   | "projects.list"
   | "chat.read"
   | "chat.post"
-  | "tasks.assign"      // team-lead: divvy up work for developers
   | "issues.create"
   | "issues.update"     // move an issue between board columns
   | "issues.assign"     // assign an issue to a developer
@@ -26,17 +25,23 @@ export type Capability =
   | "releases.deploy"; // release role: trigger the guarded deploy-runner
 
 export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
-  manager:        ["ideas.seed", "projects.create", "projects.update", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "issues.delete", "config.manage", "git.read", "git.submit"],
-  "team-lead":    ["projects.list", "tasks.assign", "issues.create", "issues.assign", "chat.read", "chat.post"],
+  // The manager seeds ideas and coordinates in chat. It NEVER submits or merges
+  // code (no git.submit — assignment and merges are deterministic: spec_rank
+  // routes issues to a junior/senior developer in code, and the API's merge
+  // sweep merges any open, formally-approved PR). git.read is its only git
+  // surface (list_prs / get_pr_status for coordination visibility).
+  manager:        ["ideas.seed", "projects.create", "projects.update", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "issues.delete", "config.manage", "git.read"],
   architect:      ["ideas.flesh", "projects.update", "projects.list", "chat.read", "chat.post", "docs.write", "issues.create", "issues.update", "issues.assign", "issues.delete", "git.read", "git.review"],
   developer:      ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "git.read", "git.submit"],
   // Intern-level execution role on the secondary LLM endpoint. Same shape as a
   // developer (it must push PRs to go through review), but no ideas.seed / deploy
   // / assign. It only ever touches issues assigned to it (workspace-scoped).
   junior:         ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "git.read", "git.submit"],
+  // Deploys are deterministic: the deploy-runner (no LLM) owns the deploy lane
+  // end-to-end (platform self-deploy, releases, and every-merge-ships site
+  // deploys). There is deliberately no devops agent role.
   marketing:      ["projects.list", "chat.read", "chat.post", "marketing.build"],
   documentation:  ["projects.list", "chat.read", "chat.post", "docs.write", "git.read"],
-  devops:         ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "git.read", "git.submit"],
   support:        ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "issues.assign", "git.read"],
   // Release manager (Spec 06): coordination-only — groups issues into releases,
   // watches readiness, and triggers the deploy. Never does implementation work.

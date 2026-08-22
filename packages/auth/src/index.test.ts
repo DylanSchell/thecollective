@@ -3,7 +3,7 @@ import { can, assertCan, PermissionError, ROLES, ROLE_CAPABILITIES } from "./ind
 
 describe("auth RBAC", () => {
   it("ROLES covers every role and each has capabilities", () => {
-    const roles = ["manager", "team-lead", "architect", "developer", "marketing", "documentation", "devops", "support", "junior", "release"];
+    const roles = ["manager", "architect", "developer", "marketing", "documentation", "support", "junior", "release"];
     expect([...ROLES].sort()).toEqual([...roles].sort());
     for (const r of roles) {
       expect(ROLE_CAPABILITIES[r as keyof typeof ROLE_CAPABILITIES].length).toBeGreaterThan(0);
@@ -16,25 +16,21 @@ describe("auth RBAC", () => {
     expect(can("architect", "issues.update")).toBe(true);
     expect(can("manager", "issues.update")).toBe(true);
     expect(can("marketing", "issues.update")).toBe(false);
-    expect(can("devops", "git.submit")).toBe(true);
-    expect(can("devops", "issues.update")).toBe(true);
-    expect(can("devops", "ideas.seed")).toBe(false);
     expect(can("support", "issues.create")).toBe(true);
     expect(can("support", "issues.update")).toBe(true);
     expect(can("support", "chat.post")).toBe(true);
     expect(can("support", "git.submit")).toBe(false);
-    expect(can("manager", "git.submit")).toBe(true); // merges reviewed, CI-green PRs
+    expect(can("manager", "git.submit")).toBe(false); // the manager never submits or merges code — merges are deterministic (API merge sweep), and it has no submit tool on its surface
     expect(can("manager", "issues.create")).toBe(true); // manager tracks chat requests as issues
     expect(can("manager", "git.read")).toBe(true); // manager lists PRs / reads CI itself
     expect(can("manager", "issues.assign")).toBe(false); // assignment is deterministic by spec rank — the manager never assigns
     expect(can("architect", "git.review")).toBe(true); // architect formally approves PRs
-    expect(can("manager", "git.review")).toBe(false); // manager merges, does not review (separation)
+    expect(can("manager", "git.review")).toBe(false); // manager never reviews — separation of concerns
     expect(can("architect", "issues.assign")).toBe(true); // architect reassigns a failed junior PR to devon
     expect(can("junior", "git.submit")).toBe(true); // junior pushes PRs for review
     expect(can("junior", "issues.create")).toBe(true); // junior can split its own sub-tasks
     expect(can("junior", "ideas.seed")).toBe(false); // junior does not seed ideas
     expect(can("junior", "issues.assign")).toBe(false); // junior does not assign work
-    expect(can("team-lead", "marketing.build")).toBe(false);
     expect(can("documentation", "docs.write")).toBe(true);
   });
   it("assertCan throws PermissionError for a disallowed capability", () => {

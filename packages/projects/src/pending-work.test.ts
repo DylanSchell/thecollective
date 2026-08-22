@@ -89,10 +89,6 @@ describe("getPendingWork role-matched queue", () => {
     // is the open issue queue (workspace-scoping already prefers assigned work)
     expect(w.map((i) => i.title).sort()).toEqual(["issue-inprog", "issue-todo", "junior-task"]);
   });
-  it("team-lead sees todo issues", () => {
-    const w = getPendingWork(db, "team-lead");
-    expect(w.map((i) => i.title)).toEqual(["issue-todo"]);
-  });
   it("documentation sees every project", () => {
     const w = getPendingWork(db, "documentation");
     expect(w.map((i) => i.title).sort()).toEqual(["proj-built", "proj-idea"]);
@@ -100,17 +96,6 @@ describe("getPendingWork role-matched queue", () => {
   it("marketing sees only non-idea projects", () => {
     const w = getPendingWork(db, "marketing");
     expect(w.map((i) => i.title)).toEqual(["proj-built"]);
-  });
-  it("devops sees in_progress and review issues", () => {
-    const w = getPendingWork(db, "devops");
-    expect(w.map((i) => i.title).sort()).toEqual(["issue-inprog"]);
-  });
-
-  it("devops queue leads with the DEPLOY lane (merged work awaiting shipping)", () => {
-    db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-deploy','','deploy','high',1,1)");
-    const w = getPendingWork(db, "devops");
-    expect(w[0].title).toBe("issue-deploy");
-    expect(w[0].hint.toLowerCase()).toContain("deploy");
   });
   it("manager queue has NO review items (review dispatch + merges are deterministic)", () => {
     db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at, pr_number, pr_repo) VALUES (1,'issue-review','','review','high',1,1,77,'dylan/thecollective')");

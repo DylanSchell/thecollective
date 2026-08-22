@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api, type AgentConfigDto, type AgentConfigPatchRow } from "./api.js";
 
-const ROLES = ["manager", "team-lead", "architect", "developer", "junior", "marketing", "documentation", "devops", "support", "release"];
+// Role rows editable in Settings. team-lead + devops were removed (2025-08):
+// assignment is deterministic by spec_rank, and the deploy lane is owned by the
+// deterministic deploy-runner — neither has an agent. Keep this in sync with
+// packages/auth ROLE_CAPABILITIES.
+const ROLES = ["manager", "architect", "developer", "junior", "marketing", "documentation", "support", "release"];
 const GLOBAL = "*";
 
 // Masked placeholder the API returns when an API key is set (see config maskApiKey).

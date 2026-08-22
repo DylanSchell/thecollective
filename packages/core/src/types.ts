@@ -41,8 +41,8 @@ export interface Issue {
 export type IssueStatus = "todo" | "in_progress" | "review" | "deploy" | "done";
 export type IssuePriority = "low" | "medium" | "high" | "urgent";
 export type Role =
-  | "manager" | "team-lead" | "architect" | "developer"
-  | "marketing" | "documentation" | "devops" | "support" | "junior"
+  | "manager" | "architect" | "developer"
+  | "marketing" | "documentation" | "support" | "junior"
   | "release";
 export type ProjectStatus = "idea" | "spec" | "in_progress" | "shipped";
 export type ReleaseStatus = "draft" | "ready" | "deploying" | "deployed" | "rolled_back";

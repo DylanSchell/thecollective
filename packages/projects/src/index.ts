@@ -199,10 +199,6 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
           "Do exactly this ONE item and nothing else.",
       }));
     }
-    case "team-lead":
-      return listIssues(db, { status: "todo" }).map((i): WorkItem => ({
-        kind: "issue", id: i.id, title: i.title, hint: "Unassigned task: assign it to a developer on the board.",
-      }));
     case "developer":
       return [...listIssues(db, { status: "todo" }), ...listIssues(db, { status: "in_progress" })].map((i): WorkItem => ({
         kind: "issue", id: i.id, title: i.title, hint: "Implementation task: move this issue toward done.",
@@ -220,19 +216,6 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
     case "marketing":
       return projects.filter((p) => p.status !== "idea").map((p): WorkItem => ({
         kind: "project", id: p.id, title: p.name, hint: "Market this project / build a landing page.",
-      }));
-    case "devops":
-      // The DEPLOY lane is devops' queue to SUPERVISE, not execute: a verified merge is
-      // the only thing that enters it, and the no-LLM deploy-runner owns every ship from
-      // there (runbook -> verify over HTTP -> done), including the platform self-deploy.
-      // DevOpsBot verifies shipped state and escalates stuck items — it never ships by
-      // hand or marks an unshipped issue done. in_progress/review entries are context for
-      // that supervision, not work to implement.
-      return [...listIssues(db, { status: "deploy" }), ...listIssues(db, { status: "in_progress" }), ...listIssues(db, { status: "review" })].map((i): WorkItem => ({
-        kind: "issue", id: i.id, title: i.title,
-        hint: i.status === "deploy"
-          ? "Deploy-lane item — SUPERVISE, do NOT ship: the no-LLM deploy-runner owns this ship deterministically (build -> verify over HTTP -> move to done), including the platform self-deploy. Do NOT run the deploy yourself and do NOT mark it done before the ship is verified — a false 'done' silently loses unshipped work. Verify the shipped state over HTTP (or docker ps); if the item is STUCK in the deploy lane, diagnose safely (is thecollective-deploy-runner running? what do its logs say?) and escalate in #management with your findings."
-          : "In-flight board work — context for your deployment supervision only: you never implement or review it; note its state only if it affects a deployment.",
       }));
     case "release": {
       // Release manager pending work (Spec 06): group issues into draft releases,
