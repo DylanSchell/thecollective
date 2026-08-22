@@ -64,6 +64,10 @@ export function Board() {
   // (a modal) instead of navigating to /dashboard?trace=... so the board tab
   // does not silently switch away (issue #101).
   const [traceSession, setTraceSession] = useState<TraceSession | null>(null);
+  // Label editor (issue #102): the board can FILTER by label but had no way to
+  // APPLY labels. The detail popup edits them via the PATCH issues/:id route
+  // (labels are persisted server-side as a string[]).
+  const [labelDraft, setLabelDraft] = useState<string>("");
 
   const load = useCallback((q: BoardQuery) => {
     api.board(q).then(setBoard).catch(console.error);
@@ -92,6 +96,32 @@ export function Board() {
   const liveClaimers = useMemo(() => liveClaimersFrom(sessions), [sessions]);
 
   const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(null), 4000); };
+
+  // Issue #102: persist an item's labels through the PATCH issues/:id route.
+  // Optimistically updates the open detail popup, and reverts with a notice if
+  // the server rejects it.
+  const saveLabels = useCallback((id: number, labels: string[]) => {
+    setDetailIssue((d) => (d && d.id === id ? { ...d, labels } : d));
+    api.updateIssue(id, { labels }).catch(() => {
+      flash("Failed to save labels");
+      load(filters);
+    });
+  }, [flash, load, filters]);
+
+  // Add a label to the detail popup's issue: trims, dedupes, and ignores blanks.
+  const addLabel = (id: number, raw: string) => {
+    const label = raw.trim().replace(/\s+/g, " ");
+    if (!label) return;
+    if (!detailIssue || detailIssue.id !== id) return;
+    if (detailIssue.labels.includes(label)) { setLabelDraft(""); return; }
+    saveLabels(id, [...detailIssue.labels, label]);
+    setLabelDraft("");
+  };
+
+  const removeLabel = (id: number, label: string) => {
+    if (!detailIssue || detailIssue.id !== id) return;
+    saveLabels(id, detailIssue.labels.filter((l) => l !== label));
+  };
 
   const moveIssue = useCallback((id: number, toStatus: string) => {
     if (!board) return;
@@ -405,6 +435,43 @@ export function Board() {
             <div style={{ marginBottom: 16 }}>
               <strong style={{ fontSize: 13, color: "#64748b" }}>Description</strong>
               <div style={{ fontSize: 13, whiteSpace: "pre-wrap", marginTop: 4, lineHeight: 1.5 }}>{detailIssue.description || "(no description)"}</div>
+            </div>
+
+            {/* Labels (issue #102): the board filters by label but had no way to
+                apply them. This editor adds/removes labels on the item, persisted
+                via PATCH issues/:id. Existing board labels are quick-add chips. */}
+            <div style={{ marginBottom: 16 }}>
+              <strong style={{ fontSize: 13, color: "#64748b" }}>Labels</strong>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6, alignItems: "center" }}>
+                {detailIssue.labels.map((l) => (
+                  <span key={l} title="Click to remove"
+                    onClick={() => removeLabel(detailIssue.id, l)}
+                    style={{ fontSize: 12, padding: "2px 10px", borderRadius: 999, background: "#e0e7ff", color: "#4338ca", cursor: "pointer", border: "1px solid #c7d2fe" }}>
+                    {l} ✕
+                  </span>
+                ))}
+                {detailIssue.labels.length === 0 && <span style={{ fontSize: 12, color: "#94a3b8", fontStyle: "italic" }}>no labels</span>}
+                <input
+                  value={labelDraft}
+                  onChange={(e) => setLabelDraft(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addLabel(detailIssue.id, labelDraft); } }}
+                  placeholder="new label…"
+                  style={{ padding: "5px 8px", borderRadius: 6, border: "1px solid #ccc", fontSize: 12, width: 110 }}
+                />
+                <button onClick={() => addLabel(detailIssue.id, labelDraft)}
+                  style={{ fontSize: 12, padding: "5px 10px", borderRadius: 6, border: "1px solid #ccc", background: "#fff", cursor: "pointer" }}>Add</button>
+              </div>
+              {labelOptions.length > 0 && (
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8, alignItems: "center" }}>
+                  <span style={{ fontSize: 11, color: "#94a3b8" }}>Existing:</span>
+                  {labelOptions.filter((l) => !detailIssue.labels.includes(l)).map((l) => (
+                    <button key={l} onClick={() => addLabel(detailIssue.id, l)}
+                      style={{ fontSize: 11, padding: "2px 10px", borderRadius: 999, border: "1px dashed #cbd5e1", background: "#f8fafc", color: "#334155", cursor: "pointer" }}>
+                      + {l}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Metadata */}
