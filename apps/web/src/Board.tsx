@@ -45,6 +45,22 @@ const liveClaimersFrom = (sessions: SessionRow[]): Set<string> => {
   );
 };
 
+// Issue #103: the architect's spec rank (junior/senior) is already stored on every
+// issue (spec_rank), but it was never rendered anywhere — it was invisible on the
+// board. This badge makes it visible, in parallel with the assignee and the "spec"
+// badge: a card is badged "junior" or "senior" as soon as the rank is assigned.
+function RankBadge({ rank }: { rank: string | null | undefined }) {
+  if (rank !== "junior" && rank !== "senior") return null;
+  const style: CSSProperties = rank === "junior"
+    ? { background: "#dcfce7", color: "#166534" }
+    : { background: "#ede9fe", color: "#6d28d9" };
+  return (
+    <span title={"Ranked " + rank} style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, fontWeight: 600, ...style }}>
+      {rank}
+    </span>
+  );
+}
+
 const fmtDate = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const isOverdue = (i: IssueDto) => i.due_date != null && i.due_date < Date.now() && i.status !== "done";
 
@@ -346,12 +362,13 @@ export function Board() {
                           );
                         })()}
                       </div>
-                      {/* Spec badge */}
+                      {/* Spec badge + rank badge (issue #103) */}
                       {i.spec && i.spec.trim() !== "" && (
                         <span title="Has a spec" style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "#fef3c7", color: "#92400e", fontWeight: 600 }}>
                           spec
                         </span>
                       )}
+                      <RankBadge rank={i.spec_rank} />
                       {i.labels.length > 0 && (
                         <div style={{ display: "flex", gap: 4, marginTop: 6, flexWrap: "wrap" }}>
                           {i.labels.map((l) => (
@@ -421,6 +438,8 @@ export function Board() {
                   {detailIssue.spec && detailIssue.spec.trim() !== "" && (
                     <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "#fef3c7", color: "#92400e", fontWeight: 600 }}>spec</span>
                   )}
+                  {/* Issue #103: show the assigned rank in the detail header too */}
+                  <RankBadge rank={detailIssue.spec_rank} />
                 </div>
               </div>
               <button
@@ -480,6 +499,9 @@ export function Board() {
               <span>Updated: {fmtDate(detailIssue.updated_at)}</span>
               {detailIssue.assignee_id != null && (
                 <span>Assignee: {userById.get(detailIssue.assignee_id)?.name ?? "unknown"}</span>
+              )}
+              {(detailIssue.spec_rank === "junior" || detailIssue.spec_rank === "senior") && (
+                <span>Rank: {detailIssue.spec_rank}</span>
               )}
               {detailIssue.due_date != null && (
                 <span style={{ color: isOverdue(detailIssue) ? "#dc2626" : "#64748b" }}>Due: {fmtDate(detailIssue.due_date)}</span>
