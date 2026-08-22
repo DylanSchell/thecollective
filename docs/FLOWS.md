@@ -202,7 +202,7 @@ flowchart TD
 | human → idea(open) | human | `human` — the idea is captured verbatim (form/message) |
 | idea(open) → seeded | ManagerBot | `LLM:manager` — decides the idea is worth a project; the **queue is deterministic** (unseeded only; a seeded idea can never be double-processed) |
 | seeded → repo provisioned | ManagerBot | `LLM:manager` — names/describes the repo; `create_repo` is the det mechanism |
-| repo → issue(todo) | ManagerBot | `LLM:manager` — writes the initial task; idea status `seeded` (det consumption) |
+| repo → issue(todo) | deterministic | `create_project(ideaId)` seeds the project's initial feature-request ticket from the idea record (title + description, linked to the project) — no LLM; the idea is consumed (`seeded`) in the same write |
 | issue → shipped | see §1 | rows 3–11 of §1 |
 
 ## Deterministic recovery transitions (apply to every flow)

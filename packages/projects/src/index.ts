@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Db, Idea, Project, ProjectStatus, Role } from "@collective/core";
-import { listIssues } from "@collective/issues";
+import { createIssue, listIssues } from "@collective/issues";
 import { listReleases, releaseIssues, releaseReadiness } from "@collective/releases";
 
 export function listIdeas(db: Db): Idea[] {
@@ -62,6 +62,20 @@ export function createProject(
   // into a project must not stay in the manager's pending queue ("open") forever.
   if (opts.ideaId != null) {
     db.run("UPDATE ideas SET status = 'seeded' WHERE id = ? AND status = 'open'", opts.ideaId);
+    // Deterministic initial ticket: a zero-issue project is a dead end — no role
+    // has work for it (the architect specs todo ISSUES, devs implement issues).
+    // The idea record IS the initial feature request, so it becomes the project's
+    // first todo issue, linked to the project, with the idea's title + description
+    // carried over verbatim. Pure code — no LLM decides what to write, and the
+    // manager does not need to be involved.
+    const idea = db.get<Idea>("SELECT * FROM ideas WHERE id = ?", opts.ideaId);
+    if (idea) {
+      createIssue(db, {
+        projectId: Number(lastInsertRowid),
+        title: idea.title,
+        description: idea.description,
+      });
+    }
   }
   return getProject(db, lastInsertRowid)!;
 }

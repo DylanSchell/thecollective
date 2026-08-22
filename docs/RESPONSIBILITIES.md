@@ -32,7 +32,7 @@ either not implemented or not enforced.
 | Identity gate | One live session per persona. Stale rows superseded on next connect; 60s liveness sweep (2.5 min window, tied to the 45s heartbeat); boot sweep. A run can never wedge an identity. |
 | **Spec gate** | **An issue without a `spec` cannot move to `in_progress`.** `/api/dispatch/claim` refuses it; the dispatcher's candidate query filters spec-less items (they are archi's spec work). |
 | Wrong-role guard | `assign_issue` refuses implementation lanes for `{architect, support, release, manager}` — their queues can never surface assigned implementation work. |
-| Idea consumption | `create_issue(ideaId)` marks the idea `seeded` — one idea can never be double-processed. |
+| Idea consumption | `create_project(ideaId)` marks the idea `seeded` and deterministically creates the project's initial feature-request ticket from the idea record (title + description, linked to the project) — one idea can never be double-processed, and a seeded project always has work to start on |
 | Review hold-off | Dispatcher: `reviewBacklog > 0` → dispatch only the review worker; execution resumes when the lane drains. Only UNREVIEWED PRs are review-dispatchable — an already-approved PR is the merge sweep's job, never a re-review. |
 | PR-less sweep | Review item with no `pr_number`/`pr_repo` back-link → bounced to todo after a 10-min grace (assignee kept). A review that can never merge must not freeze the lane. |
 | Claim recovery | `in_progress` claim whose persona died → back to todo. `review` claim whose reviewer died → released but **stays in review** (re-dispatches). |
@@ -63,7 +63,7 @@ either not implemented or not enforced.
 
 ### F1 — Feature request → shipped
 1. Human or supportbot files an **idea** (or supportbot files an issue from #support).
-2. **Manager** seeds the idea into a project (`create_project`) and creates the task issue (`create_issue` — consumes the idea).
+2. **Manager** seeds the idea into a project (`create_project` + `create_repo`). `create_project(ideaId)` **deterministically** creates the initial feature-request ticket from the idea record (title + description, linked to the new project) — the manager never writes it, no LLM decides it.
 3. **Archi** (one-item cycle) writes the **spec** + junior/senior classification (`update_issue spec=…, specRank=…`). **The rank deterministically assigns the issue in the same write** (junior → junior agent, senior → devon) — no manager step.
 4. **Dispatcher** (spec gate passed) claims it → launches a worker with a fresh container-local checkout of the project repo, scoped to the issue, no inbox.
 6. **Devon/Junior** implements, commits, pushes, `open_pr(issueId)` → board advances to **review** with the PR back-link.
