@@ -23,7 +23,7 @@ function Field({ labelText, value, onChange, placeholder, disabled }: {
   return (
     <div>
       <label style={label}>{labelText}</label>
-      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} disabled={disabled} style={{ ...input, background: disabled ? "#f4f4f5" : "#fff" }} />
+      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} disabled={disabled} style={{ ...input, background: disabled ? "var(--bg-muted)" : "var(--bg-elevated)" }} />
     </div>
   );
 }
@@ -34,9 +34,9 @@ function Chain({ parts, win }: { parts: string[]; win: string }) {
     <div style={{ fontSize: 12 }}>
       {parts.map((p) => (
         <span key={p} style={{
-          background: p === win ? "#eef2ff" : "transparent",
-          border: p === win ? "1px solid #4f46e5" : "1px solid var(--border)",
-          color: p === win ? "#4338ca" : "#666",
+          background: p === win ? "var(--accent-soft)" : "transparent",
+          border: p === win ? "1px solid var(--accent)" : "1px solid var(--border)",
+          color: p === win ? "var(--accent-text)" : "var(--text-secondary)",
           borderRadius: 999, padding: "1px 8px", marginRight: 6, fontWeight: p === win ? 600 : 400,
         }}>
           {p}{p === win ? " ✓" : ""}
