@@ -8,7 +8,7 @@
 #   1. Provision git credentials for the AGENT's Forgejo identity (per-identity
 #      token injected as FG_TOKEN by the dispatcher — email local-part = Forgejo
 #      username), so pushes/commits are attributed to the agent, not the operator.
-#   2. Run the pi bridge exactly like the host wrapper (pnpm agent:pi).
+#   2. Run the pi bridge exactly like the host wrapper (bun run agent:pi).
 #
 # SECURITY (issue #110): the all-identities tokens file is NEVER mounted into a
 # worker. Each worker receives exactly ONE secret — its own identity's token — as
@@ -146,4 +146,4 @@ fi
 # provider extension. The host wrapper must NOT do this (it has its own ~/.pi).
 export PI_STACK_CONFIG=1
 cd /app
-exec pnpm agent:pi "$IDENTITY"
+exec bun run agent:pi "$IDENTITY"

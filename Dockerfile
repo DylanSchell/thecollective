@@ -29,10 +29,13 @@ RUN bun run --filter @collective/web build
 # the mounted second socket /var/run/docker-host.sock; the daemon never runs here).
 # This image is Debian trixie, which no longer ships the docker.io package, so the
 # official static docker client binary is used. The compose v2 plugin is added so
-# the dispatcher can run ephemeral workers via docker compose. curl is needed for
-# the pi binary download below.
+# the dispatcher can run ephemeral workers via docker compose. git is required by
+# the agent worker bootstrap (apps/workers/agent-entrypoint.sh: per-identity
+# credentials, workspace clone, PR/rework checkout) — the old node:24-bookworm
+# base shipped git, oven/bun:1.4 does not. curl is needed for the pi binary
+# download below.
 ARG DOCKER_CLI_VERSION=28.5.0
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
+RUN apt-get update && apt-get install -y --no-install-recommends git curl \
  && mkdir -p /usr/libexec/docker/cli-plugins \
  && curl -fsSL "https://download.docker.com/linux/static/stable/$(uname -m)/docker-${DOCKER_CLI_VERSION}.tgz" -o /tmp/docker.tgz \
  && tar -xzf /tmp/docker.tgz -C /usr/local/bin --strip-components=1 docker/docker \
