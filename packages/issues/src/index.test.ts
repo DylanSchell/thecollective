@@ -226,6 +226,33 @@ describe("issues", () => {
     expect(full.columns.find((c) => c.status === "done")!.issues.map((i) => i.id)).toEqual([done.id]);
   });
 
+  it("listBoard caps the done column to the 10 most recently completed items (issue #157)", () => {
+    const db = seed();
+    // Create 15 done issues (ids ascending with completion order).
+    const ids: number[] = [];
+    for (let n = 1; n <= 15; n++) {
+      const i = createIssue(db, { title: "done " + n });
+      updateIssue(db, i.id, { status: "done" });
+      ids.push(i.id);
+    }
+    const doneCol = listBoard(db, undefined, { includeDone: true }).columns.find((c) => c.status === "done")!;
+    // Newest-first, capped at 10: the 15th..6th completed items (highest ids).
+    expect(doneCol.issues.length).toBe(10);
+    expect(doneCol.issues.map((i) => i.id)).toEqual(ids.slice(-10).reverse());
+    // The full history is still queryable in the DB — only the board display is capped.
+    expect(listIssues(db, { status: "done" }).length).toBe(15);
+  });
+
+  it("listBoard keeps the done column uncapped when there are 10 or fewer done items", () => {
+    const db = seed();
+    for (let n = 1; n <= 5; n++) {
+      const i = createIssue(db, { title: "done " + n });
+      updateIssue(db, i.id, { status: "done" });
+    }
+    const doneCol = listBoard(db, undefined, { includeDone: true }).columns.find((c) => c.status === "done")!;
+    expect(doneCol.issues.length).toBe(5);
+  });
+
   it("reorderIssues persists lane order; create/status-change land at lane end", () => {
     const db = seed();
     const a = createIssue(db, { title: "A" });
