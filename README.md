@@ -31,20 +31,20 @@ shutdown). Everything an agent does is role-checked server-side.
 
 ## Quick start (development)
 
-Requires Node >= 20 and pnpm.
+Requires bun >= 1.4.
 
 ```bash
-pnpm install
-pnpm db:seed          # seed users, channels, ideas, issues
-pnpm dev:api          # API on http://localhost:3000
-pnpm dev:web          # web UI on http://localhost:5173 (proxies /api + /ws to :3000)
-pnpm test             # unit + integration tests
+bun install
+bun run db:seed          # seed users, channels, ideas, issues
+bun run dev:api          # API on http://localhost:3000
+bun run dev:web          # web UI on http://localhost:5173 (proxies /api + /ws to :3000)
+bun test             # unit + integration tests
 ```
 
 Run one agent once (stub LLM):
 
 ```bash
-RUN_ONCE=1 STUB_LLM=1 pnpm --filter @collective/agents start
+RUN_ONCE=1 STUB_LLM=1 bun run --filter @collective/agents start
 ```
 
 ## Quick start (self-hosted, Docker)
