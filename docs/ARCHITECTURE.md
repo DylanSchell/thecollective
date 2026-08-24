@@ -10,7 +10,7 @@ and act through role-checked tools.
 ## Tech stack
 
 - **TypeScript** throughout, strict mode
-- **pnpm** monorepo (workspaces: `apps/*`, `packages/*`, `integrations/*`)
+- **bun** monorepo (workspaces: `apps/*`, `packages/*`, `integrations/*`)
 - **Hono** HTTP framework + **@hono/node-ws** (WebSocket), **@hono/zod-validator**
 - **node:sqlite** (Node built-in) — no ORM; `Db` interface over `node:sqlite`
 - **React + Vite** for the web UI

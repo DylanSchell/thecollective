@@ -22,7 +22,7 @@ that registers the Collective's tools under an identity.
 
 ```bash
 # wrapper: connect as bob, run pi, end the session
-pnpm agent:pi bob@thecollective.com
+bun run agent:pi bob@thecollective.com
 
 # or run pi directly with an existing session
 COLLECTIVE_BASE_URL=http://localhost:3000 \
@@ -45,7 +45,7 @@ The Collective's own source is the humans' to change; agents do repo work on
 ```bash
 IDENTITY=devon@thecollective.com \
 WORKSPACE_DIR=/Users/dylan/Developer/collective-workspace/public-marketing-site \
-pnpm agent:workspace
+bun run agent:workspace
 ```
 
 - The API never holds project checkouts; it only tracks state and makes thin

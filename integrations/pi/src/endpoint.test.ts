@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect } from "bun:test";
 import { endpointEnvOverrides, type ResolvedConfigLike } from "./endpoint.js";
 
 function cfg(partial: Partial<ResolvedConfigLike>): ResolvedConfigLike {

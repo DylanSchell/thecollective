@@ -1,0 +1,6 @@
+# bun configuration
+[test]
+# The repo's own tests live under apps/ packages/ integrations/; agent
+# workspace copies under data/ are gitignored agent state (they carry their own
+# test files) and compiled dist/ artifacts must never be discovered.
+pathIgnorePatterns = ["data/**", "**/dist/**"]

@@ -7,7 +7,7 @@
 // FG_TOKEN env var, scoped per dispatched identity. A worker therefore holds
 // exactly one credential — its own — and structurally cannot impersonate
 // another identity on git.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

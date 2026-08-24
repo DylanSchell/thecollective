@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   DEFAULT_THEME, THEME_STORAGE_KEY, isThemeMode, loadTheme, resolveTheme, saveTheme,
 } from "./theme.js";

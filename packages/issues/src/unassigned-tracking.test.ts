@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach } from "bun:test";
 import { openDb, SCHEMA_SQL, type Db, type Issue } from "@collective/core";
 import { tickUnassigned, getUnassignedTrack, clearUnassignedTrack, UNASSIGNED_THRESHOLD } from "./index.js";
 

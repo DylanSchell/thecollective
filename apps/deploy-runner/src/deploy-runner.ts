@@ -505,7 +505,7 @@ async function tick(): Promise<void> {
   }
 }
 
-// The main loop runs only when executed directly (tsx src/deploy-runner.ts),
+// The main loop runs only when executed directly (bun src/deploy-runner.ts),
 // never when the pure helpers above are imported by tests.
 const isMain = !!process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 

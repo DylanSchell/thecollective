@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect } from "bun:test";
 import { gitHostConfigFromEnv } from "./env.js";
 
 describe("gitHostConfigFromEnv", () => {

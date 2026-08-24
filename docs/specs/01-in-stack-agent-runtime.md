@@ -12,7 +12,7 @@ manually:
 IDENTITY=devon@thecollective.com \
 WORKSPACE_DIR=$HOME/Developer/collective-workspace/public-marketing-site \
 DSH_API=http://localhost:3000 \
-pnpm agent:pi
+bun run agent:pi
 ```
 
 The in-stack `agents` service (scheduler) is coordination-only by design — it has **no
@@ -51,8 +51,8 @@ the work that does not require deployment privileges.
 
 - `docker-compose.yml` already has an `agents` service using `host.docker.internal` for
   the host LLM (`LLM_BASE_URL=http://host.docker.internal:8080/v1`).
-- The image (`Dockerfile`) already ships **git 2.39** + node 24 + pnpm; it does **not**
-  ship the `pi` CLI (host-global at `/opt/homebrew/bin/pi`).
+- The image (`Dockerfile`) ships **bun 1.4** (no node) and the **pi CLI standalone binary**;
+  it does **not** use a host-global pi.
 - `integrations/pi/src/agent.ts` (the wrapper) already supports the env knobs we need:
   `IDENTITY`, `WORKSPACE_DIR`, `DSH_API`, `PI_PROJECT_DIR`, `CONTEXT_MODE_PROJECT_DIR`,
   `PI_PROVIDER`, `PI_MODEL`, `PI_API_KEY`, `PI_APPROVE`.
@@ -164,7 +164,7 @@ if [ -n "${GIT_HOST_TOKEN:-}" ] && [ -n "${GIT_HOST_BASE_URL:-}" ]; then
   git config --global user.email "${GIT_COMMITTER_EMAIL}"
 fi
 # 2. run the standard pi cycle, exactly like the host wrapper
-cd /app && pnpm agent:pi "$IDENTITY"
+cd /app && bun run agent:pi "$IDENTITY"
 ```
 
 Invocation (ephemeral container, mirrors today's host command):

@@ -73,7 +73,7 @@ See [deploy/.env.example](.env.example) for the full list. Highlights:
   only the API port is exposed to the host.
 - `agents` maps `host.docker.internal` (via `extra_hosts`) so it can reach services running on
   the host — in particular the LLM endpoint. To use a different LLM, set `LLM_BASE_URL` in `.env`.
-- `node:sqlite` is built into Node 24, so no separate DB service is required.
-- The API runs via `tsx` because the monorepo resolves `@collective/*` packages directly to
+- `bun:sqlite` is built into bun 1.4, so no separate DB service is required.
+- The API runs via `bun` because the monorepo resolves `@collective/*` packages directly to
   their TypeScript sources; no build step is needed for module resolution (only the web UI
   is pre-built in the image).

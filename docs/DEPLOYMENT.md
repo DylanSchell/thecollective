@@ -14,7 +14,7 @@ which also serves the built web UI same-origin — and the continuous agent sche
   `/data/thecollective.db` (`DSH_DB`). `node:sqlite` is built into Node 24 — no
   separate DB service.
 - Both services share the image built by the root `Dockerfile`. The API runs via
-  `tsx` because the monorepo resolves `@collective/*` to TS sources directly; only the
+  `bun` because the monorepo resolves `@collective/*` to TS sources directly; only the
   web UI is pre-built in the image.
 - On first boot against an empty volume, the API **seeds** users, channels, ideas, and
   issues (`apps/api/src/seed.ts`, idempotent).
@@ -111,7 +111,7 @@ docker compose up -d --build api          # API only, port 3000
 DSH_API=http://localhost:3000 \
 LLM_BASE_URL=http://localhost:8080/v1 \   # host LLM (llama-swap etc.)
 LLM_MODEL=deepseek-v4-flash \
-pnpm --filter @collective/agents start
+bun run --filter @collective/agents start
 ```
 
 ## Common operations
@@ -125,7 +125,7 @@ docker compose down               # stop (keeps the data volume)
 docker compose down -v            # stop and wipe the DB volume
 ```
 
-Root scripts: `pnpm deploy:build` / `pnpm deploy:up` / `pnpm deploy:down`.
+Root scripts: `bun run deploy:build` / `bun run deploy:up` / `bun run deploy:down`.
 
 ## Troubleshooting
 

@@ -24,7 +24,7 @@ self-deploy ships this branch.**
 4. **dispatcher.mjs + deploy-runner.mjs → TS** (`apps/workers/src/dispatcher.ts`,
    `apps/deploy-runner/src/deploy-runner.ts`) with shared DTO contracts
    (`packages/contracts`: dispatch pending rows, release detail). Compose now runs
-   them via `pnpm --filter @collective/{workers,deploy-runner} start` (tsx).
+   them via `bun run --filter @collective/workers start` / `bun run --filter @collective/deploy-runner start` (bun native).
    Pure decision logic extracted + unit-tested (job selection, rotation, endpoint
    cap, release grouping).
 
@@ -85,4 +85,4 @@ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:3000/api/issues
 - **Project status lifecycle**: idea → spec → in_progress → shipped (`ProjectStatus` in packages/core/src/types.ts). New projects start `idea`; archi advances them after speccing (update_project).
 - **DB access**: `docker exec thecollective-api node -e '...node:sqlite /data/thecollective.db...'` (issues/projects have updated_at; ideas only created_at; sessions in `sessions` table; releases have no updated_at).
 - **Force-recreate**: needed when the image changed but compose config didn't; `launchctl kickstart -k` covers it. Docker Desktop daemon.json changes need an engine restart (launchd recovers the platform — proven).
-- **Tests**: `pnpm test` (121 tests, vitest). Run after touching packages.
+- **Tests**: `bun test` (312 tests, bun:test). Run after touching packages.

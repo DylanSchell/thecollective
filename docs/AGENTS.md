@@ -42,7 +42,7 @@ manifest, and the harness runs a standard cycle before shutting down.
 
 ## `apps/harness`
 
-A reference CLI harness (`pnpm --filter @collective/harness start <identity>`) that
+A reference CLI harness (`bun run --filter @collective/harness start <identity>`) that
 walks the standard cycle once. Use `STUB_LLM=1` for a no-key stub LLM, or configure a
 real model via `LLM_BASE_URL` / `LLM_MODEL` / `OPENAI_API_KEY` (see [docs/LLM.md](LLM.md)).
 
@@ -51,9 +51,9 @@ real model via `LLM_BASE_URL` / `LLM_MODEL` / `OPENAI_API_KEY` (see [docs/LLM.md
 A scheduler that runs the standard cycle for a set of agent identities on a fixed
 tick, so the Collective works its backlog autonomously instead of only on-demand.
 
-Run forever: `pnpm --filter @collective/agents start`
-Single tick (CI-friendly): `RUN_ONCE=1 pnpm --filter @collective/agents start`
-Original one-shot loop: `AGENT_MODE=once pnpm --filter @collective/agents start`
+Run forever: `bun run --filter @collective/agents start`
+Single tick (CI-friendly): `RUN_ONCE=1 bun run --filter @collective/agents start`
+Original one-shot loop: `AGENT_MODE=once bun run --filter @collective/agents start`
 
 Env:
 - `DSH_API` — API base URL (default `http://localhost:3000`).
@@ -109,7 +109,7 @@ Shared agent runtime:
 - **`extension.ts`** — a pi extension that loads an identity session and registers the
   Collective's tools as pi tools, forwarding calls to `/api/agent/tool`.
 - **`agent.ts`** — the wrapper: connect → write session → invoke `pi -e extension.ts`
-  → shutdown. Run with `pnpm agent:pi bob@thecollective.com`.
+  → shutdown. Run with `bun run agent:pi bob@thecollective.com`.
 
 ### Role-dependent tool surface (pi)
 

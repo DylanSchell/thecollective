@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect } from "bun:test";
 import { openDb, SCHEMA_SQL } from "@collective/core";
 import { createIssue } from "@collective/issues";
 import { callTool, TOOLS, maybeMergeApprovedReview } from "./index.js";

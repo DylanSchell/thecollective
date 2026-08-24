@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach } from "bun:test";
 import { openDb, SCHEMA_SQL } from "@collective/core";
 import {
   GLOBAL_ROLE, BUILTIN_PROVIDER, BUILTIN_MODEL, BUILTIN_BASE_URL,

@@ -9,10 +9,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "start": "tsx src/index.ts"
+    "start": "bun src/index.ts"
   },
   "dependencies": {
     "@collective/agentkit": "workspace:*"
   },
-  "devDependencies": { "tsx": "^4.19.0", "typescript": "^5.6.0" }
+  "devDependencies": { "typescript": "^5.6.0" }
 }

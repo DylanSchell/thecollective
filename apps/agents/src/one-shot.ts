@@ -11,7 +11,7 @@ export async function runOneShot(): Promise<string> {
   const db = migrate(openDb());
   const actor = db.get<{ id: number }>("SELECT * FROM users WHERE name = ?", persona.name);
   if (!actor) {
-    throw new Error("Agent " + persona.name + " not found. Run pnpm db:seed first.");
+    throw new Error("Agent " + persona.name + " not found. Run bun run db:seed first.");
   }
 
   const ctx: ToolCtx = { db, actorId: actor.id, actorRole: persona.role, git: null };

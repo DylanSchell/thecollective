@@ -3,7 +3,7 @@ import { runOneShot } from "./one-shot.js";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-// pnpm runs package scripts from the package dir, but `agent:pi` is a workspace
+// bun runs package scripts from the package dir, but `agent:pi` is a workspace
 // ROOT script — spawn from the repo root so the recursive exec resolves it.
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -63,7 +63,7 @@ const identities = parseIdentities();
 const llm = chooseProvider();
 
 // Standard-agent execution: delegate each scheduled cycle to the pi bridge
-// (integrations/pi, `pnpm agent:pi`) instead of the legacy in-process agentkit
+// (integrations/pi, `bun run agent:pi`) instead of the legacy in-process agentkit
 // tool-loop, so every LLM session is a real pi session that exports an HTML
 // trace to the host (~/.collective/traces) — the same runtime + traces as the
 // dispatcher's execution workers. The bridge connects/ends its own session;
@@ -71,7 +71,7 @@ const llm = chooseProvider();
 const PI_EXECUTOR = process.env.PI_EXECUTOR !== "0";
 const executor = PI_EXECUTOR
   ? async (identity: string): Promise<void> => {
-      const child = spawn("pnpm", ["agent:pi"], {
+      const child = spawn("bun", ["run", "agent:pi"], {
         cwd: process.env.PI_BRIDGE_CWD ?? REPO_ROOT,
         stdio: "inherit",
         env: { ...process.env, IDENTITY: identity },

@@ -81,7 +81,7 @@ services:
       STUB_LLM: ${STUB_LLM:-}
     volumes:
       - ${COLLECTIVE_TRACES_HOST_DIR:-~/.collective/traces}:/collective-traces
-    command: ["pnpm", "--filter", "@collective/agents", "start"]
+    command: ["bun", "run", "--filter", "@collective/agents", "start"]
 
   # --- In-stack agents (Spec 01/02) -------------------------------------
   # Ephemeral pi-based worker: instantiate per run with docker compose run --rm.
@@ -162,7 +162,7 @@ services:
       - /var/run/docker.sock:/var/run/docker-host.sock
       - ${FORGEJO_TOKENS_HOST_FILE:-/Users/dylan/.collective/forgejo-agent-tokens.json}:/run/secrets/forgejo-tokens.json:ro
       - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy/thecollective:ro
-    command: ["pnpm", "--filter", "@collective/workers", "start"]
+    command: ["bun", "run", "--filter", "@collective/workers", "start"]
 
   # --- Deterministic deploy-runner (spec 06 §3) ---------------------------
   # Long-running; NO LLM in the deploy path. Watches releases in 'deploying'
@@ -199,7 +199,7 @@ services:
       # rw: the self-deploy path (issue #52) git-pulls the platform repo here
       # before rebuilding api/agents/dispatcher/deploy-runner on the host daemon.
       - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy
-    command: ["pnpm", "--filter", "@collective/deploy-runner", "start"]
+    command: ["bun", "run", "--filter", "@collective/deploy-runner", "start"]
 
 volumes:
   collective-data:

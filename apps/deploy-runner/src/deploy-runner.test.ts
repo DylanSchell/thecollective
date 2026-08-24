@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect } from "bun:test";
 import type { IssueDto } from "@collective/contracts";
 import { slugify, isPlatformProject, groupDeployIssuesByProject } from "./deploy-runner.js";
 

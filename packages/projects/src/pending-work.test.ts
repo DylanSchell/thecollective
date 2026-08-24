@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach } from "bun:test";
 import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
 import { getPendingWork, createProject, updateProject, getProject } from "./index.js";
 
