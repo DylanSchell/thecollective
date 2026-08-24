@@ -1,5 +1,4 @@
 import "./env.js";
-import { serve } from "@hono/node-server";
 import { db } from "./db.js";
 import { createApp } from "./app.js";
 import { ensureChannel } from "@collective/chat";
@@ -15,11 +14,10 @@ ensureAgentUsers(db);
 // edit it; an operator-configured row is never overwritten.
 seedJuniorConfig(db);
 
-const { app, injectWebSocket } = createApp(db);
+const { app, websocket } = createApp(db);
 
 const port = Number(process.env.PORT || 3000);
-const server = serve({ fetch: app.fetch, port });
-injectWebSocket(server);
+Bun.serve({ fetch: app.fetch, port, websocket });
 console.log(`The Collective API on http://localhost:${port} [build: self-deploy-v2]`);
 
 // Housekeeping: expire stale agent sessions (persisted rows) every 15 minutes.

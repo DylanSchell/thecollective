@@ -1,4 +1,4 @@
-import { createNodeWebSocket } from "@hono/node-ws";
+import { createBunWebSocket } from "hono/bun";
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { zValidator } from "@hono/zod-validator";
@@ -28,12 +28,10 @@ import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectI
  * routes directly via app.request() (no port needed). Each call gets its own
  * in-memory SESSIONS map, so instances are isolated.
  */
-import type { Server as HttpServer } from "node:http";
-import type { Http2Server, Http2SecureServer } from "node:http2";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, normalize, extname } from "node:path";
-export interface CollectiveApp { app: Hono; injectWebSocket: (server: HttpServer | Http2Server | Http2SecureServer) => void; }
+export interface CollectiveApp { app: Hono; websocket: ReturnType<typeof createBunWebSocket>["websocket"]; }
 export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: string | null; sessionTtlMs?: number; maxActivePerEndpoint?: number; maxAgentIdleMs?: number; workerStallMs?: number } = {}): CollectiveApp {
   const gitWorkspace = opts.git !== undefined ? opts.git : (gitOpsFromEnv() ?? gitOpsFromTokensFile(process.env.FORGEJO_TOKENS_FILE));
   const webDist = opts.webDist !== undefined ? opts.webDist : (process.env.WEB_DIST || null);
@@ -83,7 +81,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
 
   const app = new Hono();
   app.use("*", cors());
-  const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
+  const { upgradeWebSocket, websocket } = createBunWebSocket();
 
   // ---------- Agent sessions (identity -> role -> tools) ----------
   interface Session { userId: number; role: Role; email: string | null; name: string; startedAt: number; lastSeen: number; endpoint: string; }
@@ -1500,5 +1498,5 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     });
   }
 
-  return { app, injectWebSocket };
+  return { app, websocket };
 }
