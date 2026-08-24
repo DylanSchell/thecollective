@@ -1,10 +1,20 @@
-import "./env.js";
-import { db } from "./db.js";
-import { createApp } from "./app.js";
-import { ensureChannel } from "@collective/chat";
-import { ensureAgentUsers } from "./agent-users.js";
-import { expireStaleSessions } from "@collective/core";
-import { seedJuniorConfig } from "@collective/config";
+import { verifyBunRuntime } from "./runtime/verify-bun.js";
+
+// Fail fast if we are not running on Bun — BEFORE any other boot logic runs.
+// The Collective is built for and depends on Bun; running it under Node.js
+// risks undefined behavior, so we refuse to start (no env load, no DB open,
+// no server/listener) when the runtime is wrong.
+verifyBunRuntime();
+
+// Load the rest of the app lazily so the guard above is truly the first thing
+// that runs (ESM static imports are hoisted and would execute side-effectful
+// modules like env.ts / db.ts before the guard).
+const { db } = await import("./db.js");
+const { createApp } = await import("./app.js");
+const { ensureChannel } = await import("@collective/chat");
+const { ensureAgentUsers } = await import("./agent-users.js");
+const { expireStaleSessions } = await import("@collective/core");
+const { seedJuniorConfig } = await import("@collective/config");
 
 // Provision the support channel (idempotent) so humans and agents can report findings.
 ensureChannel(db, "support");
