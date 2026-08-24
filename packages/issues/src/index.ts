@@ -361,6 +361,13 @@ const COLUMNS: { status: IssueStatus; title: string }[] = [
   { status: "done", title: "Done" },
 ];
 
+// The done lane can grow without bound as the project ships (issue #157).
+// Since these items are already completed, there is no value in rendering an
+// unbounded history on the board — the done column shows at most this many of
+// the MOST RECENTLY completed items. The full history still lives in the DB
+// and is queryable; only the board's display is capped.
+const DONE_LIMIT = 10;
+
 /** Kanban board: issues grouped into columns, optionally scoped to a project. */
 export function listBoard(db: Db, projectId?: number, opts?: { priority?: string; assigneeId?: number; label?: string; includeDone?: boolean }): Board {
   const all = listIssues(db, { projectId: projectId ?? undefined, ...opts });
@@ -373,9 +380,11 @@ export function listBoard(db: Db, projectId?: number, opts?: { priority?: string
     columns: cols.map((col) => {
       const issues = all.filter((i) => i.status === col.status);
       // Done column: newest-first so the most recently completed items are at
-      // the top and visible without scrolling (issue #92).
+      // the top and visible without scrolling (issue #92), and capped to the
+      // DONE_LIMIT most recent so the lane doesn't grow without bound (issue
+      // #157).
       if (col.status === "done") {
-        return { status: col.status, title: col.title, issues: [...issues].reverse() };
+        return { status: col.status, title: col.title, issues: [...issues].reverse().slice(0, DONE_LIMIT) };
       }
       return { status: col.status, title: col.title, issues };
     }),
