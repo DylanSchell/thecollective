@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect } from "bun:test";
 import { can, assertCan, PermissionError, ROLES, ROLE_CAPABILITIES } from "./index.js";
 
 describe("auth RBAC", () => {

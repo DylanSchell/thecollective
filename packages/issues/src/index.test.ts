@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect } from "bun:test";
 import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
 import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues, routeMergedIssue, canEditStatus, developerForRank, enforceRankAssignment, enforceSeniorFallback, isSeniorFallbackHold, assignIssue, deleteIssue } from "./index.js";
 

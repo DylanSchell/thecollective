@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect } from "bun:test";
 import { openDb, SCHEMA_SQL, type Db, type Message } from "@collective/core";
 import { createChannel, ensureChannel, channelIdByName, postMessage, listMessages, extractMentions,
   listMessagesForReader, lastChannelReadAt, markChannelRead, capMessagesToBudget, MAX_LIST_MESSAGES_CHARS } from "./index.js";

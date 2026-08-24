@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi } from "bun:test";
 import { ContinuousAgentScheduler } from "./scheduler.js";
 import { StubProvider } from "./llm.js";
 import type { Session, WorkItem, InboxItem } from "./api-client.js";

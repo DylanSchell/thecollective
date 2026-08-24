@@ -1,9 +1,11 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "bun:test";
 import { ForgejoProvider } from "./forgejo.js";
 
 vi.mock("./http.js", () => ({ request: vi.fn(), GitHostError: class extends Error {} }));
 import { request } from "./http.js";
-const requestMock = vi.mocked(request);
+// bun:test has no vi.mocked() helper — the mock factory above already makes
+// `request` a Mock, so a type cast is the bun-native equivalent.
+const requestMock = request as unknown as ReturnType<typeof vi.fn>;
 
 const repo = { name: "r", owner: { login: "o" }, full_name: "o/r", clone_url: "u", default_branch: "main", created_at: "t" };
 
