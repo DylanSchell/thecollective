@@ -155,9 +155,9 @@ export function endpointCapacity(
 
 console.log("[dispatcher] running | api=" + API + " tick=" + TICK + "ms");
 
-// The main loop runs only when executed directly (tsx src/dispatcher.ts), never
+// The main loop runs only when executed directly (bun src/dispatcher.ts), never
 // when the pure decision helpers above are imported by tests. argv[1] may be
-// relative (pnpm runs the script with the app dir as cwd), so resolve it.
+// relative (bun runs the script with the app dir as cwd), so resolve it.
 const isMain = !!process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isMain) {

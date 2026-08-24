@@ -11,13 +11,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "start": "tsx src/dispatcher.ts"
+    "start": "bun src/dispatcher.ts"
   },
   "dependencies": {
     "@collective/contracts": "workspace:*"
   },
   "devDependencies": {
-    "tsx": "^4.19.0",
     "typescript": "^5.6.0"
   }
 }
