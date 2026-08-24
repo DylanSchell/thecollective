@@ -11,22 +11,22 @@ jobs:
     runs-on: self-hosted
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: '24'
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm -r typecheck
-      - run: pnpm test
-      - run: pnpm --filter @collective/web build
-      # Runtime guard: the dispatcher + deploy-runner are now TypeScript (tsx)
-      # with unit tests + typecheck — the mjs runtime guards below still parse
-      # any remaining plain-JS entrypoints (the check script itself).
-      - run: find apps scripts packages -name '*.mjs' -exec node --check {} +
-      # Runtime IMPORT guard: node --check cannot catch identifiers used but
+          bun-version: '1.4.0'
+      - run: bun install --frozen-lockfile
+      - run: bun run --filter '*' typecheck
+      # --no-env-file: bun auto-loads the repo .env, but the suite is written
+      # against defaults and must never see the operator's config.
+      - run: bun --no-env-file test
+      - run: bun run --filter @collective/web build
+      # Runtime guard: the dispatcher + deploy-runner are TypeScript (bun)
+      # with unit tests + typecheck — the mjs checks below still parse any
+      # remaining plain-JS entrypoints (the check script itself).
+      - run: find apps scripts packages -name '*.mjs' -exec bun build --no-bundle {} +
+      # Runtime IMPORT guard: syntax checking cannot catch identifiers used but
       # never imported (the deploy-runner fs-import bug: convergence functions
       # landed while their `node:fs` import was lost in an aborted edit — every
       # tick threw `existsSync is not defined` after deploy). Scope-lite check:
       # node-builtin call identifiers must come from a node: import.
-      - run: node scripts/check-mjs-builtins.mjs apps scripts packages
+      - run: bun scripts/check-mjs-builtins.mjs apps scripts packages
