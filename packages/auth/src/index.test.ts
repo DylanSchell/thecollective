@@ -1,9 +1,10 @@
 import { describe, it, expect } from "bun:test";
+import type { Role } from "@collective/core";
 import { can, assertCan, PermissionError, ROLES, ROLE_CAPABILITIES } from "./index.js";
 
 describe("auth RBAC", () => {
   it("ROLES covers every role and each has capabilities", () => {
-    const roles = ["manager", "architect", "developer", "marketing", "documentation", "support", "junior", "release"];
+    const roles: Role[] = ["manager", "architect", "developer", "marketing", "documentation", "support", "junior", "release"];
     expect([...ROLES].sort()).toEqual([...roles].sort());
     for (const r of roles) {
       expect(ROLE_CAPABILITIES[r as keyof typeof ROLE_CAPABILITIES].length).toBeGreaterThan(0);
