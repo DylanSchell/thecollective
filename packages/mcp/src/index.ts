@@ -75,20 +75,30 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "create_project",
-    description: "Create a new project in the store. When ideaId is given, the idea is consumed (status seeded) and its title + description become the project's initial feature-request ticket (created deterministically — linked to the new project).",
+    description: "Create a new project in the store. When ideaId is given, the idea is consumed (status seeded) and its title + description become the project's initial feature-request ticket (created deterministically — linked to the new project). deployable is REQUIRED: pass true when the project ships as a container/site (has a Dockerfile) so merged work goes to the deploy lane; pass false for non-deploying projects.",
     inputSchema: {
       type: "object",
       properties: {
         name: { type: "string", description: "Project name" },
         description: { type: "string", description: "Project description / goals" },
         ideaId: { type: "number", description: "Id of the idea this project is seeded from (optional)" },
+        deployable: { type: "boolean", description: "REQUIRED. Whether this project deploys (has a Dockerfile / ships as a container or site). Only deployable projects get merged work parked in the deploy lane." },
+        deployPort: { type: "number", description: "Host port to serve the deployed site on (optional — auto-assigned the next free port when deployable and omitted)" },
       },
-      required: ["name"],
+      required: ["name", "deployable"],
       additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "projects.create");
-      return text(projects.createProject(ctx.db, { name: String(args.name), description: args.description ? String(args.description) : undefined, ideaId: args.ideaId ? Number(args.ideaId) : undefined, ownerId: ctx.actorId }));
+      if (args.deployable === undefined) {
+        throw new Error("create_project requires 'deployable' (true when the project ships as a container/site, false otherwise)");
+      }
+      const deployable = Boolean(args.deployable);
+      let deployPort: number | undefined;
+      if (deployable) {
+        deployPort = args.deployPort !== undefined ? Number(args.deployPort) : projects.nextFreePort(ctx.db);
+      }
+      return text(projects.createProject(ctx.db, { name: String(args.name), description: args.description ? String(args.description) : undefined, ideaId: args.ideaId ? Number(args.ideaId) : undefined, ownerId: ctx.actorId, deployable, deployPort }));
     },
   },
   {
@@ -102,12 +112,13 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "update_project",
-    description: "Edit a project: mark it deployable (has a Dockerfile / ships as a container or site) so merged work goes to the deploy lane, or clear it; advance a project's lifecycle stage (idea -> spec -> in_progress -> shipped).",
+    description: "Edit a project: mark it deployable (has a Dockerfile / ships as a container or site) so merged work goes to the deploy lane, or clear it; set its deploy port; advance a project's lifecycle stage (idea -> spec -> in_progress -> shipped).",
     inputSchema: {
       type: "object",
       properties: {
         projectId: { type: "number", description: "Id of the project to edit" },
         deployable: { type: "boolean", description: "Whether this project deploys (Dockerfile/site). Only deployable projects get merged work parked in the deploy lane." },
+        deployPort: { type: "number", description: "Host port to serve the deployed site on (optional)" },
         status: { type: "string", enum: ["idea", "spec", "in_progress", "shipped"], description: "Lifecycle stage (idea -> spec -> in_progress -> shipped)" },
         name: { type: "string", description: "New project name (optional)" },
         description: { type: "string", description: "New description (optional)" },
@@ -121,6 +132,7 @@ export const TOOLS: CollectiveTool[] = [
         name: args.name !== undefined ? String(args.name) : undefined,
         description: args.description !== undefined ? String(args.description) : undefined,
         deployable: args.deployable !== undefined ? Boolean(args.deployable) : undefined,
+        deployPort: args.deployPort !== undefined ? Number(args.deployPort) : undefined,
         status: args.status !== undefined ? String(args.status) as any : undefined,
       });
       return text(out ?? "not found");

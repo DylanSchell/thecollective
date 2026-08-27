@@ -43,6 +43,21 @@ export function listProjects(db: Db): Project[] {
   return db.query<ProjectRow>("SELECT * FROM projects ORDER BY updated_at DESC").map(rowToProject);
 }
 
+/**
+ * Smallest free host port >= base not already allocated to another project's
+ * deploy_port (8081 is the first site port — marketing site). Deterministic:
+ * with the same allocation set the same port is returned, so agents always
+ * agree on the next slot and never collide on a port.
+ */
+export function nextFreePort(db: Db, base = 8081): number {
+  const used = new Set(
+    db.query<{ deploy_port: number }>("SELECT deploy_port FROM projects WHERE deploy_port IS NOT NULL").map((r) => r.deploy_port),
+  );
+  let port = base;
+  while (used.has(port)) port++;
+  return port;
+}
+
 export function getProject(db: Db, id: number): Project | undefined {
   const row = db.get<ProjectRow>("SELECT * FROM projects WHERE id = ?", id);
   return row ? rowToProject(row) : undefined;
