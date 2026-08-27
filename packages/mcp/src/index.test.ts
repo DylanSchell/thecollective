@@ -1,6 +1,7 @@
 import { describe, it, expect } from "bun:test";
 import { openDb, SCHEMA_SQL } from "@collective/core";
 import { createIssue } from "@collective/issues";
+import * as projects from "@collective/projects";
 import { callTool, TOOLS, maybeMergeApprovedReview } from "./index.js";
 
 const ctx = { db: {} as any, actorId: 1, actorRole: "developer" as const };
@@ -307,6 +308,53 @@ describe("deterministic deploy lane (issue #47)", () => {
     const i = createIssue(db, { title: "Y" });
     const out = await callTool("update_issue", { issueId: i.id, status: "deploy" }, ctx);
     expect(out).toMatch(/deploy is a deterministic lane/);
+  });
+});
+
+describe("create_project requires deployable (issue: Horse Tinder shipped nothing)", () => {
+  function seed() {
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    return { db, ctx: { db, actorId: 1, actorRole: "manager" as const } };
+  }
+
+  it("rejects a missing deployable argument with a clear error", async () => {
+    const { ctx } = seed();
+    const out = await callTool("create_project", { name: "Horse Tinder" }, ctx);
+    expect(out).toMatch(/requires 'deployable'/);
+  });
+
+  it("auto-assigns the next free port when deployable and no port given", async () => {
+    const { db, ctx } = seed();
+    const out = await callTool("create_project", { name: "Site A", deployable: true }, ctx);
+    expect(out).toMatch(/Site A/);
+    const proj = projects.listProjects(db)[0];
+    expect(proj.deployable).toBe(true);
+    expect(proj.deploy_port).toBe(8081);
+  });
+
+  it("honors an explicit deployPort", async () => {
+    const { db, ctx } = seed();
+    await callTool("create_project", { name: "Horse Tinder", deployable: true, deployPort: 8086 }, ctx);
+    const proj = projects.listProjects(db)[0];
+    expect(proj.deploy_port).toBe(8086);
+  });
+
+  it("non-deployable projects get no port and route merged work to done (not deploy)", async () => {
+    const { db, ctx } = seed();
+    await callTool("create_project", { name: "CLI tool", deployable: false }, ctx);
+    const proj = projects.listProjects(db)[0];
+    expect(proj.deployable).toBe(false);
+    expect(proj.deploy_port).toBeNull();
+  });
+
+  it("update_project can set deployPort on an existing project", async () => {
+    const { db, ctx } = seed();
+    await callTool("create_project", { name: "Site B", deployable: true }, ctx);
+    const proj = projects.listProjects(db)[0];
+    const out = await callTool("update_project", { projectId: proj.id, deployPort: 8090 }, ctx);
+    expect(out).not.toMatch(/not found/);
+    expect(projects.getProject(db, proj.id)!.deploy_port).toBe(8090);
   });
 });
 
