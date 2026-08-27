@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test";
 import type { IssueDto } from "@collective/contracts";
-import { slugify, isPlatformProject, groupDeployIssuesByProject } from "./deploy-runner.js";
+import { slugify, isPlatformProject, groupDeployIssuesByProject, cloneUrl, exposedPortOf } from "./deploy-runner.js";
 
 describe("slugify", () => {
   it("kebab-cases a project name like create_repo / release naming", () => {
@@ -21,6 +21,31 @@ describe("isPlatformProject", () => {
     expect(isPlatformProject({ git_repo: "thecollective/aircade" }, "dylan/thecollective")).toBe(false);
     expect(isPlatformProject(null, "dylan/thecollective")).toBe(false);
     expect(isPlatformProject(undefined, "dylan/thecollective")).toBe(false);
+  });
+});
+
+describe("cloneUrl", () => {
+  it("builds a .git clone URL from repo + git host base", () => {
+    expect(cloneUrl("thecollective/horse-tinder", "http://forgejo.schell.io:3001")).toBe("http://forgejo.schell.io:3001/thecollective/horse-tinder.git");
+  });
+
+  it("strips trailing slashes from the base", () => {
+    expect(cloneUrl("thecollective/aircade", "http://forgejo.schell.io:3001/")).toBe("http://forgejo.schell.io:3001/thecollective/aircade.git");
+  });
+});
+
+describe("exposedPortOf", () => {
+  it("parses a docker ExposedPorts JSON blob", () => {
+    expect(exposedPortOf('{"80/tcp":{}}')).toBe(80);
+    expect(exposedPortOf('{"8086/tcp":{}}')).toBe(8086);
+  });
+
+  it("falls back to 80 for null / empty / malformed input", () => {
+    expect(exposedPortOf(null)).toBe(80);
+    expect(exposedPortOf(undefined)).toBe(80);
+    expect(exposedPortOf("")).toBe(80);
+    expect(exposedPortOf("not json")).toBe(80);
+    expect(exposedPortOf("{}")).toBe(80);
   });
 });
 
