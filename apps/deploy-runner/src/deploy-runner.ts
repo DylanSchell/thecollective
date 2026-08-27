@@ -24,6 +24,7 @@ const TICK = Number(process.env.DEPLOY_TICK_MS ?? 30 * 1000);
 const DEPLOY_DIR = process.env.COLLECTIVE_DEPLOY_DIR ?? "/deploy";
 const RUN_DRY = process.env.RUN_DRY === "1";
 const PLATFORM_REPO = process.env.PLATFORM_REPO ?? "dylan/thecollective";
+const GIT_HOST_BASE = process.env.GIT_HOST_BASE_URL ?? "http://forgejo.schell.io:3001";
 const PROTECTED = ["thecollective-api", "thecollective-agents", "thecollective-dispatcher", "docker_dind", "runner"];
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -93,6 +94,56 @@ async function refreshCheckout(workDir: string): Promise<string> {
   return gsh(["rev-parse", "--short", "HEAD"], workDir);
 }
 
+/** Pure: clone URL for a repo (e.g. "thecollective/horse-tinder") on the git host. */
+export function cloneUrl(repo: string, base: string): string {
+  return base.replace(/\/+$/, "") + "/" + repo + ".git";
+}
+
+/** Pure: docker ExposedPorts JSON (e.g. {"80/tcp":{}}) -> numeric container port. */
+export function exposedPortOf(exposedJson: string | null | undefined, fallback = 80): number {
+  if (!exposedJson) return fallback;
+  try {
+    const keys = Object.keys(JSON.parse(exposedJson));
+    const port = keys.length ? Number(keys[0].split("/")[0]) : NaN;
+    return Number.isInteger(port) && port > 0 ? port : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Clone the project checkout when it is missing (new-project bootstrap). The
+ * deployer's refresh step only updates EXISTING checkouts, so a brand-new repo
+ * that was never manually cloned into data/workspace used to loop forever on
+ * `ENOENT: posix_spawn 'git'` (git fetch with a nonexistent cwd).
+ */
+async function ensureCheckout(repo: string, workDir: string): Promise<void> {
+  try {
+    await gsh(["rev-parse", "--is-inside-work-tree"], workDir);
+    return; // already a checkout
+  } catch {
+    /* missing — clone it */
+  }
+  const url = cloneUrl(repo, GIT_HOST_BASE);
+  console.log("[deploy-runner] checkout missing for " + repo + " — cloning " + url);
+  await gsh(["clone", "--branch", "main", url, workDir]);
+}
+
+/**
+ * Port the image listens on inside the container (its EXPOSE), defaulting to
+ * the site convention (80). Reads the freshly built image so projects that bind
+ * a custom port (e.g. horse-tinder :8086) get the right host->container map
+ * instead of the hardcoded `-p <port>:80` that broke custom-port deploys.
+ */
+async function imageExposedPort(image: string): Promise<number> {
+  try {
+    const exposed = await sh(["image", "inspect", image, "--format", "{{json .Config.ExposedPorts}}"]);
+    return exposedPortOf(exposed);
+  } catch {
+    return 80;
+  }
+}
+
 /** Guarded docker wrapper: refuse operations that target protected containers. */
 function guard(containerName: string): void {
   if (PROTECTED.includes(containerName)) {
@@ -151,15 +202,17 @@ async function deployLaneIssue(issue: IssueDto): Promise<void> {
 
   try {
     // Build from the project checkout (deploy mount is ro — docker reads it).
-    // Refresh first: never ship a stale checkout (merge may have landed since
-    // the last deploy).
+    // Clone when missing (new-project bootstrap), then refresh first: never
+    // ship a stale checkout (merge may have landed since the last deploy).
+    await ensureCheckout(info.repo ?? name, workDir);
     const head = await refreshCheckout(workDir);
     console.log("[deploy-runner] issue #" + issue.id + " building at " + head);
     await sh(["build", "-t", image, workDir]);
     // Recreate the container on the project's host port (container name = repo name).
     guard(name);
     await sh(["rm", "-f", name]).catch(() => undefined);
-    await sh(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", String(info.port) + ":80", image]);
+    const exposed = await imageExposedPort(image);
+    await sh(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", String(info.port) + ":" + exposed, image]);
     // Verify with retry: the container may still be starting.
     let code = 0;
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -224,12 +277,14 @@ async function deployRelease(release: ReleaseDto): Promise<void> {
     const port = project?.deploy_port ?? null;
     if (!port) throw new Error("release #" + release.id + " project has no deploy_port");
     const image = "thecollective/" + name + ":local";
+    await ensureCheckout(repo, workDir);
     const head = await refreshCheckout(workDir);
     console.log("[deploy-runner] release #" + release.id + " building at " + head);
     await sh(["build", "-t", image, workDir]);
     guard(name);
     await sh(["rm", "-f", name]).catch(() => undefined);
-    await sh(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", String(port) + ":80", image]);
+    const exposed = await imageExposedPort(image);
+    await sh(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", String(port) + ":" + exposed, image]);
     // Verify with retry: the container may still be starting (nginx healthcheck
     // takes a moment) — poll up to ~20s before declaring failure.
     let code = 0;
@@ -285,9 +340,11 @@ async function deployPlatform(): Promise<boolean> {
     return true;
   }
   try {
-    // Safe fast-forward of the Collective's workspace checkout (never reset
-    // --hard: the workspace is a real dev workspace and may hold agent work;
-    // an ff-only merge preserves it, and diverged local commits fail loudly).
+    // Clone when missing (fresh workspace), then safe fast-forward of the
+    // Collective's workspace checkout (never reset --hard: the workspace is a
+    // real dev workspace and may hold agent work; an ff-only merge preserves
+    // it, and diverged local commits fail loudly).
+    await ensureCheckout(PLATFORM_REPO, workDir);
     await gsh(["fetch", "origin", "main"], workDir);
     await gsh(["checkout", "main"], workDir);
     await gsh(["merge", "--ff-only", "origin/main"], workDir);
