@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
-import type { IssueDto } from "@collective/contracts";
+import type { IssueDto, ProjectDto } from "@collective/contracts";
 import { api, type BoardDto, type BoardQuery } from "./api.js";
 import { TraceModal, type TraceSession } from "./TraceModal.js";
 
@@ -61,6 +61,30 @@ function RankBadge({ rank }: { rank: string | null | undefined }) {
   );
 }
 
+// Issue #186: issues on the collective board had no visual indicator which
+// project they belong to. Each card now shows a small project label — a
+// deterministic color per project so items from the same project are easy to
+// group at a glance (stable across renders). Only renders when the issue is
+// actually attached to a project.
+const PROJECT_COLORS = ["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6", "#84cc16", "#f97316"];
+const projectColor = (name: string) => {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return PROJECT_COLORS[h % PROJECT_COLORS.length];
+};
+function ProjectBadge({ name }: { name: string }) {
+  if (!name) return null;
+  const color = projectColor(name);
+  return (
+    <span
+      title={"Project: " + name}
+      style={{ fontSize: 10, padding: "1px 8px", borderRadius: 999, fontWeight: 600, whiteSpace: "nowrap", color: "#fff", background: color }}
+    >
+      {name}
+    </span>
+  );
+}
+
 const fmtDate = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const isOverdue = (i: IssueDto) => i.due_date != null && i.due_date < Date.now() && i.status !== "done";
 
@@ -68,6 +92,9 @@ export function Board() {
   const [board, setBoard] = useState<BoardDto | null>(null);
   const [all, setAll] = useState<BoardDto | null>(null); // unfiltered, for label/assignee options
   const [users, setUsers] = useState<User[]>([]);
+  // Issue #186: project name per project_id, so every card can render a label
+  // showing which project it belongs to.
+  const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [filters, setFilters] = useState<BoardQuery>({});
   // Issue #174: client-side free-text search (title/description/id) and
   // status-lane column visibility. These are applied locally on the already-
@@ -128,6 +155,7 @@ export function Board() {
   useEffect(() => {
     api.board().then(setAll).catch(console.error);
     api.agents().then(setUsers).catch(console.error);
+    api.projects().then(setProjects).catch(console.error);
     const loadSessions = () => api.sessions(20, true).then(setSessions).catch(console.error);
     loadSessions();
     const id = setInterval(loadSessions, 5000);
@@ -141,6 +169,8 @@ export function Board() {
   }, [all]);
 
   const userById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+  // Issue #186: map project_id -> project name so cards can render their project label.
+  const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
   // LIVE claimers: identities with an active session + fresh heartbeat. An
   // avatar shows on a card only while that agent is actually running.
   const liveClaimers = useMemo(() => liveClaimersFrom(sessions), [sessions]);
@@ -533,13 +563,17 @@ export function Board() {
                           );
                         })()}
                       </div>
-                      {/* Spec badge + rank badge (issue #103) */}
-                      {i.spec && i.spec.trim() !== "" && (
-                        <span title="Has a spec" style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "var(--warning-bg)", color: "var(--warning-text)", fontWeight: 600 }}>
-                          spec
-                        </span>
-                      )}
-                      <RankBadge rank={i.spec_rank} />
+                      {/* Project label (issue #186): which project this issue belongs to. */}
+                      <div style={{ display: "flex", gap: 4, marginTop: 4, flexWrap: "wrap", alignItems: "center" }}>
+                        {i.project_id != null && <ProjectBadge name={projectById.get(i.project_id) ?? ""} />}
+                        {/* Spec badge + rank badge (issue #103) */}
+                        {i.spec && i.spec.trim() !== "" && (
+                          <span title="Has a spec" style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "var(--warning-bg)", color: "var(--warning-text)", fontWeight: 600 }}>
+                            spec
+                          </span>
+                        )}
+                        <RankBadge rank={i.spec_rank} />
+                      </div>
                       {i.labels.length > 0 && (
                         <div style={{ display: "flex", gap: 4, marginTop: 6, flexWrap: "wrap" }}>
                           {i.labels.map((l) => (
@@ -730,6 +764,12 @@ export function Board() {
 
             {/* Metadata */}
             <div style={{ display: "flex", gap: 16, fontSize: 12, color: "var(--text-muted)", marginBottom: 16, flexWrap: "wrap" }}>
+              {/* Issue #186: show the project this issue belongs to. */}
+              {detailIssue.project_id != null && (
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  Project: <ProjectBadge name={projectById.get(detailIssue.project_id) ?? ""} />
+                </span>
+              )}
               <span>Created: {fmtDate(detailIssue.created_at)}</span>
               <span>Updated: {fmtDate(detailIssue.updated_at)}</span>
               {detailIssue.assignee_id != null && (
