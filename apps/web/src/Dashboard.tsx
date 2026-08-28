@@ -78,6 +78,13 @@ export function Dashboard() {
     return Math.round(s / 3600) + "h ago";
   };
   const summaryOf = (a: string | null) => (a ?? "").replace(/^[a-z_]+:?\s*/i, "").slice(0, 90);
+  // Deployed apps run on this same host, on each project's own deploy_port
+  // (e.g. the dashboard on :3000, a deployed site on :8084). Build the link
+  // from the current origin so it always points at the host being viewed.
+  const deployUrl = (p: ProjectDto) =>
+    p.deployable && p.deploy_port
+      ? `${window.location.protocol}//${window.location.hostname}:${p.deploy_port}/`
+      : null;
   return (
     <div style={{ padding: 24, overflowY: "auto", height: "100%" }}>
       <h2 style={{ marginTop: 0 }}>Dashboard</h2>
@@ -139,12 +146,16 @@ export function Dashboard() {
         {panel("Projects", <>
           {projects.length === 0 && <p style={{ color: "var(--text-muted)" }}>None yet.</p>}
           <ul style={{ listStyle: "none", padding: 0, marginTop: 0 }}>
-            {projects.map((p) => (
-              <li key={p.id} style={{ padding: "6px 0", borderBottom: "1px solid var(--border-soft)", fontSize: 13 }}>
-                <strong>{p.name}</strong> <span style={{ color: "var(--text-muted)" }}>[{p.status}]</span>
-                {p.repo_url && <div><a href={p.repo_url} target="_blank" rel="noreferrer" style={{ color: "#4f46e5", fontSize: 12 }}>{p.git_repo} ↗</a></div>}
-              </li>
-            ))}
+            {projects.map((p) => {
+              const du = deployUrl(p);
+              return (
+                <li key={p.id} style={{ padding: "6px 0", borderBottom: "1px solid var(--border-soft)", fontSize: 13 }}>
+                  <strong>{p.name}</strong> <span style={{ color: "var(--text-muted)" }}>[{p.status}]</span>
+                  {p.repo_url && <div><a href={p.repo_url} target="_blank" rel="noreferrer" style={{ color: "#4f46e5", fontSize: 12 }}>{p.git_repo} ↗</a></div>}
+                  {du && <div><a href={du} target="_blank" rel="noreferrer" style={{ color: "#16a34a", fontSize: 12 }}>Deployed app ↗</a></div>}
+                </li>
+              );
+            })}
           </ul>
           <h4 style={{ marginBottom: 4, fontSize: 13 }}>Ideas</h4>
           <ul style={{ listStyle: "none", padding: 0, marginTop: 0 }}>
