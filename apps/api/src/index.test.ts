@@ -973,6 +973,28 @@ describe("releases API (Spec 06)", () => {
   });
 });
 
+describe("self-deploy build marker (issue #166)", () => {
+  function app() {
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    const { app: a } = createApp(db, { git: null });
+    return a;
+  }
+
+  it("health and ping advertise the current build marker", async () => {
+    const a = app();
+    const health = await (await req(a, "/health")).json();
+    expect(health.ok).toBe(true);
+    expect(health.service).toBe("thecollective");
+    expect(typeof health.build).toBe("string");
+    expect(health.build.length).toBeGreaterThan(0);
+
+    const ping = await (await req(a, "/api/ping")).json();
+    expect(ping.ok).toBe(true);
+    expect(ping.build).toBe(health.build);
+  });
+});
+
 describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
   it("connect supersedes a stale persisted session but 409s a working one", async () => {
     const { db } = seedDb();

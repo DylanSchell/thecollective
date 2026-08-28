@@ -32,6 +32,14 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, normalize, extname } from "node:path";
 export interface CollectiveApp { app: Hono; websocket: ReturnType<typeof createBunWebSocket>["websocket"]; }
+
+/**
+ * Build marker for the self-deploy verify loop (issue #166). This is the canonical
+ * tag the running API advertises (startup log + /health + /api/ping). Bumping it
+ * on a merge triggers a rebuild + redeploy, and the marker proves the updated
+ * image came back up after the self-update hand-off (see STATE.md "API log marker").
+ */
+export const BUILD_MARKER = "self-deploy-v3";
 export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: string | null; sessionTtlMs?: number; maxActivePerEndpoint?: number; maxAgentIdleMs?: number; workerStallMs?: number } = {}): CollectiveApp {
   const gitWorkspace = opts.git !== undefined ? opts.git : (gitOpsFromEnv() ?? gitOpsFromTokensFile(process.env.FORGEJO_TOKENS_FILE));
   const webDist = opts.webDist !== undefined ? opts.webDist : (process.env.WEB_DIST || null);
@@ -227,8 +235,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     }
   }
 
-  app.get("/health", (c) => c.json({ ok: true, service: "thecollective" }));
-  app.get("/api/ping", (c) => c.json({ ok: true, service: "thecollective" }));
+  app.get("/health", (c) => c.json({ ok: true, service: "thecollective", build: BUILD_MARKER }));
+  app.get("/api/ping", (c) => c.json({ ok: true, service: "thecollective", build: BUILD_MARKER }));
   app.get("/api/roles", (c) => c.json(ROLES));
 
   // ---------- Agent runtime configuration (Spec 03) ----------

@@ -10,7 +10,7 @@ verifyBunRuntime();
 // that runs (ESM static imports are hoisted and would execute side-effectful
 // modules like env.ts / db.ts before the guard).
 const { db } = await import("./db.js");
-const { createApp } = await import("./app.js");
+const { createApp, BUILD_MARKER } = await import("./app.js");
 const { ensureChannel } = await import("@collective/chat");
 const { ensureAgentUsers } = await import("./agent-users.js");
 const { expireStaleSessions } = await import("@collective/core");
@@ -28,7 +28,7 @@ const { app, websocket } = createApp(db);
 
 const port = Number(process.env.PORT || 3000);
 Bun.serve({ fetch: app.fetch, port, websocket });
-console.log(`The Collective API on http://localhost:${port} [build: self-deploy-v2]`);
+console.log(`The Collective API on http://localhost:${port} [build: ${BUILD_MARKER}]`);
 
 // Housekeeping: expire stale agent sessions (persisted rows) every 15 minutes.
 const TTL = Number(process.env.SESSION_TTL_MS || 24 * 3600 * 1000);
