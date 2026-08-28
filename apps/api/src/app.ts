@@ -238,6 +238,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
 
   app.get("/health", (c) => c.json({ ok: true, service: "thecollective", build: BUILD_MARKER }));
   app.get("/api/ping", (c) => c.json({ ok: true, service: "thecollective", build: BUILD_MARKER }));
+  // Migration validation dummy (issue #173): a tiny endpoint that returns {ok:true}
+  // so the org transfer to thecollective/thecollective can be verified end-to-end
+  // (todo->spec->devon PR->review->merge->deploy). It needs no auth and no state.
+  app.get("/api/migration-check", (c) => c.json({ ok: true, service: "thecollective", build: BUILD_MARKER }));
   app.get("/api/roles", (c) => c.json(ROLES));
 
   // ---------- Board-change event stream (issue #167) ----------
