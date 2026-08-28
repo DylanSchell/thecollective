@@ -114,6 +114,15 @@ export const api = {
     fetch(`${BASE}/sessions/${id}/trace`).then((r) => j(r)),
   createIdea: (body: { title: string; description?: string }): Promise<IdeaDto> =>
     fetch(`${BASE}/ideas`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => j<IdeaDto>(r)),
+  // Issue #171: the top-bar "Architect features" button — iterates over every
+  // project and enqueues a feature-suggestion request (a backlog item) for the
+  // architect to fill in. Parses the server's error message when it fails.
+  architectFeatures: async (): Promise<{ created: { projectId: number; projectName: string; issueId: number; title: string }[]; skipped: { projectId: number; projectName: string; reason: string }[]; errors: { projectId: number; projectName: string; error: string }[] }> => {
+    const res = await fetch(`${BASE}/architect-features`, { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(((data as { error?: string }).error) ?? `${res.status} ${res.statusText}`);
+    return data as { created: { projectId: number; projectName: string; issueId: number; title: string }[]; skipped: { projectId: number; projectName: string; reason: string }[]; errors: { projectId: number; projectName: string; error: string }[] };
+  },
   dashboard: (): Promise<DashboardDto> => fetch(`${BASE}/dashboard`).then((r) => j<DashboardDto>(r)),
 
   // Releases (Spec 06)

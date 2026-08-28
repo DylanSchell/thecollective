@@ -288,7 +288,7 @@ export const TOOLS: CollectiveTool[] = [
       type: "object",
       properties: {
         issueId: { type: "number", description: "Id of the issue to move" },
-        status: { type: "string", enum: ["todo", "in_progress", "review", "deploy", "done"], description: "Target board column" },
+        status: { type: "string", enum: ["backlog", "todo", "in_progress", "review", "deploy", "done"], description: "Target board column" },
       },
       required: ["issueId", "status"],
       additionalProperties: false,
@@ -297,8 +297,8 @@ export const TOOLS: CollectiveTool[] = [
       assertCan(ctx.actorRole, "issues.update");
       const status = args.status as any;
       const iid = Number(args.issueId);
-      if (!issues.canEditStatus(ctx.db, iid, status)) {
-        return text({ error: "deploy is a deterministic lane: only a verified merge may move an issue to deploy, and merged deploy items stay owned by devops until shipped" });
+      if (!issues.canEditStatus(ctx.db, iid, status, { actorRole: ctx.actorRole })) {
+        return text({ error: "invalid status transition: deploy is a deterministic lane (only a verified merge enters it) and backlog items can only be moved to todo by the human operator" });
       }
       // The review lane requires a PR back-link (deterministic invariant): it is
       // entered ONLY by open_pr (which records pr_number) or the rework re-entry
@@ -325,7 +325,7 @@ export const TOOLS: CollectiveTool[] = [
         description: { type: "string", description: "New full description (optional — replaces the whole description)" },
         spec: { type: "string", description: "Spec written by the architect (optional). An issue WITHOUT a spec cannot move to in_progress — the architect must write one first (update_issue spec=..., specRank=junior|senior)." },
         specRank: { type: "string", enum: ["junior", "senior"], description: "Architect's junior/senior classification of the implementation (optional)" },
-        status: { type: "string", enum: ["todo", "in_progress", "review", "deploy", "done"], description: "Board column (optional)" },
+        status: { type: "string", enum: ["backlog", "todo", "in_progress", "review", "deploy", "done"], description: "Board column (optional)" },
         priority: { type: "string", enum: ["low", "medium", "high", "urgent"], description: "Priority (optional)" },
         assigneeId: { type: "number", description: "Assignee user id (optional)" },
       },
@@ -336,8 +336,8 @@ export const TOOLS: CollectiveTool[] = [
       assertCan(ctx.actorRole, "issues.update");
       const iid = Number(args.issueId);
       const status = args.status as any;
-      if (status !== undefined && !issues.canEditStatus(ctx.db, iid, status)) {
-        return text({ error: "deploy is a deterministic lane: only a verified merge may move an issue to deploy, and merged deploy items stay owned by devops until shipped" });
+      if (status !== undefined && !issues.canEditStatus(ctx.db, iid, status, { actorRole: ctx.actorRole })) {
+        return text({ error: "invalid status transition: deploy is a deterministic lane (only a verified merge enters it) and backlog items can only be moved to todo by the human operator" });
       }
       const out = issues.updateIssue(ctx.db, iid, {
         title: args.title !== undefined ? String(args.title) : undefined,

@@ -109,14 +109,17 @@ export function deleteIssue(db: Db, id: number, opts: { force?: boolean } = {}):
 
 export function createIssue(
   db: Db,
-  opts: { projectId?: number; title: string; description?: string; priority?: IssuePriority; assigneeId?: number; labels?: string[]; dueDate?: number },
+  opts: { projectId?: number; title: string; description?: string; priority?: IssuePriority; assigneeId?: number; labels?: string[]; dueDate?: number; status?: IssueStatus },
 ): Issue {
   const now = Date.now();
-  // New issues land at the bottom of the todo lane (manual reorder can move them up).
-  const nextPos = db.get<{ m: number | null }>("SELECT MAX(position) AS m FROM issues WHERE status = 'todo'")?.m ?? 0;
+  // New issues land at the bottom of the target lane (default todo — the manual
+  // reorder can move them up). The architect-feature button creates items directly
+  // in the backlog lane (status: "backlog"), which is the human operator's staging.
+  const status = opts.status ?? "todo";
+  const nextPos = db.get<{ m: number | null }>("SELECT MAX(position) AS m FROM issues WHERE status = ?", status)?.m ?? 0;
   const { lastInsertRowid } = db.run(
-    "INSERT INTO issues (project_id, title, description, status, priority, assignee_id, labels, due_date, position, created_at, updated_at) VALUES (?, ?, ?, 'todo', ?, ?, ?, ?, ?, ?, ?)",
-    opts.projectId ?? null, opts.title, opts.description ?? "", opts.priority ?? "medium",
+    "INSERT INTO issues (project_id, title, description, status, priority, assignee_id, labels, due_date, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    opts.projectId ?? null, opts.title, opts.description ?? "", status, opts.priority ?? "medium",
     opts.assigneeId ?? null, JSON.stringify(opts.labels ?? []), opts.dueDate ?? null, nextPos + 1, now, now,
   );
   const issue = getIssue(db, lastInsertRowid)!;
@@ -331,8 +334,14 @@ export function routeMergedIssue(
  * later status edit, and no hand-written transition may enter 'deploy' (only a
  * verified merge may). If the issue currently sits in 'deploy' (only reachable
  * via merge), reject any agent-driven transition to another column.
+ *
+ * Backlog lane (architect-feature suggestions): a backlog item is the human
+ * operator's staging area. It can ONLY be moved to 'todo' ("set in motion"), and
+ * ONLY by the human operator — i.e. a sessionless web request (actorRole null).
+ * Agent sessions (the MCP tools pass an actorRole) must never move backlog items:
+ * the human decides what leaves the backlog and enters the pipeline.
  */
-export function canEditStatus(db: Db, id: number, next: IssueStatus): boolean {
+export function canEditStatus(db: Db, id: number, next: IssueStatus, opts: { actorRole?: string } = {}): boolean {
   if (next === "deploy") return false; // only a verified merge enters deploy
   const cur = getIssue(db, id);
   if (!cur) return true;
@@ -341,6 +350,10 @@ export function canEditStatus(db: Db, id: number, next: IssueStatus): boolean {
   // (deploy -> done) performed by the deploy-runner after a successful deploy;
   // agents must not drag it back into the pipeline.
   if (cur.status === "deploy") return next === "done";
+  // Backlog: only the human operator may move it to todo (see above).
+  if (cur.status === "backlog") {
+    return next === "todo" && opts.actorRole == null;
+  }
   return true;
 }
 
@@ -365,6 +378,7 @@ export interface Board {
 }
 
 const COLUMNS: { status: IssueStatus; title: string }[] = [
+  { status: "backlog", title: "Backlog" },
   { status: "todo", title: "To do" },
   { status: "in_progress", title: "In progress" },
   { status: "review", title: "In review" },

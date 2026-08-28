@@ -203,9 +203,20 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
       return [...seeds, ...assigned];
     }
     case "architect": {
-      // ONE work item per cycle, deterministically picked — archi never decides
-      // what to work on. The single item is the highest-priority todo issue
-      // WITHOUT a spec: its job is to write the spec (with a junior/senior
+      // Architect-feature suggestions (issue #171): backlog items tagged
+      // architect-feature, enqueued when the human clicked the "Architect
+      // features" button in the top bar. The architect completes each one —
+      // checking out the project's main branch, checking the project's backlog
+      // for duplicates, then writing the concrete suggestion into the issue via
+      // update_issue (title + description). The item stays in the backlog; only
+      // the human operator may move it to todo.
+      const featureSuggestions = listIssues(db, { status: "backlog", label: "architect-feature" }).map((i): WorkItem => ({
+        kind: "issue", id: i.id, title: i.title,
+        hint: "Feature-suggestion request (issue #" + i.id + "): check out the project's main branch, review the project's backlog for duplicates, then write a concrete new feature/improvement suggestion into this issue via update_issue (issueId " + i.id + ", title=..., description=...). Keep it in the backlog — only the human operator moves a backlog item to todo.",
+      }));
+      // ONE spec work item per cycle, deterministically picked — archi never
+      // decides what to work on. The single item is the highest-priority todo
+      // issue WITHOUT a spec: its job is to write the spec (with a junior/senior
       // classification) so the issue can move to in_progress. Reviews are NOT
       // here — the review lane is dispatched to archi as a worker with the repo
       // checked out. Idea-stage projects are the manager's seeding job.
@@ -223,7 +234,7 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
         );
         idx = Math.max(0, archs.findIndex((a) => a.email === identity));
       }
-      return specTasks.slice(idx, idx + 1).map((i): WorkItem => ({
+      const specItem = specTasks.slice(idx, idx + 1).map((i): WorkItem => ({
         kind: "issue", id: i.id, title: i.title,
         hint: "Issue #" + i.id + " has NO SPEC. Write its spec and attach it via update_issue " +
           "(issueId " + i.id + ", spec=<full spec text>, specRank=junior|senior) — the spec is the gate: " +
@@ -231,6 +242,9 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
           "routes the issue to a junior or senior agent in code — you never assign, the rank does. " +
           "Do exactly this ONE item and nothing else.",
       }));
+      // Feature suggestions come first so the human-triggered requests are
+      // handled before the spec queue.
+      return [...featureSuggestions, ...specItem];
     }
     case "developer":
       return [...listIssues(db, { status: "todo" }), ...listIssues(db, { status: "in_progress" })].map((i): WorkItem => ({

@@ -339,6 +339,50 @@ describe("harness standard cycle (integration)", () => {
     expect(msgs[msgs.length - 1].author).toBe(posted.author);
   });
 
+  // Issue #171: the top-bar "Architect features" button creates a backlog item
+  // per project for the architect to fill in, and repeated clicks never duplicate
+  // an already-open request for the same project.
+  it("architect-features enqueues a backlog suggestion per project (idempotent), and only the human can move a backlog item to todo", async () => {
+    const { db } = seedDb();
+    db.run("INSERT INTO projects (name, git_repo, created_at, updated_at) VALUES (?,?,?,?)", "A", "owner/a", 1, 1);
+    db.run("INSERT INTO projects (name, git_repo, created_at, updated_at) VALUES (?,?,?,?)", "B", "owner/b", 1, 1);
+    const { app } = createApp(db, { git: null });
+
+    // First click: a backlog item is created for every project.
+    const r1 = await req(app, "/api/architect-features", { method: "POST" });
+    expect(r1.status).toBe(201);
+    const body1 = await r1.json();
+    expect(body1.created.length).toBe(2);
+    expect(body1.skipped.length).toBe(0);
+    const ids = body1.created.map((x: any) => x.issueId);
+    // They are backlog items tagged architect-feature, in the backlog lane.
+    const board = await (await req(app, "/api/board")).json();
+    const backlogCol = board.columns.find((c: any) => c.status === "backlog");
+    expect(backlogCol).toBeDefined();
+    for (const id of ids) {
+      const issue = backlogCol.issues.find((i: any) => i.id === id);
+      expect(issue).toBeDefined();
+      expect(issue.labels).toContain("architect-feature");
+    }
+
+    // Second click: idempotent — already-open requests are skipped.
+    const r2 = await (await req(app, "/api/architect-features", { method: "POST" })).json();
+    expect(r2.created.length).toBe(0);
+    expect(r2.skipped.length).toBe(2);
+
+    // Only the human operator (sessionless web request) can move a backlog item
+    // to todo; an agent session cannot.
+    const [id] = ids;
+    const human = await req(app, "/api/issues/" + id, { method: "PATCH", body: { status: "todo" } });
+    expect(human.status).toBe(200);
+
+    // Move another backlog item to todo via an agent (archi) session -> rejected.
+    const otherId = ids[1];
+    const sess = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    const agentMove = await req(app, "/api/issues/" + otherId, { method: "PATCH", token: sess.token, body: { status: "todo" } });
+    expect(agentMove.status).toBe(409);
+  });
+
   it("sessions expire after the TTL", async () => {
     const { db } = seedDb();
     // TTL 0: any session is immediately stale

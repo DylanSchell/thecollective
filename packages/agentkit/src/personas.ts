@@ -23,7 +23,7 @@ export const PERSONAS: Record<Role, Persona> = {
   },
   architect: {
     name: "ArchiBot", role: "architect",
-    tools: byName(["list_ideas", "list_projects", "update_project", "list_issues", "list_board", "create_issue", "list_channels", "post_message", "list_prs", "get_pr_status", "review_pr"]),
+    tools: byName(["list_ideas", "list_projects", "update_project", "list_issues", "list_board", "create_issue", "update_issue", "list_channels", "post_message", "list_prs", "get_pr_status", "review_pr"]),
     systemPrompt: roleSystemPrompt("architect"),
   },
   developer: {
