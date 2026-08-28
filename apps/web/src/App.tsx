@@ -42,6 +42,7 @@ export function App() {
   const [ideas, setIdeas] = useState<IdeaDto[]>([]);
   const [ideaTitle, setIdeaTitle] = useState("");
   const [ideaDesc, setIdeaDesc] = useState("");
+  const [ideaModalOpen, setIdeaModalOpen] = useState(false);
   const [board, setBoard] = useState<BoardDto | null>(null);
   const [view, setView] = useState<View>(() => viewFromPath(window.location.pathname));
   const [path, setPath] = useState<string>(window.location.pathname);
@@ -158,7 +159,7 @@ export function App() {
   const submitIdea = useCallback(() => {
     if (!ideaTitle.trim()) return;
     api.createIdea({ title: ideaTitle, description: ideaDesc }).then(() => {
-      setIdeaTitle(""); setIdeaDesc("");
+      setIdeaTitle(""); setIdeaDesc(""); setIdeaModalOpen(false);
       return api.ideas();
     }).then(setIdeas).catch(console.error);
   }, [ideaTitle, ideaDesc]);
@@ -178,9 +179,10 @@ export function App() {
         <button onClick={() => navigate("/dashboard")} style={tabStyle(view === "dashboard")}>Dashboard</button>
         <button onClick={() => navigate("/settings")} style={tabStyle(view === "settings")}>Settings</button>
         <button onClick={() => navigate("/releases")} style={tabStyle(view === "releases")}>Releases</button>
+        <button onClick={() => setIdeaModalOpen(true)} title="Seed an idea for the team to consider" style={{ ...tabStyle(false), background: "var(--accent)", color: "#fff", borderColor: "var(--accent)", fontWeight: 600 }}>Seed an idea</button>
         <button onClick={() => navigate("/feature-request")} title="Public feature request form" style={{ ...tabStyle(false), background: "#4f46e5", color: "#fff", borderColor: "#4f46e5" }}>Request a feature</button>
-        <ThemeToggle mode={mode} effective={effective} onChange={setMode} />
         <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12 }}>
+          <ThemeToggle mode={mode} effective={effective} onChange={setMode} />
           {(() => {
             const total = Object.values(unread).reduce((a, b) => a + b, 0);
             if (total === 0) return null;
@@ -269,12 +271,7 @@ export function App() {
       </main>
 
       <aside style={{ width: 260, borderLeft: "1px solid var(--border)", padding: 12, background: "var(--bg-subtle)" }}>
-        <h2 style={{ fontSize: 15, marginTop: 0 }}>Seed an idea</h2>
-        <input value={ideaTitle} onChange={(e) => setIdeaTitle(e.target.value)} placeholder="Idea title" style={{ width: "100%", padding: 8, marginBottom: 8, border: "1px solid var(--border-strong)", borderRadius: 6 }} />
-        <textarea value={ideaDesc} onChange={(e) => setIdeaDesc(e.target.value)} placeholder="Description" rows={4} style={{ width: "100%", padding: 8, marginBottom: 8, border: "1px solid var(--border-strong)", borderRadius: 6 }} />
-        <button onClick={submitIdea} style={{ width: "100%" }}>Submit idea</button>
-        <p style={{ fontSize: 12, color: "var(--text-muted)" }}>The manager agent can turn an open idea into a project.</p>
-        <h2 style={{ fontSize: 15, marginTop: 20 }}>Board</h2>
+        <h2 style={{ fontSize: 15, marginTop: 0 }}>Board</h2>
         {board && board.columns.map((col) => (
           <div key={col.status} style={{ marginBottom: 10 }}>
             <strong style={{ fontSize: 13 }}>{col.title} ({col.issues.length})</strong>
@@ -290,6 +287,42 @@ export function App() {
           </div>
         ))}
       </aside>
+        </div>
+      )}
+      {ideaModalOpen && (
+        <div
+          onClick={() => setIdeaModalOpen(false)}
+          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100, padding: 16 }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: "100%", maxWidth: 440, background: "var(--bg-elevated)", border: "1px solid var(--border)", borderRadius: 10, padding: 20, boxShadow: "0 10px 40px rgba(0,0,0,0.25)" }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+              <h2 style={{ fontSize: 17, margin: 0 }}>Seed an idea</h2>
+              <button onClick={() => setIdeaModalOpen(false)} title="Close" style={{ border: "none", background: "none", cursor: "pointer", fontSize: 18, color: "var(--text-secondary)" }}>✕</button>
+            </div>
+            <input
+              value={ideaTitle}
+              onChange={(e) => setIdeaTitle(e.target.value)}
+              placeholder="Idea title"
+              autoFocus
+              style={{ width: "100%", padding: 10, marginBottom: 10, boxSizing: "border-box", border: "1px solid var(--border-strong)", borderRadius: 6, fontSize: 14 }}
+            />
+            <textarea
+              value={ideaDesc}
+              onChange={(e) => setIdeaDesc(e.target.value)}
+              placeholder="Description"
+              rows={4}
+              style={{ width: "100%", padding: 10, marginBottom: 12, boxSizing: "border-box", border: "1px solid var(--border-strong)", borderRadius: 6, fontSize: 14, resize: "vertical" }}
+            />
+            <button
+              onClick={submitIdea}
+              disabled={!ideaTitle.trim()}
+              style={{ width: "100%", padding: 10, borderRadius: 6, border: "none", background: ideaTitle.trim() ? "var(--accent)" : "var(--border-strong)", color: "#fff", fontWeight: 600, cursor: ideaTitle.trim() ? "pointer" : "default", fontSize: 14 }}
+            >Submit idea</button>
+            <p style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 0, marginTop: 10 }}>The manager agent can turn an open idea into a project.</p>
+          </div>
         </div>
       )}
     </div>
