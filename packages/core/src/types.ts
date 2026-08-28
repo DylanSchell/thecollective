@@ -32,7 +32,7 @@ export interface Issue {
   ci_error: string | null; // deterministic CI-failure note (set by the merge sweep on a red build; cleared when the PR is green again)
   // Back-link to the open pull request for this issue (set by open_pr / the merge sweep).
   pr_number: number | null;
-  pr_repo: string | null; // full repo name e.g. "dylan/thecollective"
+  pr_repo: string | null; // full repo name e.g. "thecollective/horse-tinder"
   // Derived PR link, computed for review-lane issues by the board API so the
   // web UI can render a clickable "view pull request" link (null when none).
   prUrl?: string | null;

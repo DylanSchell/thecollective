@@ -146,7 +146,7 @@ services:
       DSH_API: http://api:3000
       COLLECTIVE_DEPLOY_DIR: /deploy/thecollective
       DISPATCH_TICK_MS: ${DISPATCH_TICK_MS:-30000}
-      DISPATCH_REPO_MAP: ${DISPATCH_REPO_MAP:-devon@thecollective.com=dylan/thecollective,archi@thecollective.com=thecollective/public-marketing-site,supportbot@thecollective.com=}
+      DISPATCH_REPO_MAP: ${DISPATCH_REPO_MAP:-devon@thecollective.com=thecollective/thecollective,archi@thecollective.com=thecollective/public-marketing-site,supportbot@thecollective.com=}
       DOCKER_HOST: unix:///var/run/docker-host.sock
       # Nested docker compose run interpolates these from THIS process env (not the
       # mounted .env), so they must be absolute HOST paths for the host daemon.
