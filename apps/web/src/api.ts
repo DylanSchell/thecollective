@@ -1,4 +1,4 @@
-import type { ChannelDto, IdeaDto, IssueDto, MessageDto, ProjectDto, ReleaseDto, ReleaseReadinessDto } from "@collective/contracts";
+import type { ChannelDto, IdeaDto, IssueDto, MessageDto, ProjectDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto } from "@collective/contracts";
 
 export interface BoardDto {
   projectId: number | null;
@@ -140,6 +140,14 @@ export const api = {
     fetch(`${BASE}/issues/${issueId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ releaseId }) }).then((r) => j<IssueDto>(r)),
   triggerDeploy: (id: number): Promise<ReleaseDto> =>
     fetch(`${BASE}/releases/${id}/deploy`, { method: "POST" }).then((r) => j<ReleaseDto>(r)),
+  // Auto-generated release changelog (issue #190): merged PRs of the release's
+  // issues compiled into markdown. The .md endpoint streams CHANGELOG.md as an
+  // attachment download.
+  changelog: (id: number): Promise<ReleaseChangelogDto> =>
+    fetch(`${BASE}/releases/${id}/changelog`).then((r) => j<ReleaseChangelogDto>(r)),
+  downloadChangelog: (id: number): void => {
+    window.open(`${BASE}/releases/${id}/changelog.md`, "_blank");
+  },
 
   // Agent runtime configuration (Spec 03)
   configAgents: (): Promise<AgentConfigDto> => fetch(`${BASE}/config/agents`).then((r) => j<AgentConfigDto>(r)),

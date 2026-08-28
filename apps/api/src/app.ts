@@ -633,6 +633,31 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     if (!r) return c.json({ error: "not found" }, 404);
     return c.json({ release: r, issues: releases.releaseIssues(db, r.id), readiness: releases.releaseReadiness(db, r.id) });
   });
+  // Auto-generated release changelog (issue #190): merged PRs for the release's
+  // issues compiled into markdown, grouped by conventional-commit type. The
+  // .md variant is the downloadable CHANGELOG.md; both derive deterministically
+  // from the merged-PR data (no manual entry).
+  async function releaseChangelog(releaseId: number) {
+    const r = releases.getRelease(db, releaseId);
+    if (!r) return null;
+    const { entries, fetched, errors } = await releases.releaseChangelogEntries(db, releaseId, gitWorkspace);
+    const markdown = releases.buildChangelogMarkdown({
+      releaseName: r.name, releaseDescription: r.description, entries,
+    });
+    return { release: r, entries, markdown, fetched, errors };
+  }
+  app.get("/api/releases/:id/changelog", async (c) => {
+    const out = await releaseChangelog(Number(c.req.param("id")));
+    if (!out) return c.json({ error: "not found" }, 404);
+    return c.json(out);
+  });
+  app.get("/api/releases/:id/changelog.md", async (c) => {
+    const out = await releaseChangelog(Number(c.req.param("id")));
+    if (!out) return c.json({ error: "not found" }, 404);
+    c.header("Content-Type", "text/markdown; charset=utf-8");
+    c.header("Content-Disposition", `attachment; filename="CHANGELOG.md"`);
+    return c.body(out.markdown);
+  });
   app.post("/api/releases", zValidator("json", CreateReleaseInput), (c) => {
     const denied = requireRelease(c, "releases.create");
     if (denied) return denied;

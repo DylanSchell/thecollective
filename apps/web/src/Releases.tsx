@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { IssueDto, ProjectDto } from "@collective/contracts";
 import { api, type ReleaseDetailDto } from "./api.js";
+import type { ReleaseChangelogDto } from "@collective/contracts";
 
 const STATUS_COLOR: Record<string, string> = {
   draft: "#6b7280", ready: "#2563eb", deploying: "#d97706", deployed: "#059669", rolled_back: "#dc2626",
@@ -13,6 +14,7 @@ const field: CSSProperties = { padding: "5px 8px", borderRadius: 6, border: "1px
 export function Releases() {
   const [list, setList] = useState<{ release: ReleaseDetailDto["release"]; readiness: ReleaseDetailDto["readiness"] }[]>([]);
   const [selected, setSelected] = useState<ReleaseDetailDto | null>(null);
+  const [changelog, setChangelog] = useState<ReleaseChangelogDto | null>(null);
   const [newName, setNewName] = useState("");
   const [newProjectId, setNewProjectId] = useState<string>("");
   const [projects, setProjects] = useState<ProjectDto[]>([]);
@@ -73,7 +75,10 @@ export function Releases() {
     } catch (e) { alert(e instanceof Error ? e.message : String(e)); }
   };
 
-  const open = async (id: number) => setSelected(await api.release(id));
+  const open = async (id: number) => {
+    setSelected(await api.release(id));
+    api.changelog(id).then(setChangelog).catch((e) => { console.error(e); setChangelog(null); });
+  };
   const statusLabel = (s: string) => (s === "ready" ? "ready ✓" : s);
 
   return (
@@ -150,6 +155,17 @@ export function Releases() {
               Trigger deploy
             </button>
           )}
+          <div style={{ marginTop: 16 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+              <h4 style={{ margin: 0 }}>Changelog ({changelog?.entries.length ?? 0} merged)</h4>
+              <button style={{ ...btn, fontSize: 12 }} onClick={() => api.downloadChangelog(selected.release.id)}>Download CHANGELOG.md</button>
+            </div>
+            {changelog && (
+              <pre style={{ background: "var(--bg-muted)", border: "1px solid var(--border)", borderRadius: 6, padding: 10, fontSize: 12, whiteSpace: "pre-wrap", maxHeight: 260, overflow: "auto" }}>
+                {changelog.markdown}
+              </pre>
+            )}
+          </div>
         </div>
       )}
     </div>

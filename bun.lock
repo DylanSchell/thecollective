@@ -237,6 +237,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@collective/core": "workspace:*",
+        "@collective/gitproviders": "workspace:*",
         "@collective/issues": "workspace:*",
       },
       "devDependencies": {
