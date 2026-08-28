@@ -130,5 +130,9 @@ if (RUN_ONCE) {
   const report = await scheduler.tick();
   console.log("[agents] run-once complete, tick=" + report.tick);
 } else {
+  // Issue #167: subscribe to the API's board-change stream so new work (feature
+  // requests, seeded ideas, ticket state changes) wakes the loop immediately
+  // instead of waiting for the next timer tick. The timer stays as a backstop.
+  scheduler.watchBoard().catch((e) => console.error("[agents] board watcher stopped:", e));
   await scheduler.runForever();
 }

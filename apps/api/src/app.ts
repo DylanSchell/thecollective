@@ -10,6 +10,7 @@ import { ROLES, ROLE_CAPABILITIES, can } from "@collective/auth";
 import * as configStore from "@collective/config";
 import { TOOLS, callTool, maybeMergeApprovedReview, type ToolCtx } from "@collective/mcp";
 import * as issues from "@collective/issues";
+import { subscribeBoard } from "@collective/issues";
 import * as releases from "@collective/releases";
 import { gitHostFromEnv } from "@collective/gitproviders";
 import { gitOpsFromEnv, gitOpsFromTokensFile, seedEmptyRepo, type GitWorkspace } from "@collective/gitops";
@@ -238,6 +239,31 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.get("/health", (c) => c.json({ ok: true, service: "thecollective", build: BUILD_MARKER }));
   app.get("/api/ping", (c) => c.json({ ok: true, service: "thecollective", build: BUILD_MARKER }));
   app.get("/api/roles", (c) => c.json(ROLES));
+
+  // ---------- Board-change event stream (issue #167) ----------
+  // Server-sent-events feed for the scheduler: every board mutation (feature
+  // request, seeded idea, ticket state change, new issue/project) is emitted by
+  // the domain layer (emitBoard) and streamed here, so the scheduler can wake
+  // immediately instead of waiting for the next timer tick. The timer remains
+  // as a backstop, so a missed event (connection dropped before subscribe, SSE
+  // reconnect gap) never strands work.
+  app.get("/api/events/board", (c) => {
+    let unsub: (() => void) | undefined;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        unsub = subscribeBoard((e) => {
+          controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(e) + "\n\n"));
+        });
+        controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify({ type: "hello", service: "thecollective" }) + "\n\n"));
+      },
+      cancel() {
+        unsub?.();
+      },
+    });
+    return new Response(stream, {
+      headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" },
+    });
+  });
 
   // ---------- Agent runtime configuration (Spec 03) ----------
   // The web UI has no login, so a sessionless request is allowed; if a Bearer

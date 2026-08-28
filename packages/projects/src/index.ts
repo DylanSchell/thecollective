@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Db, Idea, Project, ProjectStatus, Role } from "@collective/core";
-import { createIssue, listIssues } from "@collective/issues";
+import { createIssue, emitBoard, listIssues } from "@collective/issues";
 import { listReleases, releaseIssues, releaseReadiness } from "@collective/releases";
 
 export function listIdeas(db: Db): Idea[] {
@@ -12,7 +12,9 @@ export function createIdea(db: Db, opts: { title: string; description?: string; 
     "INSERT INTO ideas (title, description, submitted_by, status, created_at) VALUES (?, ?, ?, 'open', ?)",
     opts.title, opts.description ?? "", opts.submittedBy ?? null, Date.now(),
   );
-  return db.get<Idea>("SELECT * FROM ideas WHERE id = ?", lastInsertRowid)!;
+  const idea = db.get<Idea>("SELECT * FROM ideas WHERE id = ?", lastInsertRowid)!;
+  emitBoard({ type: "board.changed", reason: "idea.seeded", issueId: undefined, projectId: undefined, timestamp: Date.now() });
+  return idea;
 }
 
 export function acceptIdea(db: Db, id: number): Idea | undefined {
@@ -92,7 +94,9 @@ export function createProject(
       });
     }
   }
-  return getProject(db, lastInsertRowid)!;
+  const project = getProject(db, lastInsertRowid)!;
+  emitBoard({ type: "board.changed", reason: "project.created", projectId: project.id, timestamp: now });
+  return project;
 }
 
 /** Generic project update: only the provided fields change. */

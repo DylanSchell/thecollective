@@ -1,4 +1,5 @@
 import type { Db, Issue, IssuePriority, IssueStatus } from "@collective/core";
+import { emitBoard } from "./board-events.js";
 
 interface IssueRow {
   id: number; project_id: number | null; title: string; description: string;
@@ -102,6 +103,7 @@ export function deleteIssue(db: Db, id: number, opts: { force?: boolean } = {}):
     db.run("ROLLBACK");
     throw e;
   }
+  emitBoard({ type: "board.changed", reason: "issue.deleted", issueId: issue.id, projectId: issue.project_id ?? undefined, timestamp: Date.now() });
   return { ok: true, id: issue.id, title: issue.title };
 }
 
@@ -117,7 +119,9 @@ export function createIssue(
     opts.projectId ?? null, opts.title, opts.description ?? "", opts.priority ?? "medium",
     opts.assigneeId ?? null, JSON.stringify(opts.labels ?? []), opts.dueDate ?? null, nextPos + 1, now, now,
   );
-  return getIssue(db, lastInsertRowid)!;
+  const issue = getIssue(db, lastInsertRowid)!;
+  emitBoard({ type: "board.changed", reason: "issue.created", issueId: issue.id, projectId: issue.project_id ?? undefined, timestamp: now });
+  return issue;
 }
 
 export interface IssueUpdate {
@@ -156,6 +160,7 @@ export function updateIssue(db: Db, id: number, patch: IssueUpdate): Issue | und
   }
   if (sets.length === 0) return getIssue(db, id);
   sets.push("updated_at = ?");
+  emitBoard({ type: "board.changed", reason: "issue.updated", issueId: id, timestamp: Date.now() });
   params.push(Date.now(), id);
   db.run("UPDATE issues SET " + sets.join(", ") + " WHERE id = ?", ...params);
   // Deterministic assignment (the manager never assigns): writing a spec rank
@@ -346,6 +351,12 @@ export {
   tickUnassigned,
   type UnassignedTrackRow,
 } from "./unassigned-tracking.js";
+export {
+  subscribeBoard,
+  emitBoard,
+  type BoardEvent,
+  type BoardChangeReason,
+} from "./board-events.js";
 
 export interface BoardColumn { status: IssueStatus; title: string; issues: Issue[]; }
 export interface Board {

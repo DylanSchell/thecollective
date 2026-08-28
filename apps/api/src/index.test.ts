@@ -1,7 +1,7 @@
 import { describe, it, expect } from "bun:test";
 import { openDb, SCHEMA_SQL } from "@collective/core";
 import { createChannel } from "@collective/chat";
-import { createIssue, updateIssueStatus } from "@collective/issues";
+import { createIssue, updateIssueStatus, subscribeBoard } from "@collective/issues";
 import { createApp } from "./app.js";
 
 /**
@@ -1335,5 +1335,42 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
       if (r.status === 429) throttled++;
     }
     expect(throttled).toBeGreaterThan(0);
+  });
+
+  it("emits board-change events on feature request / issue / idea mutations (issue #167)", async () => {
+    const { db } = seedDb();
+    const now = Date.now();
+    db.run("INSERT INTO projects (name, deployable, created_at, updated_at) VALUES ('Aircade',1,?,?)", now, now);
+    const { app } = createApp(db);
+
+    const events: any[] = [];
+    const unsub = subscribeBoard((e) => events.push(e));
+
+    // feature request -> issue.created
+    const pub = db.get<{ id: number }>("SELECT id FROM projects WHERE name='Aircade'");
+    const fr = await req(app, "/api/feature-requests", { body: { projectId: pub!.id, description: "Add dark mode to the whole app" } });
+    expect(fr.status).toBe(201);
+
+    // plain ticket create + state change -> issue.created + issue.updated
+    const created = await req(app, "/api/issues", { body: { title: "New ticket" } });
+    const id = (await created.json()).id;
+    await req(app, `/api/issues/${id}`, { method: "PATCH", body: { status: "in_progress" } });
+
+    // seeded idea -> idea.seeded
+    await req(app, "/api/ideas", { body: { title: "A brand new idea" } });
+
+    unsub();
+
+    expect(events.some((e) => e.reason === "issue.created")).toBe(true);
+    expect(events.some((e) => e.reason === "issue.updated")).toBe(true);
+    expect(events.some((e) => e.reason === "idea.seeded")).toBe(true);
+  });
+
+  it("GET /api/events/board streams board-change events (SSE) (issue #167)", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const res = await app.request("/api/events/board");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
   });
 });

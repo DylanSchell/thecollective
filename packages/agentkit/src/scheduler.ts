@@ -71,6 +71,8 @@ export class ContinuousAgentScheduler {
   private lastPeekFp = new Map<string, string>();
   private tickCount = 0;
   private stopped = false;
+  /** Pending sleep waits (from runForever) that wake() resolves early. */
+  private readonly wakeWaiters = new Set<() => void>();
 
   constructor(private readonly opts: SchedulerOptions) {
     this.tickMs = opts.tickMs ?? 60_000;
@@ -79,7 +81,21 @@ export class ContinuousAgentScheduler {
     this.maxTurns = opts.maxTurns ?? 8;
   }
 
-  stop(): void { this.stopped = true; }
+  stop(): void {
+    this.stopped = true;
+    this.wake();
+  }
+
+  /**
+   * Wake the loop immediately (issue #167). Resolves any pending sleep in
+   * runForever so a new tick runs right away instead of waiting for the timer
+   * tick. Called by the board-change event stream (watchBoard) and internally
+   * after an acted run (its action may have produced follow-on scheduler work).
+   */
+  wake(): void {
+    for (const w of [...this.wakeWaiters]) w();
+    this.wakeWaiters.clear();
+  }
 
   /** Run one agent's standard cycle; returns false when it had nothing to do. */
   private async runAgent(client: ApiClient, identity: string): Promise<AgentRun> {
@@ -197,11 +213,93 @@ export class ContinuousAgentScheduler {
     return report;
   }
 
-  /** Run forever until stop() or a fatal signal handler calls stop(). */
+  /**
+   * Sleep up to `ms`, but return early the moment wake() is called (a board
+   * change arrived) or stop() is invoked. Resolves immediately when stopped.
+   */
+  private sleepOrWake(ms: number): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        this.wakeWaiters.delete(onWake);
+        clearTimeout(timer);
+        resolve();
+      };
+      const onWake = () => finish();
+      this.wakeWaiters.add(onWake);
+      const timer = setTimeout(() => {
+        this.wakeWaiters.delete(onWake);
+        finish();
+      }, Math.max(0, ms));
+    });
+  }
+
+  /**
+   * Run forever until stop() or a fatal signal handler calls stop().
+   *
+   * The loop is event-driven on top of the timer: after a tick, it sleeps the
+   * remaining tick interval UNLESS (a) the tick actually acted — its action may
+   * have produced follow-on scheduler work (a seeded idea, a spec write, a
+   * status change), in which case it runs again immediately — or (b) an
+   * external board change arrives via wake() (new feature request, idea seeded,
+   * ticket state change), which breaks the sleep so new work is handled without
+   * waiting for the timer. The per-agent cooldown and the queue-fingerprint gate
+   * keep the loop from busy-spinning: an agent that just acted is skipped, and
+   * an unchanged queue is skipped with no session/LLM.
+   */
   async runForever(): Promise<void> {
     while (!this.stopped) {
-      await this.tick().catch((e) => console.error("[scheduler] tick failed:", e));
-      await new Promise((r) => setTimeout(r, this.tickMs));
+      const started = Date.now();
+      let acted = false;
+      try {
+        const report = await this.tick();
+        acted = report.runs.some((r) => r.acted);
+      } catch (e) {
+        console.error("[scheduler] tick failed:", e);
+      }
+      if (this.stopped) break;
+      if (acted) continue; // follow-on state produced — run again immediately
+      const remaining = this.tickMs - (Date.now() - started);
+      await this.sleepOrWake(remaining);
+    }
+  }
+
+  /**
+   * Subscribe to the API's board-change event stream (SSE at
+   * /api/events/board) and wake the loop immediately on any event, so new
+   * work — a feature request, a seeded idea, a ticket state change — is acted
+   * on without waiting for the next timer tick. Runs in the background; the
+   * timer remains the backstop if the stream is unavailable or drops.
+   */
+  async watchBoard(): Promise<void> {
+    const base = this.opts.apiBase.replace(/\/$/, "");
+    try {
+      const res = await fetch(base + "/api/events/board");
+      if (!res.ok || !res.body) {
+        console.warn("[scheduler] board event stream unavailable (" + res.status + ") — falling back to timer-only");
+        return;
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (!this.stopped) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        // Crude SSE parse: any complete event (blank-line terminator) wakes the
+        // loop. Precision is unnecessary — the wake is idempotent and the timer
+        // is the backstop.
+        let idx: number;
+        while ((idx = buffer.indexOf("\n\n")) !== -1) {
+          buffer = buffer.slice(idx + 2);
+          this.wake();
+        }
+      }
+    } catch (e) {
+      console.warn("[scheduler] board event stream error (" + (e instanceof Error ? e.message : String(e)) + ") — falling back to timer-only");
     }
   }
 }

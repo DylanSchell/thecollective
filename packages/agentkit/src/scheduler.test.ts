@@ -126,6 +126,61 @@ describe("ContinuousAgentScheduler", () => {
     expect(report.runs[0].skipped).toBe("cooldown");
   });
 
+  it("wake() breaks the sleep so runForever ticks again before the next timer tick (issue #167)", async () => {
+    let peekCalls = 0;
+    (globalThis as any).fetch = vi.fn(async (url: string) => {
+      if (String(url).endsWith("/api/agent/work/peek")) {
+        peekCalls += 1;
+        return { ok: true, json: async () => ({ items: [], fp: "fp" }) } as any;
+      }
+      throw new Error("unexpected call " + url);
+    });
+    const s = new ContinuousAgentScheduler({
+      apiBase: "http://x", llm: new StubProvider(),
+      identities: ["devon@thecollective.com"], tickMs: 60_000, cooldownMs: 0,
+    });
+    const loop = s.runForever();
+    await new Promise((r) => setTimeout(r, 15)); // first tick done, loop sleeping
+    const afterFirst = peekCalls;
+    expect(afterFirst).toBeGreaterThanOrEqual(1);
+    s.wake(); // simulate a board-change event
+    await new Promise((r) => setTimeout(r, 15));
+    expect(peekCalls).toBeGreaterThan(afterFirst);
+    s.stop();
+    await loop;
+  });
+
+  it("runForever runs again immediately after an acted tick (follow-on scheduler work)", async () => {
+    let peekCalls = 0;
+    (globalThis as any).fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      const method = (init?.method ?? "GET") as string;
+      if (u.endsWith("/api/agent/work/peek") && method === "POST") {
+        peekCalls += 1;
+        // First peek: work to do (acts). Second: unchanged -> no-change skip.
+        const items = peekCalls === 1 ? work : [];
+        return { ok: true, json: async () => ({ items, fp: "fp" }) } as any;
+      }
+      if (u.endsWith("/api/agent/work") && method === "GET") return { ok: true, json: async () => work } as any;
+      if (u.endsWith("/api/agent/session") && method === "POST") return { ok: true, json: async () => session } as any;
+      if (u.endsWith("/api/agent/inbox")) return { ok: true, json: async () => inbox } as any;
+      if (u.endsWith("/api/agent/tool")) return { ok: true, json: async () => ({ result: "ok" }) } as any;
+      if (u.endsWith("/api/agent/session/end")) return { ok: true, json: async () => ({ ok: true }) } as any;
+      throw new Error("unexpected call " + method + " " + u);
+    });
+    const s = new ContinuousAgentScheduler({
+      apiBase: "http://x", llm: new StubProvider(),
+      identities: ["devon@thecollective.com"], tickMs: 60_000, cooldownMs: 0,
+    });
+    const loop = s.runForever();
+    await new Promise((r) => setTimeout(r, 30)); // acted tick -> immediate re-tick
+    s.stop();
+    await loop;
+    // The first tick acted; runForever should have immediately re-ticked
+    // (peekCalls >= 2) rather than sleeping the full 60s.
+    expect(peekCalls).toBeGreaterThanOrEqual(2);
+  });
+
   it("reports errors per agent without failing the tick", async () => {
     (globalThis as any).fetch = vi.fn(async (url: string) => {
       if (String(url).endsWith("/api/agent/work/peek")) throw new Error("connect timeout");
