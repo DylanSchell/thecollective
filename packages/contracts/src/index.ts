@@ -127,8 +127,26 @@ export const AssignIssueToReleaseInput = z.object({
   issueId: z.number(), releaseId: z.number().nullable(),
 });
 
+// Auto-generated release changelog (issue #190): merged-PR entries for a
+// release's issues plus the compiled markdown, surfaced in the release view and
+// downloadable as CHANGELOG.md.
+export const ReleaseChangelogEntrySchema = z.object({
+  type: z.string(), cleanTitle: z.string(), title: z.string(),
+  issueId: z.number(), prNumber: z.number().nullable(), prUrl: z.string().optional(),
+  body: z.string().optional(),
+});
+export const ReleaseChangelogSchema = z.object({
+  release: ReleaseSchema,
+  entries: z.array(ReleaseChangelogEntrySchema),
+  markdown: z.string(),
+  fetched: z.boolean(),
+  errors: z.array(z.string()),
+});
+
 export type ReleaseDto = z.infer<typeof ReleaseSchema>;
 export type ReleaseReadinessDto = z.infer<typeof ReleaseReadinessSchema>;
+export type ReleaseChangelogEntryDto = z.infer<typeof ReleaseChangelogEntrySchema>;
+export type ReleaseChangelogDto = z.infer<typeof ReleaseChangelogSchema>;
 
 // ---------- Agent dispatch (consumed by the dispatcher + deploy-runner) ----------
 export const DispatchPendingRowSchema = z.object({

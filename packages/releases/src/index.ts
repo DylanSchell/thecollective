@@ -1,5 +1,9 @@
 import type { Db, Release, ReleaseReadiness, ReleaseStatus } from "@collective/core";
 import { getIssue, listIssues, updateIssue } from "@collective/issues";
+import type { PullRequest } from "@collective/gitproviders";
+import { parseCommitType, type ChangelogEntry } from "./changelog.js";
+
+export * from "./changelog.js";
 
 /**
  * Releases (Spec 06): a named group of issues that ship together, with a
@@ -89,6 +93,74 @@ export function updateRelease(
  */
 export function setIssueRelease(db: Db, issueId: number, releaseId: number | null): ReturnType<typeof updateIssue> {
   return updateIssue(db, issueId, { releaseId });
+}
+
+/** Minimal git-host PR reader the changelog fetch depends on. */
+export interface GitPrClient {
+  getPr(input: { owner?: string; repo?: string; prNumber: number }): Promise<PullRequest>;
+}
+
+export interface ChangelogResult {
+  /** Merged-PR entries for the release's issues (deterministic order). */
+  entries: ChangelogEntry[];
+  /** True when at least one issue's PR was actually fetched from the git host. */
+  fetched: boolean;
+  /** Best-effort diagnostics (unfetched issues / failed lookups). Never fatal. */
+  errors: string[];
+}
+
+/**
+ * Compile the merged PRs that implemented the release's issues (issue #190).
+ * For every issue in the release with a PR back-link, fetch the PR from the git
+ * host and keep it only if it was actually merged. Deterministic: derived purely
+ * from merged-PR data, no manual entry. `git` may be null when no host is
+ * configured — issues with PRs are then reported as errors and skipped.
+ */
+export async function releaseChangelogEntries(
+  db: Db,
+  releaseId: number,
+  git: GitPrClient | null,
+): Promise<ChangelogResult> {
+  const issues = releaseIssues(db, releaseId);
+  const entries: ChangelogEntry[] = [];
+  const errors: string[] = [];
+  let fetched = false;
+  for (const issue of issues) {
+    if (issue.pr_number == null) continue; // no merged PR for this issue
+    if (!git) {
+      errors.push(`issue #${issue.id} has PR #${issue.pr_number} but no git host is configured`);
+      continue;
+    }
+    const repo = issue.pr_repo;
+    if (!repo) {
+      errors.push(`issue #${issue.id} has PR #${issue.pr_number} but no repo back-link`);
+      continue;
+    }
+    const [owner, name] = repo.split("/", 2);
+    if (!owner || !name) {
+      errors.push(`issue #${issue.id}: invalid pr_repo "${repo}"`);
+      continue;
+    }
+    try {
+      const pr = await git.getPr({ owner, repo: name, prNumber: issue.pr_number });
+      fetched = true;
+      if (!pr.merged) continue; // only merged PRs land in the changelog
+      const parsed = parseCommitType(pr.title);
+      entries.push({
+        type: parsed.type,
+        cleanTitle: parsed.cleanTitle,
+        title: pr.title,
+        issueId: issue.id,
+        prNumber: pr.number,
+        prUrl: pr.url,
+        body: pr.body,
+      });
+    } catch (e) {
+      errors.push(`issue #${issue.id}: failed to fetch PR #${issue.pr_number}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  entries.sort((a, b) => a.issueId - b.issueId);
+  return { entries, fetched, errors };
 }
 
 /** Issues grouped into a release. */

@@ -7,6 +7,6 @@
   "types": "src/index.ts",
   "exports": { ".": "./src/index.ts" },
   "scripts": { "build": "tsc -p tsconfig.json", "typecheck": "tsc -p tsconfig.json --noEmit" },
-  "dependencies": { "@collective/core": "workspace:*", "@collective/issues": "workspace:*" },
+  "dependencies": { "@collective/core": "workspace:*", "@collective/issues": "workspace:*", "@collective/gitproviders": "workspace:*" },
   "devDependencies": { "typescript": "^5.6.0" }
 }
