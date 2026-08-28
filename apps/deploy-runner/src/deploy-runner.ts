@@ -24,7 +24,7 @@ const API = process.env.DSH_API ?? "http://api:3000";
 const TICK = Number(process.env.DEPLOY_TICK_MS ?? 30 * 1000);
 const DEPLOY_DIR = process.env.COLLECTIVE_DEPLOY_DIR ?? "/deploy";
 const RUN_DRY = process.env.RUN_DRY === "1";
-const PLATFORM_REPO = process.env.PLATFORM_REPO ?? "dylan/thecollective";
+const PLATFORM_REPO = process.env.PLATFORM_REPO ?? "thecollective/thecollective";
 const GIT_HOST_BASE = process.env.GIT_HOST_BASE_URL ?? "http://forgejo.schell.io:3001";
 const PROTECTED = ["thecollective-api", "thecollective-agents", "thecollective-dispatcher", "docker_dind", "runner"];
 
@@ -316,7 +316,7 @@ async function deployRelease(release: ReleaseDto): Promise<void> {
 }
 
 /**
- * Platform self-deploy (issue #52): the platform repo (dylan/thecollective) is
+ * Platform self-deploy (issue #52): the platform repo (thecollective/thecollective) is
  * the one thing the site convention cannot ship (no deploy_port, protected
  * containers). The guarded runbook:
  *   1. update the COLLECTIVE'S OWN workspace checkout (data/workspace/
