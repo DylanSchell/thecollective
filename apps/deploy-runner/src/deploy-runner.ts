@@ -152,15 +152,27 @@ function guard(containerName: string): void {
   }
 }
 
-/** Resolve issue -> project -> git repo + deployable flag + port. */
-async function issueProject(issueId: number): Promise<{ repo: string | null; deployable: boolean; port: number | null; name: string } | null> {
+/** Resolve issue -> project -> git repo + deployable flag + port + env vars. */
+async function issueProject(issueId: number): Promise<{ repo: string | null; deployable: boolean; port: number | null; name: string; envVars: Record<string, string> } | null> {
   const projects = await j<ProjectDto[]>("/api/projects");
   const issues = await j<IssueDto[]>("/api/issues");
   const issue = issues.find((i) => i.id === issueId);
   if (!issue) return null;
   const project = projects.find((p) => p.id === issue.project_id);
   if (!project) return null;
-  return { repo: project.git_repo, deployable: project.deployable === true, port: project.deploy_port ?? null, name: project.name };
+  return { repo: project.git_repo, deployable: project.deployable === true, port: project.deploy_port ?? null, name: project.name, envVars: project.env_vars ?? {} };
+}
+
+/** Pure: project env var map -> flat docker `run` flags (`-e`, `KEY=VALUE`, ...).
+ *  Empty env -> empty array so the run command stays unchanged. */
+export function envArgs(envVars: Record<string, string> | null | undefined): string[] {
+  if (!envVars) return [];
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(envVars)) {
+    if (!k) continue;
+    out.push("-e", k + "=" + String(v));
+  }
+  return out;
 }
 
 /** Pure: site-container name / image slug from a project name (single-container
@@ -193,6 +205,7 @@ async function deployLaneIssue(issue: IssueDto): Promise<void> {
   const name = info.repo.split("/", 2)[1] ?? slugify(info.name);
   const image = "thecollective/" + name + ":local";
   const workDir = DEPLOY_DIR + "/data/workspace/" + name;
+  const env = envArgs(info.envVars);
   console.log("[deploy-runner] deploy-lane issue #" + issue.id + " (" + info.name + ") image=" + image + " port=" + info.port + " workDir=" + workDir + " dry=" + RUN_DRY);
 
   if (RUN_DRY) {
@@ -213,7 +226,7 @@ async function deployLaneIssue(issue: IssueDto): Promise<void> {
     guard(name);
     await sh(["rm", "-f", name]).catch(() => undefined);
     const exposed = await imageExposedPort(image);
-    await sh(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", String(info.port) + ":" + exposed, image]);
+    await sh(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", String(info.port) + ":" + exposed, ...env, image]);
     // Verify with retry: the container may still be starting.
     let code = 0;
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -277,6 +290,7 @@ async function deployRelease(release: ReleaseDto): Promise<void> {
     const project = ids.map((id) => projOfIssue.get(id)).find((p) => p && p.deployable === true);
     const port = project?.deploy_port ?? null;
     if (!port) throw new Error("release #" + release.id + " project has no deploy_port");
+    const env = envArgs(project?.env_vars ?? {});
     const image = "thecollective/" + name + ":local";
     await ensureCheckout(repo, workDir);
     const head = await refreshCheckout(workDir);
@@ -285,7 +299,7 @@ async function deployRelease(release: ReleaseDto): Promise<void> {
     guard(name);
     await sh(["rm", "-f", name]).catch(() => undefined);
     const exposed = await imageExposedPort(image);
-    await sh(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", String(port) + ":" + exposed, image]);
+    await sh(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", String(port) + ":" + exposed, ...env, image]);
     // Verify with retry: the container may still be starting (nginx healthcheck
     // takes a moment) — poll up to ~20s before declaring failure.
     let code = 0;

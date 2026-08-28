@@ -77,6 +77,10 @@ export const api = {
   postMessage: (body: { channelId: number; body: string; threadRootId?: number }): Promise<MessageDto> =>
     fetch(`${BASE}/messages`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => j<MessageDto>(r)),
   projects: (): Promise<ProjectDto[]> => fetch(`${BASE}/projects`).then((r) => j<ProjectDto[]>(r)),
+  // Issue #185: deployment configuration — set the host deploy port and the
+  // environment variables passed to the project's container at docker run.
+  updateProject: (id: number, patch: { deployPort?: number | null; envVars?: Record<string, string> }): Promise<ProjectDto> =>
+    fetch(`${BASE}/projects/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) }).then((r) => j<ProjectDto>(r)),
   ideas: (): Promise<IdeaDto[]> => fetch(`${BASE}/ideas`).then((r) => j<IdeaDto[]>(r)),
   issues: (q?: BoardQuery): Promise<IssueDto[]> => {
     const qs = new URLSearchParams();

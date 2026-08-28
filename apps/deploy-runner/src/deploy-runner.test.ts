@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test";
 import type { IssueDto } from "@collective/contracts";
-import { slugify, isPlatformProject, groupDeployIssuesByProject, cloneUrl, exposedPortOf } from "./deploy-runner.js";
+import { slugify, isPlatformProject, groupDeployIssuesByProject, cloneUrl, exposedPortOf, envArgs } from "./deploy-runner.js";
 
 describe("slugify", () => {
   it("kebab-cases a project name like create_repo / release naming", () => {
@@ -46,6 +46,22 @@ describe("exposedPortOf", () => {
     expect(exposedPortOf("")).toBe(80);
     expect(exposedPortOf("not json")).toBe(80);
     expect(exposedPortOf("{}")).toBe(80);
+  });
+});
+
+describe("envArgs", () => {
+  it("flattens an env map into docker run -e KEY=VALUE flags", () => {
+    expect(envArgs({ FOO: "bar", API_KEY: "secret" })).toEqual(["-e", "FOO=bar", "-e", "API_KEY=secret"]);
+  });
+
+  it("returns an empty array for null / undefined / empty env", () => {
+    expect(envArgs(null)).toEqual([]);
+    expect(envArgs(undefined)).toEqual([]);
+    expect(envArgs({})).toEqual([]);
+  });
+
+  it("skips empty keys", () => {
+    expect(envArgs({ "": "x", A: "1" })).toEqual(["-e", "A=1"]);
   });
 });
 
