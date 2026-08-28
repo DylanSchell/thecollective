@@ -35,6 +35,16 @@ const req = (app: any, path: string, opts: { method?: string; token?: string; bo
 };
 
 describe("harness standard cycle (integration)", () => {
+  it("GET /api/migration-check returns {ok:true} without auth (issue #173)", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const res = await app.request("/api/migration-check");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; service: string };
+    expect(body.ok).toBe(true);
+    expect(body.service).toBe("thecollective");
+  });
+
   it("agent inbox is scoped: no self-messages, humans always, agents only on mention", async () => {
     const { db, devon, channelId } = seedDb();
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "ManagerBot", "managerbot@thecollective.com", "manager", "agent", Date.now());
