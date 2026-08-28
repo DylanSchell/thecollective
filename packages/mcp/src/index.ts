@@ -166,18 +166,21 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "list_board",
-    description: "List the project board (issues grouped by status). Done items are excluded by default; pass include_done: true to include the done column.",
+    description: "List the project board (issues grouped by status). The done lane is always excluded for agents — it is a web-UI render concern and can be enormous (a single project's done lane has pulled ~70KB into context and stalled the architect's duplicate-check), so agents only get the open lanes (backlog/todo/in_progress/review/deploy).",
     inputSchema: {
       type: "object",
       properties: {
         projectId: { type: "number", description: "Scope the board to one project (optional)" },
-        include_done: { type: "boolean", description: "Include the done column (default false)" },
       },
       additionalProperties: false,
     },
     async run(args, ctx) {
       assertCan(ctx.actorRole, "projects.list");
-      return text(issues.listBoard(ctx.db, args.projectId ? Number(args.projectId) : undefined, { includeDone: args.include_done === true }));
+      // Agents NEVER see the done lane: it is excluded unconditionally (the done
+      // lane is a web-board concern; surfacing it to agents floods their context
+      // and stalls them — observed with the architect-feature duplicate-check).
+      // The web UI still includes it via a direct listBoard call (app.ts).
+      return text(issues.listBoard(ctx.db, args.projectId ? Number(args.projectId) : undefined, { includeDone: false }));
     },
   },
   {
