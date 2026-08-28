@@ -509,27 +509,35 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const projectsList = projects.listProjects(db);
     const created: { projectId: number; projectName: string; issueId: number; title: string }[] = [];
     const skipped: { projectId: number; projectName: string; reason: string }[] = [];
+    const errors: { projectId: number; projectName: string; error: string }[] = [];
     for (const p of projectsList) {
-      const existing = issues.listIssues(db, { projectId: p.id, label: ARCHITECT_FEATURE_LABEL })
-        .find((i) => i.status !== "done");
-      if (existing) {
-        skipped.push({ projectId: p.id, projectName: p.name, reason: "an architect-feature request is already open (issue #" + existing.id + ")" });
-        continue;
+      // Per-project error isolation (spec: one project's failure must not abort
+      // the whole run) — a failure for a single project is reported and we keep
+      // going, so the operator still gets suggestions for the healthy projects.
+      try {
+        const existing = issues.listIssues(db, { projectId: p.id, label: ARCHITECT_FEATURE_LABEL })
+          .find((i) => i.status !== "done");
+        if (existing) {
+          skipped.push({ projectId: p.id, projectName: p.name, reason: "an architect-feature request is already open (issue #" + existing.id + ")" });
+          continue;
+        }
+        const title = "Suggest a new feature or improvement for " + p.name;
+        const description =
+          "The architect should propose a new feature or improvement for the project \"" + p.name + "\".\n" +
+          "Check out the project's main branch (" + (p.git_repo ?? "repo not configured") + ") and review the existing backlog " +
+          "for this project so no duplicate features or bugfixes are suggested, then write the suggestion " +
+          "into this issue (title + description) via update_issue. Leave it in the backlog — the human " +
+          "operator decides whether to move it to the todo column.";
+        const issue = issues.createIssue(db, {
+          projectId: p.id, title, description, status: "backlog", labels: [ARCHITECT_FEATURE_LABEL], priority: "low",
+        });
+        created.push({ projectId: p.id, projectName: p.name, issueId: issue.id, title: issue.title });
+      } catch (e) {
+        errors.push({ projectId: p.id, projectName: p.name, error: e instanceof Error ? e.message : String(e) });
       }
-      const title = "Suggest a new feature or improvement for " + p.name;
-      const description =
-        "The architect should propose a new feature or improvement for the project \"" + p.name + "\".\n" +
-        "Check out the project's main branch (" + (p.git_repo ?? "repo not configured") + ") and review the existing backlog " +
-        "for this project so no duplicate features or bugfixes are suggested, then write the suggestion " +
-        "into this issue (title + description) via update_issue. Leave it in the backlog — the human " +
-        "operator decides whether to move it to the todo column.";
-      const issue = issues.createIssue(db, {
-        projectId: p.id, title, description, status: "backlog", labels: [ARCHITECT_FEATURE_LABEL], priority: "low",
-      });
-      created.push({ projectId: p.id, projectName: p.name, issueId: issue.id, title: issue.title });
     }
     emitBoard({ type: "board.changed", reason: "issue.created", issueId: undefined, projectId: undefined, timestamp: Date.now() });
-    return c.json({ created, skipped }, 201);
+    return c.json({ created, skipped, errors }, 201);
   });
 
   // ---------- Feature requests (issue #63) ----------

@@ -178,12 +178,18 @@ export function App() {
       .then((r) => {
         const created = r.created.length;
         const skipped = r.skipped.length;
-        setArchFeatureNotice(
-          created === 0
-            ? "All projects already have an open architect-feature request" + (skipped > 0 ? " (" + skipped + " skipped)" : "") + "."
-            : "Queued architect feature suggestions for " + created + " project" + (created === 1 ? "" : "s") + " — check the Backlog column."
-            + (skipped > 0 ? " " + skipped + " already-open request(s) skipped." : "")
-        );
+        const errors = r.errors.length;
+        let msg: string;
+        if (created === 0 && skipped === 0 && errors === 0) {
+          msg = "No projects found to enqueue architect-feature requests.";
+        } else if (created === 0) {
+          msg = "All projects already have an open architect-feature request" + (skipped > 0 ? " (" + skipped + " skipped)" : "") + ".";
+        } else {
+          msg = "Queued architect feature suggestions for " + created + " project" + (created === 1 ? "" : "s") + " — check the Backlog column."
+            + (skipped > 0 ? " " + skipped + " already-open request(s) skipped." : "");
+        }
+        if (errors > 0) msg += " " + errors + " project(s) failed.";
+        setArchFeatureNotice(msg);
         return api.board();
       })
       .then(setBoard)
