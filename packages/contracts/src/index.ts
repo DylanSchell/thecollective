@@ -29,6 +29,7 @@ export const ProjectSchema = z.object({
   repo_url: z.string().nullable().optional(),
   deployable: z.boolean(),
   deploy_port: z.number().nullable(),
+  env_vars: z.record(z.string(), z.string()),
   created_at: z.number(), updated_at: z.number(),
 });
 export const IssueSchema = z.object({
@@ -84,6 +85,7 @@ export const CreateProjectInput = z.object({
   gitHost: z.string().optional(), gitRepo: z.string().optional(),
   deployable: z.boolean().optional(),
   deployPort: z.number().optional(),
+  envVars: z.record(z.string(), z.string()).optional(),
 });
 export const UpdateProjectInput = z.object({
   name: z.string().min(1).optional(), description: z.string().optional(),
@@ -91,6 +93,7 @@ export const UpdateProjectInput = z.object({
   gitHost: z.string().nullable().optional(), gitRepo: z.string().nullable().optional(),
   deployable: z.boolean().optional(),
   deployPort: z.number().nullable().optional(),
+  envVars: z.record(z.string(), z.string()).optional(),
   status: z.enum(["idea", "spec", "in_progress", "shipped"]).optional(),
 });
 
