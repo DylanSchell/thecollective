@@ -32,6 +32,29 @@ describe("callTool dispatch + role checks", () => {
     // merges are deterministic — no merge tool exists for agents
     expect(names).not.toContain("merge_pr");
   });
+  it("list_board never surfaces the done lane to agents (architect duplicate-check pollution)", async () => {
+    // Agent-facing list_board must exclude done UNCONDITIONALLY. The done lane is
+    // a web-UI render concern; surfacing it to agents flooded the architect's
+    // context (~70KB for one project) and stalled it before it wrote the
+    // architect-feature suggestions.
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    const proj = projects.createProject(db, { name: "P1", description: "d" });
+    const done = createIssue(db, { projectId: proj.id, title: "done item", description: "x", status: "done" });
+    const todo = createIssue(db, { projectId: proj.id, title: "todo item", description: "x", status: "todo" });
+    const agentCtx = { db, actorId: 1, actorRole: "architect" as const };
+    const out = await callTool("list_board", { projectId: proj.id }, agentCtx);
+    const parsed = JSON.parse(out);
+    const doneCol = parsed.columns.find((c: any) => c.status === "done");
+    const todoCol = parsed.columns.find((c: any) => c.status === "todo");
+    // Done lane must not be present for the agent, even though a done issue exists.
+    expect(doneCol).toBeUndefined();
+    expect(todoCol.issues.length).toBe(1);
+    // The agent surface no longer accepts include_done, so it can't opt into the
+    // done lane and pollute its own context.
+    const schema = TOOLS.find((t) => t.name === "list_board")!.inputSchema as any;
+    expect(schema.properties.include_done).toBeUndefined();
+  });
   it("denies create_repo to a developer (projects.create gate)", async () => {
     const out = await callTool("create_repo", { projectId: 1 }, ctx);
     expect(out).toMatch(/not permitted to "projects.create"/);
@@ -225,17 +248,23 @@ describe("tool input schemas are well-specified", () => {
       expect(everything.map((i: any) => i.id)).toContain(done.id);
     });
 
-    it("list_board excludes done by default and includes it with include_done=true", async () => {
+    it("list_board always excludes the done lane for agents (context hygiene)", async () => {
+      // The done lane is a web-UI render concern; surfacing it to agents can pull
+      // ~70KB into a single call and stall them (architect-feature duplicate-check).
+      // The agent path excludes done UNCONDITIONALLY, even if include_done is passed.
       const { db, open, done } = seed();
       const openBoard = JSON.parse(await callTool("list_board", {}, actx(db)));
       const cols = openBoard.columns as { status: string; issues: { id: number }[] }[];
       expect(cols.map((c) => c.status)).not.toContain("done");
       expect(cols.flatMap((c) => c.issues.map((i) => i.id))).toContain(open.id);
       expect(cols.flatMap((c) => c.issues.map((i) => i.id))).not.toContain(done.id);
+      // include_done is gone from the agent surface; passing it must be ignored/false.
       const full = JSON.parse(await callTool("list_board", { include_done: true }, actx(db)));
       const fullCols = full.columns as { status: string; issues: { id: number }[] }[];
-      expect(fullCols.map((c) => c.status)).toContain("done");
-      expect(fullCols.find((c) => c.status === "done")!.issues.map((i) => i.id)).toEqual([done.id]);
+      expect(fullCols.map((c) => c.status)).not.toContain("done");
+      // The schema no longer exposes include_done.
+      const schema = TOOLS.find((t) => t.name === "list_board")!.inputSchema as any;
+      expect(schema.properties.include_done).toBeUndefined();
     });
   });
 
