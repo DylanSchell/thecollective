@@ -43,6 +43,8 @@ export function App() {
   const [ideaTitle, setIdeaTitle] = useState("");
   const [ideaDesc, setIdeaDesc] = useState("");
   const [ideaModalOpen, setIdeaModalOpen] = useState(false);
+  const [archFeatureBusy, setArchFeatureBusy] = useState(false);
+  const [archFeatureNotice, setArchFeatureNotice] = useState<string | null>(null);
   const [board, setBoard] = useState<BoardDto | null>(null);
   const [view, setView] = useState<View>(() => viewFromPath(window.location.pathname));
   const [path, setPath] = useState<string>(window.location.pathname);
@@ -164,6 +166,31 @@ export function App() {
     }).then(setIdeas).catch(console.error);
   }, [ideaTitle, ideaDesc]);
 
+  // Issue #171: the "Architect features" top-bar button. It asks the server to
+  // go over every project and enqueue a feature-suggestion request (a backlog
+  // item) for the architect to fill in. Show a short notice summarizing how many
+  // requests were created vs. skipped as already-open duplicates.
+  const runArchitectFeatures = useCallback(() => {
+    if (archFeatureBusy) return;
+    setArchFeatureBusy(true);
+    setArchFeatureNotice(null);
+    api.architectFeatures()
+      .then((r) => {
+        const created = r.created.length;
+        const skipped = r.skipped.length;
+        setArchFeatureNotice(
+          created === 0
+            ? "All projects already have an open architect-feature request" + (skipped > 0 ? " (" + skipped + " skipped)" : "") + "."
+            : "Queued architect feature suggestions for " + created + " project" + (created === 1 ? "" : "s") + " — check the Backlog column."
+            + (skipped > 0 ? " " + skipped + " already-open request(s) skipped." : "")
+        );
+        return api.board();
+      })
+      .then(setBoard)
+      .catch((e) => setArchFeatureNotice("Failed to queue architect features: " + ((e as Error).message ?? e)))
+      .finally(() => setArchFeatureBusy(false));
+  }, [archFeatureBusy]);
+
   const activeChannel = channels.find((c) => c.id === active);
 
   // Public feature-request route: render the intake form standalone (no app shell).
@@ -180,7 +207,14 @@ export function App() {
         <button onClick={() => navigate("/settings")} style={tabStyle(view === "settings")}>Settings</button>
         <button onClick={() => navigate("/releases")} style={tabStyle(view === "releases")}>Releases</button>
         <button onClick={() => setIdeaModalOpen(true)} title="Seed an idea for the team to consider" style={{ ...tabStyle(false), background: "var(--accent)", color: "#fff", borderColor: "var(--accent)", fontWeight: 600 }}>Seed an idea</button>
+        <button
+          onClick={runArchitectFeatures}
+          disabled={archFeatureBusy}
+          title="For each project, enqueue a backlog item asking the architect to suggest a new feature or improvement"
+          style={{ ...tabStyle(false), background: "#7c3aed", color: "#fff", borderColor: "#7c3aed", fontWeight: 600, opacity: archFeatureBusy ? 0.6 : 1, cursor: archFeatureBusy ? "default" : "pointer" }}
+        >{archFeatureBusy ? "Queuing…" : "Architect features"}</button>
         <button onClick={() => navigate("/feature-request")} title="Public feature request form" style={{ ...tabStyle(false), background: "#4f46e5", color: "#fff", borderColor: "#4f46e5" }}>Request a feature</button>
+        {archFeatureNotice && <span style={{ fontSize: 12, color: "var(--text-secondary)", maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{archFeatureNotice}</span>}
         <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12 }}>
           <ThemeToggle mode={mode} effective={effective} onChange={setMode} />
           {(() => {

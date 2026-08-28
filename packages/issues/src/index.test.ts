@@ -253,6 +253,32 @@ describe("issues", () => {
     expect(doneCol.issues.length).toBe(5);
   });
 
+  // Issue #171: the architect-feature button creates items directly in a new
+  // backlog lane; only the human operator (sessionless web request) may move a
+  // backlog item to todo ("set it in motion").
+  it("backlog lane: createIssue(status:'backlog') lands in the backlog column", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "architect feature", status: "backlog", labels: ["architect-feature"] });
+    expect(getIssue(db, i.id)?.status).toBe("backlog");
+    const board = listBoard(db, undefined, { includeDone: true });
+    const statuses = board.columns.map((c) => c.status);
+    expect(statuses[0]).toBe("backlog"); // backlog is the leftmost lane
+    const backlogCol = board.columns.find((c) => c.status === "backlog")!;
+    expect(backlogCol.issues.map((x) => x.id)).toEqual([i.id]);
+  });
+
+  it("backlog lane: only the human operator (no actorRole) can move a backlog item to todo", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "suggestion", status: "backlog" });
+    // Agents (a role is passed) can NEVER move a backlog item — not even to todo.
+    expect(canEditStatus(db, i.id, "todo", { actorRole: "architect" })).toBe(false);
+    expect(canEditStatus(db, i.id, "todo", { actorRole: "developer" })).toBe(false);
+    expect(canEditStatus(db, i.id, "in_progress", { actorRole: "architect" })).toBe(false);
+    // The human operator (sessionless web request — no actorRole) may move it to todo.
+    expect(canEditStatus(db, i.id, "todo", {})).toBe(true);
+    expect(canEditStatus(db, i.id, "in_progress", {})).toBe(false); // only todo, not straight into the pipeline
+  });
+
   it("reorderIssues persists lane order; create/status-change land at lane end", () => {
     const db = seed();
     const a = createIssue(db, { title: "A" });

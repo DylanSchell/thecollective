@@ -38,7 +38,7 @@ export interface Issue {
   prUrl?: string | null;
   created_at: number; updated_at: number;
 }
-export type IssueStatus = "todo" | "in_progress" | "review" | "deploy" | "done";
+export type IssueStatus = "backlog" | "todo" | "in_progress" | "review" | "deploy" | "done";
 export type IssuePriority = "low" | "medium" | "high" | "urgent";
 export type Role =
   | "manager" | "architect" | "developer"

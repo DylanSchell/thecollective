@@ -10,7 +10,7 @@ import { ROLES, ROLE_CAPABILITIES, can } from "@collective/auth";
 import * as configStore from "@collective/config";
 import { TOOLS, callTool, maybeMergeApprovedReview, type ToolCtx } from "@collective/mcp";
 import * as issues from "@collective/issues";
-import { subscribeBoard } from "@collective/issues";
+import { subscribeBoard, emitBoard } from "@collective/issues";
 import * as releases from "@collective/releases";
 import { gitHostFromEnv } from "@collective/gitproviders";
 import { gitOpsFromEnv, gitOpsFromTokensFile, seedEmptyRepo, type GitWorkspace } from "@collective/gitops";
@@ -457,8 +457,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // Deterministic deploy lane (issue #47): only a verified merge may move
     // an issue to deploy, and a merged deploy item stays in the lane until the
     // deploy-runner ships it (deterministic — no agent judgment call). Reject agent/UI edits that would violate this.
-    if (patch.status !== undefined && !issues.canEditStatus(db, id, patch.status)) {
-      return c.json({ error: "deploy is a deterministic lane: only a verified merge may move an issue to deploy" }, 409);
+    // The web UI is sessionless (the human operator); a Bearer session is an
+    // agent. canEditStatus uses this to enforce that only the human operator can
+    // move a backlog item to todo (agents never move backlog items).
+    if (patch.status !== undefined && !issues.canEditStatus(db, id, patch.status, { actorRole: bearer(c)?.role })) {
+      return c.json({ error: "invalid status transition: deploy is a deterministic lane (only a verified merge enters it) and backlog items can only be moved to todo by the human operator" }, 409);
     }
     const out = issues.updateIssue(db, id, patch);
     return out ? c.json(out) : c.json({ error: "not found" }, 404);
@@ -489,6 +492,44 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       summary: "deleted issue #" + out.id + " \"" + out.title + "\"",
     });
     return c.json({ deleted: true, id: out.id });
+  });
+
+  // ---------- Architect-feature suggestions (issue #171) ----------
+  // The human operator clicks the "Architect features" button in the top bar;
+  // this iterates over EVERY project and enqueues a feature-suggestion request
+  // for the architect to fill in. Each request is created directly in the
+  // backlog lane (tagged architect-feature), which the architect then completes
+  // (checking out the project's main branch and checking the backlog for
+  // duplicates). Backlog items can only be moved to todo by the human operator
+  // (canEditStatus), so the architect's suggestions stay parked until the human
+  // decides to set one in motion. Repeated clicks never duplicate a request that
+  // is already open (not done) for the same project.
+  const ARCHITECT_FEATURE_LABEL = "architect-feature";
+  app.post("/api/architect-features", (c) => {
+    const projectsList = projects.listProjects(db);
+    const created: { projectId: number; projectName: string; issueId: number; title: string }[] = [];
+    const skipped: { projectId: number; projectName: string; reason: string }[] = [];
+    for (const p of projectsList) {
+      const existing = issues.listIssues(db, { projectId: p.id, label: ARCHITECT_FEATURE_LABEL })
+        .find((i) => i.status !== "done");
+      if (existing) {
+        skipped.push({ projectId: p.id, projectName: p.name, reason: "an architect-feature request is already open (issue #" + existing.id + ")" });
+        continue;
+      }
+      const title = "Suggest a new feature or improvement for " + p.name;
+      const description =
+        "The architect should propose a new feature or improvement for the project \"" + p.name + "\".\n" +
+        "Check out the project's main branch (" + (p.git_repo ?? "repo not configured") + ") and review the existing backlog " +
+        "for this project so no duplicate features or bugfixes are suggested, then write the suggestion " +
+        "into this issue (title + description) via update_issue. Leave it in the backlog — the human " +
+        "operator decides whether to move it to the todo column.";
+      const issue = issues.createIssue(db, {
+        projectId: p.id, title, description, status: "backlog", labels: [ARCHITECT_FEATURE_LABEL], priority: "low",
+      });
+      created.push({ projectId: p.id, projectName: p.name, issueId: issue.id, title: issue.title });
+    }
+    emitBoard({ type: "board.changed", reason: "issue.created", issueId: undefined, projectId: undefined, timestamp: Date.now() });
+    return c.json({ created, skipped }, 201);
   });
 
   // ---------- Feature requests (issue #63) ----------

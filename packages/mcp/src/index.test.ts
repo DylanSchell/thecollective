@@ -142,7 +142,7 @@ describe("tool input schemas are well-specified", () => {
 
   it("update_issue_status constrains status to an enum", () => {
     const s = schema("update_issue_status") as any;
-    expect(s.properties.status.enum).toEqual(["todo", "in_progress", "review", "deploy", "done"]);
+    expect(s.properties.status.enum).toEqual(["backlog", "todo", "in_progress", "review", "deploy", "done"]);
     expect(s.required).toEqual(["issueId", "status"]);
     expect(s.additionalProperties).toBe(false);
   });
