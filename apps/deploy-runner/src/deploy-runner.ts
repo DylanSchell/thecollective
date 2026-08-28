@@ -15,6 +15,7 @@
 // (see Spec 02 for the guarded docker wrapper / protected-container rules).
 // Set RUN_DRY=1 to transition without touching docker (for CI/tests).
 import { execFile } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import type { IssueDto, ProjectDto, ReleaseDetailDto, ReleaseDto } from "@collective/contracts";
@@ -348,26 +349,38 @@ async function deployPlatform(): Promise<boolean> {
     await gsh(["fetch", "origin", "main"], workDir);
     await gsh(["checkout", "main"], workDir);
     await gsh(["merge", "--ff-only", "origin/main"], workDir);
-    // Build into the HOST daemon (DOCKER_HOST socket mount) so the image
-    // appears directly on the host; the compose up below then recreates the
-    // services from it.
-    await sh(["compose", "-p", "thecollective", "-f", workDir + "/docker-compose.yml", "build", "api"], workDir);
-    await pushToRegistry(workDir);
-    // Durable deploy (issue #90 class): close issues ONLY when the running api
-    // actually runs the freshly built image. The old hand-off ("launchd will
-    // apply it") silently failed twice — the api stayed on the previous image
-    // until a manual compose up. The runner now applies the image ITSELF
-    // (deterministically; every service except deploy-runner, so it never
-    // recreates its own container — no self-recreate race) and then verifies
-    // the api's running image matches the build before returning true.
-    const built = await builtImageId();
-    console.log("[deploy-runner] built platform image " + built.slice(7, 19) + " — verifying running api");
-    // 1. Already applied by a prior cycle? Then verify passes immediately.
-    if ((await apiImageId()) === built) {
-      console.log("[deploy-runner] api already on the built image — deploy verified");
+    const head = await gsh(["rev-parse", "HEAD"], workDir);
+    // Marker: the commit the CURRENT thecollective:latest tag was built from.
+    // Written after every successful build so a later tick can tell whether a
+    // rebuild is needed WITHOUT rebuilding (docker image IDs are nondeterministic
+    // across builds of identical source — comparing a fresh build id against the
+    // running api image NEVER matches and would hand off to launchd every tick).
+    const marker = DEPLOY_DIR + "/data/.platform-built-sha";
+    let builtSha = "";
+    try {
+      builtSha = (await readFile(marker, "utf8")).trim();
+    } catch {
+      // no marker yet (first self-deploy on this host)
+    }
+    // Verify WITHOUT rebuilding: is the api running the current tag, and was that
+    // tag built from this exact commit? If yes, the self-update already happened
+    // (a prior hand-off) — close issues and return.
+    const tagId = await builtImageId();
+    if (builtSha === head && (await apiImageId()) === tagId) {
+      console.log("[deploy-runner] api already on the built image " + tagId.slice(7, 19) + " (commit " + head.slice(0, 7) + ") — deploy verified");
       return true;
     }
-    // 2. Hand off to launchd: self-stop. The host launchd agent
+    if (builtSha !== head) {
+      // New commit(s) since the last build — rebuild the tag from origin/main.
+      console.log("[deploy-runner] commit " + head.slice(0, 7) + " not built yet (last built " + (builtSha.slice(0, 7) || "none") + ") — building");
+      await sh(["compose", "-p", "thecollective", "-f", workDir + "/docker-compose.yml", "build", "api"], workDir);
+      await writeFile(marker, head);
+      console.log("[deploy-runner] built platform image from " + head.slice(0, 7) + " — handed to launchd");
+    } else {
+      console.log("[deploy-runner] tag " + tagId.slice(7, 19) + " built from " + head.slice(0, 7) + " but api runs " + ((await apiImageId()).slice(7, 19) || "<none>") + " — handing off to launchd");
+    }
+    await pushToRegistry(workDir);
+    // Hand off to launchd: self-stop. The host launchd agent
     // (com.thecollective.deploy) runs foreground `compose up --abort-on-container-exit
     // api agents dispatcher deploy-runner`; when THIS container exits it aborts and
     // KeepAlive restarts the job, and the fresh compose up recreates every service
@@ -379,7 +392,7 @@ async function deployPlatform(): Promise<boolean> {
     // docker stop (not kill/exit) also defeats the daemon's unless-stopped restart
     // policy, so the OLD container stays down until launchd's fresh up recreates it.
     // Issues stay in deploy: the restarted runner (now on the new image) verifies
-    // apiImageId === built on its next tick and only then closes them.
+    // apiImageId === tag next tick and only then closes them.
     console.log("[deploy-runner] handing off to launchd — self-stopping (fresh compose up will recreate all services from the new image)");
     await sh(["stop", "thecollective-deploy-runner"]);
     // Unreachable: self-stop kills this process; the restarted runner closes issues.
