@@ -367,22 +367,22 @@ async function deployPlatform(): Promise<boolean> {
       console.log("[deploy-runner] api already on the built image — deploy verified");
       return true;
     }
-    // 2. Apply: recreate api/agents/dispatcher from the new image. deploy-runner
-    // is deliberately excluded (recreating it would kill this process mid-verify;
-    // the host launchd agent still restarts it on its own cadence if alive).
-    console.log("[deploy-runner] applying the new image (compose up -d api agents dispatcher)");
-    await sh(["compose", "-p", "thecollective", "-f", workDir + "/docker-compose.yml", "--profile", "dispatcher", "up", "-d", "api", "agents", "dispatcher"], workDir);
-    // 3. Poll until the api runs the built image (bounded: a broken apply fails
-    // loudly — the issues stay in deploy — instead of a false "done").
-    const deadline = Date.now() + Number(process.env.DEPLOY_VERIFY_MS || 3 * 60 * 1000);
-    while (Date.now() < deadline) {
-      await sleep(5000);
-      if ((await apiImageId()) === built) {
-        console.log("[deploy-runner] api recreated on the built image — deploy verified");
-        return true;
-      }
-    }
-    console.error("[deploy-runner] api did NOT come up on the built image within the verify window — leaving issues in deploy (truthful board)");
+    // 2. Hand off to launchd: self-stop. The host launchd agent
+    // (com.thecollective.deploy) runs foreground `compose up --abort-on-container-exit
+    // api agents dispatcher deploy-runner`; when THIS container exits it aborts and
+    // KeepAlive restarts the job, and the fresh compose up recreates every service
+    // from the new image (the proven self-update loop, STATE.md). The runner must
+    // NEVER run compose up itself: a runner-side apply races the launchd compose for
+    // the same container_names — the api recreate triggers launchd's abort mid-verify,
+    // leaving orphaned Created containers and a dead stack (observed 2026-08-28).
+    //
+    // docker stop (not kill/exit) also defeats the daemon's unless-stopped restart
+    // policy, so the OLD container stays down until launchd's fresh up recreates it.
+    // Issues stay in deploy: the restarted runner (now on the new image) verifies
+    // apiImageId === built on its next tick and only then closes them.
+    console.log("[deploy-runner] handing off to launchd — self-stopping (fresh compose up will recreate all services from the new image)");
+    await sh(["stop", "thecollective-deploy-runner"]);
+    // Unreachable: self-stop kills this process; the restarted runner closes issues.
     return false;
   } catch (e) {
     console.error("[deploy-runner] platform self-deploy FAILED: " + ((e as Error).message || e));
