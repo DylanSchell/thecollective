@@ -98,6 +98,25 @@ export function Board() {
   }, []);
 
   useEffect(() => { load(filters); }, [filters, load]);
+
+  // Issue #168: the board was only fetched once (on mount / when filters
+  // changed), so state changes made by agents — ticket moves, priority edits,
+  // newly seeded cards, status transitions — stayed invisible until the user
+  // manually refreshed the browser. Poll the board on a short timer so the
+  // view stays live. Skip the poll while the user is mid-drag: a reload in the
+  // middle of a drag would yank the card out from under the cursor and break
+  // the drop. The timer simply restarts on the next tick after the drag ends.
+  const [lastUpdated, setLastUpdated] = useState<number | null>(null);
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (dragId == null) {
+        load(filters);
+        setLastUpdated(Date.now());
+      }
+    }, 4000);
+    return () => clearInterval(id);
+  }, [load, filters, dragId]);
+
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   useEffect(() => {
     api.board().then(setAll).catch(console.error);
@@ -285,7 +304,18 @@ export function Board() {
   return (
     <div style={{ padding: 20, overflowY: "auto", height: "100%", fontFamily: "system-ui, sans-serif" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-        <h2 style={{ marginTop: 0 }}>Board</h2>
+        <h2 style={{ marginTop: 0, display: "flex", alignItems: "center", gap: 10 }}>
+          Board
+          {/* Issue #168: the board refreshes itself on a timer now, so the
+              "Live" dot signals that the view updates without a manual reload. */}
+          <span
+            title={"Updates automatically. Last refreshed " + (lastUpdated ? new Date(lastUpdated).toLocaleTimeString() : "…")}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, fontWeight: 500, color: "var(--success-text)" }}
+          >
+            <span style={{ width: 8, height: 8, borderRadius: 8, background: "#22c55e", animation: "livepulse 1.5s infinite" }} />
+            Live
+          </span>
+        </h2>
         {/* Issue #165: the board is the most-used screen, so seed-an-idea lives
             here too — one click opens the same title/description form. */}
         <button
