@@ -69,6 +69,13 @@ export function Board() {
   const [all, setAll] = useState<BoardDto | null>(null); // unfiltered, for label/assignee options
   const [users, setUsers] = useState<User[]>([]);
   const [filters, setFilters] = useState<BoardQuery>({});
+  // Issue #174: client-side free-text search (title/description/id) and
+  // status-lane column visibility. These are applied locally on the already-
+  // loaded live board payload (issue #168) rather than round-tripping the
+  // server, so they re-apply to freshly polled data for free and need no
+  // API/contract change.
+  const [query, setQuery] = useState("");
+  const [hiddenStatuses, setHiddenStatuses] = useState<Set<string>>(new Set());
   const [dragId, setDragId] = useState<number | null>(null);
   const [overStatus, setOverStatus] = useState<string | null>(null);
   // In-lane drop target: which column + which index the dragged card would land at.
@@ -137,6 +144,48 @@ export function Board() {
   // LIVE claimers: identities with an active session + fresh heartbeat. An
   // avatar shows on a card only while that agent is actually running.
   const liveClaimers = useMemo(() => liveClaimersFrom(sessions), [sessions]);
+
+  // Issue #174: the view the board renders. Server-side filters (priority /
+  // assignee / label) narrow `board` via the polled query; on top of that we
+  // apply the client-side free-text search (matches id, title, description)
+  // and drop hidden status-lanes entirely. This is pure derivation — the
+  // underlying `board` stays the full polled payload, so drag/reorder/lifecycle
+  // are unaffected and the live refresh keeps feeding it.
+  const filteredBoard = useMemo(() => {
+    if (!board) return null;
+    const q = query.trim().toLowerCase();
+    return {
+      ...board,
+      columns: board.columns
+        .filter((c) => !hiddenStatuses.has(c.status))
+        .map((c) => {
+          if (!q) return c;
+          return {
+            ...c,
+            issues: c.issues.filter((i) =>
+              String(i.id).includes(q)
+              || i.title.toLowerCase().includes(q)
+              || (i.description ?? "").toLowerCase().includes(q),
+            ),
+          };
+        }),
+    };
+  }, [board, query, hiddenStatuses]);
+
+  // Issue #174: show/hide a column by status-lane. Hiding a whole column does
+  // not disturb the relative order of the cards in the other lanes, so in-lane
+  // reorder and cross-lane move keep working on the visible subset.
+  const toggleStatus = (status: string) => {
+    setHiddenStatuses((prev) => {
+      const next = new Set(prev);
+      if (next.has(status)) next.delete(status); else next.add(status);
+      return next;
+    });
+  };
+
+  const hasActiveFilters = Object.keys(filters).length > 0
+    || query.trim() !== ""
+    || hiddenStatuses.size > 0;
 
   const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(null), 4000); };
 
@@ -326,6 +375,17 @@ export function Board() {
       </div>
 
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
+        {/* Issue #174: free-text search — filters cards in place by matching
+            the issue id, title, or description as you type. Applied locally on
+            the live board payload, so it re-runs on every poll. Drag-and-drop
+            is paused while a search is active (reordering a filtered subset is
+            ambiguous), then resumes once cleared. */}
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search title, description, id…"
+          style={{ padding: "5px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", fontSize: 13, minWidth: 240, background: "var(--bg-elevated)", color: "var(--text)" }}
+        />
         <label style={{ fontSize: 13 }}>Priority
           <select value={filters.priority ?? ""} onChange={(e) => setFilters((f) => ({ ...f, priority: e.target.value || undefined }))}
             style={{ marginLeft: 6, padding: "5px 8px", borderRadius: 6, border: "1px solid var(--border-strong)" }}>
@@ -352,8 +412,25 @@ export function Board() {
             ))}
           </span>
         )}
-        {Object.keys(filters).length > 0 && (
-          <button onClick={() => setFilters({})} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>Clear filters</button>
+        {/* Issue #174: status-lane visibility chips — show/hide whole columns.
+            Hiding a lane does not disturb the order of the remaining cards, so
+            reorder/move stay correct on the visible lanes. */}
+        <span style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}>
+          Lanes
+          {COLUMNS.map((c) => {
+            const hidden = hiddenStatuses.has(c.status);
+            return (
+              <button key={c.status} onClick={() => toggleStatus(c.status)}
+                title={hidden ? "Show " + c.title + " lane" : "Hide " + c.title + " lane"}
+                style={{ fontSize: 12, padding: "3px 10px", borderRadius: 999, border: "1px solid var(--border-strong)",
+                  background: hidden ? "var(--bg-sunken)" : "var(--accent)", color: hidden ? "var(--text-faint)" : "#fff", textDecoration: hidden ? "line-through" : "none", cursor: "pointer" }}>
+                {c.title}
+              </button>
+            );
+          })}
+        </span>
+        {hasActiveFilters && (
+          <button onClick={() => { setFilters({}); setQuery(""); setHiddenStatuses(new Set()); }} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>Clear filters</button>
         )}
         <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--text-muted)" }}>WIP limits: in_progress ≤ 1 · review ≤ 2 · deploy = pending deployment · drag within a lane to reorder</span>
       </div>
@@ -361,7 +438,7 @@ export function Board() {
       <style>{"@keyframes livepulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }"}</style>
 
       <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
-        {board?.columns.map((col) => {
+        {filteredBoard?.columns.map((col) => {
           const limit = WIP_LIMITS[col.status] ?? 0;
           const full = limit > 0 && col.issues.length >= limit;
           const isOver = overStatus === col.status;
@@ -407,7 +484,8 @@ export function Board() {
                 return (
                   <div key={i.id}>
                     {showDropLine(col.status, idx) && <div style={dropLine} />}
-                    <div draggable
+                    <div draggable={query.trim() === ""}
+                      title={query.trim() !== "" ? "Drag is paused while searching" : undefined}
                       onDragStart={() => { setDragId(i.id); setDropPos(null); }}
                       onDragEnd={() => { setDragId(null); setDropPos(null); }}
                       onClick={() => setDetailIssue(i)}
