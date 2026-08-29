@@ -5,6 +5,7 @@ import { Dashboard } from "./Dashboard.js";
 import { Board } from "./Board.js";
 import { Settings } from "./Settings.js";
 import { Releases } from "./Releases.js";
+import { Changelog } from "./Changelog.js";
 import { FeatureRequest } from "./FeatureRequest.js";
 import { ThemeToggle } from "./ThemeToggle.js";
 import { useTheme } from "./useTheme.js";
@@ -18,7 +19,7 @@ const MENTION_RE = /(@[A-Za-z][A-Za-z0-9_.-]*)/g;
 // Pathname routing for the top-level pages (the SPA fallback serves index.html
 // for these paths): the active tab derives from the URL, so a refresh lands on
 // the same page and browser back/forward work. "/" defaults to the Board.
-const VIEW_PATHS = ["board", "dashboard", "chat", "settings", "releases"] as const;
+const VIEW_PATHS = ["board", "dashboard", "chat", "settings", "releases", "changelog"] as const;
 type View = (typeof VIEW_PATHS)[number];
 function viewFromPath(p: string): View {
   const seg = p.split("/")[1] ?? "";
@@ -212,6 +213,7 @@ export function App() {
         <button onClick={() => navigate("/dashboard")} style={tabStyle(view === "dashboard")}>Dashboard</button>
         <button onClick={() => navigate("/settings")} style={tabStyle(view === "settings")}>Settings</button>
         <button onClick={() => navigate("/releases")} style={tabStyle(view === "releases")}>Releases</button>
+        <button onClick={() => navigate("/changelog")} style={tabStyle(view === "changelog")}>Changelog</button>
         <button onClick={() => setIdeaModalOpen(true)} title="Seed an idea for the team to consider" style={{ ...tabStyle(false), background: "var(--accent)", color: "#fff", borderColor: "var(--accent)", fontWeight: 600 }}>Seed an idea</button>
         <button
           onClick={runArchitectFeatures}
@@ -245,6 +247,8 @@ export function App() {
         <div style={{ flex: 1, minHeight: 0 }}><Settings /></div>
       ) : view === "releases" ? (
         <div style={{ flex: 1, minHeight: 0 }}><Releases /></div>
+      ) : view === "changelog" ? (
+        <div style={{ flex: 1, minHeight: 0 }}><Changelog /></div>
       ) : (
         <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
       <aside style={{ width: 220, borderRight: "1px solid var(--border)", padding: 12, background: "var(--bg-subtle)" }}>

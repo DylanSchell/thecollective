@@ -76,5 +76,17 @@ export interface SessionRow {
 }
 export interface Activity {
   id: number; actor_id: number; actor_email: string | null; actor_role: string;
-  action: string; summary: string; created_at: number;
+  action: string; summary: string;
+  /** Target project (project-scoped entries; resolved from the issue when not set). */
+  project_id: number | null;
+  /** Target issue (issue-scoped entries). */
+  issue_id: number | null;
+  created_at: number;
+}
+
+/** Who performed an activity-logged transition (a user, an agent, or the system). */
+export interface ActivityActor {
+  actorId: number;
+  actorEmail?: string | null;
+  actorRole?: string | null;
 }

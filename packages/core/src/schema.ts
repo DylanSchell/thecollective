@@ -94,6 +94,8 @@ export const SCHEMA_SQL = [
     actor_role TEXT,
     action TEXT NOT NULL,
     summary TEXT NOT NULL DEFAULT '',
+    project_id INTEGER,
+    issue_id INTEGER,
     created_at INTEGER NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS agent_config (
@@ -183,6 +185,8 @@ export const MIGRATION_SQL = [
   `ALTER TABLE issues ADD COLUMN reviewed_sha TEXT`,
   `ALTER TABLE issues ADD COLUMN ci_error TEXT`,
   `ALTER TABLE issues ADD COLUMN deleted_at INTEGER`,
+  `ALTER TABLE activity ADD COLUMN project_id INTEGER`,
+  `ALTER TABLE activity ADD COLUMN issue_id INTEGER`,
   `ALTER TABLE agent_config ADD COLUMN api_key TEXT`,
   `CREATE TABLE IF NOT EXISTS issues_mirror (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

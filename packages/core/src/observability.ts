@@ -1,17 +1,68 @@
 import type { Db } from "./db.js";
-import type { Activity, SessionRow } from "./types.js";
+import type { Activity, ActivityActor, SessionRow } from "./types.js";
 
 const now = () => Date.now();
 
-export function logActivity(db: Db, a: { actorId: number; actorEmail?: string | null; actorRole?: string | null; action: string; summary?: string }): void {
+/** Default actor for system-internal transitions that have no human/agent caller. */
+export const SYSTEM_ACTOR: ActivityActor = { actorId: 1, actorEmail: "system@thecollective.com", actorRole: "system" };
+
+export interface ActivityInput extends ActivityActor {
+  action: string;
+  summary?: string;
+  projectId?: number | null;
+  issueId?: number | null;
+}
+
+/**
+ * Append an activity entry. The feed is append-only / read-only from the API:
+ * there is no endpoint to edit or delete entries — this is the only writer, and
+ * it is called as a side effect of the real state transitions. The target
+ * project is resolved from the issue when not given (issue -> project is the
+ * canonical link), so every issue-scoped entry is also project-scoped for the
+ * per-project changelog view.
+ */
+export function logActivity(db: Db, a: ActivityInput): void {
+  let projectId = a.projectId ?? null;
+  if (projectId == null && a.issueId != null) {
+    projectId = db.get<{ project_id: number | null }>("SELECT project_id FROM issues WHERE id = ?", a.issueId)?.project_id ?? null;
+  }
   db.run(
-    "INSERT INTO activity (actor_id, actor_email, actor_role, action, summary, created_at) VALUES (?,?,?,?,?,?)",
-    a.actorId, a.actorEmail ?? null, a.actorRole ?? null, a.action, a.summary ?? "", now(),
+    "INSERT INTO activity (actor_id, actor_email, actor_role, action, summary, project_id, issue_id, created_at) VALUES (?,?,?,?,?,?,?,?)",
+    a.actorId, a.actorEmail ?? null, a.actorRole ?? null, a.action, a.summary ?? "", projectId, a.issueId ?? null, now(),
   );
 }
 
-export function listActivity(db: Db, limit = 50): Activity[] {
-  return db.query<Activity>("SELECT * FROM activity ORDER BY id DESC LIMIT ?", limit);
+export interface ActivityEntry extends Activity {
+  /** Project name (joined for the changelog view). */
+  project_name?: string | null;
+  /** Issue title (joined for the changelog view). */
+  issue_title?: string | null;
+}
+
+export interface ListActivityOpts {
+  limit?: number;
+  /** Filter to one project's changelog (null/undefined = global feed). */
+  projectId?: number | null;
+}
+
+/**
+ * Read the activity feed. Pass a projectId to get that project's changelog
+ * (the same events filtered to one project). Entries are joined to the current
+ * project/issue names so the changelog can render "what shipped / who did it".
+ */
+export function listActivity(db: Db, opts: number | ListActivityOpts = {}): ActivityEntry[] {
+  const { limit, projectId } = typeof opts === "number"
+    ? { limit: opts, projectId: undefined }
+    : { limit: opts.limit ?? 50, projectId: opts.projectId };
+  const where = projectId != null ? "WHERE a.project_id = ?" : "";
+  const params: unknown[] = projectId != null ? [projectId, limit] : [limit];
+  return db.query<ActivityEntry>(
+    "SELECT a.*, p.name AS project_name, i.title AS issue_title FROM activity a " +
+      "LEFT JOIN projects p ON p.id = a.project_id " +
+      "LEFT JOIN issues i ON i.id = a.issue_id " +
+      where + " ORDER BY a.id DESC LIMIT ?",
+    ...params,
+  );
 }
 
 export function startSession(db: Db, s: { identity: string; role: string; token: string }): SessionRow {

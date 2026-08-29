@@ -1,4 +1,4 @@
-import type { ChannelDto, IdeaDto, IssueDto, MessageDto, ProjectDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto } from "@collective/contracts";
+import type { ActivityDto, ChannelDto, IdeaDto, IssueDto, MessageDto, ProjectActivityDto, ProjectDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto } from "@collective/contracts";
 
 export interface BoardDto {
   projectId: number | null;
@@ -116,6 +116,11 @@ export const api = {
   restoreIssue: (id: number): Promise<{ restored: boolean; id: number }> =>
     fetch(`${BASE}/issues/${id}/restore`, { method: "POST" }).then((r) => j<{ restored: boolean; id: number }>(r)),
   agents: (): Promise<{ id: number; name: string; email: string | null; role: string; kind: string }[]> => fetch(`${BASE}/agents`).then((r) => j(r)),
+  // Activity feed (issue #197): global feed + per-project changelog, both read-only.
+  activity: (limit = 50): Promise<ActivityDto[]> =>
+    fetch(`${BASE}/activity?limit=${limit}`).then((r) => j<ActivityDto[]>(r)),
+  projectActivity: (projectId: number): Promise<ProjectActivityDto> =>
+    fetch(`${BASE}/projects/${projectId}/activity`).then((r) => j<ProjectActivityDto>(r)),
   sessions: (limit?: number, active?: boolean): Promise<{ id: number; identity: string; role: string; status: string; started_at: number; ended_at: number | null; last_seen_at: number | null; has_trace: boolean }[]> =>
     fetch(`${BASE}/sessions?limit=${limit ?? 30}${active ? "&active=1" : ""}`).then((r) => j(r)),
   sessionTrace: (id: number): Promise<{ sessionId: number; identity: string; role: string; status: string; startedAt: number; endedAt: number | null; hasTrace: boolean; trace: string | null }> =>

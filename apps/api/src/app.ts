@@ -15,7 +15,7 @@ import * as releases from "@collective/releases";
 import { gitHostFromEnv } from "@collective/gitproviders";
 import { gitOpsFromEnv, gitOpsFromTokensFile, seedEmptyRepo, type GitWorkspace } from "@collective/gitops";
 import { roleSystemPrompt } from "@collective/agentkit";
-import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, setSessionActivity, endSessionsForIdentity, setSessionTrace, getSessionTrace } from "@collective/core";
+import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, setSessionActivity, endSessionsForIdentity, setSessionTrace, getSessionTrace, type ActivityActor } from "@collective/core";
 import { AGENT_USERS } from "./agent-users.js";
 
 /** Roles driven by the scheduler tick, not the dispatcher. */
@@ -224,6 +224,12 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     return s;
   }
 
+  // Build the activity actor from a live session (or undefined for a sessionless
+  // human operator — the domain packages then attribute to the system actor).
+  function actorFrom(s?: Session | null): ActivityActor | undefined {
+    return s ? { actorId: s.userId, actorEmail: s.email, actorRole: s.role } : undefined;
+  }
+
   function summarizeTool(name: string, args: Record<string, unknown> | undefined): string {
     const a = args ?? {};
     switch (name) {
@@ -394,10 +400,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   });
   app.post("/api/projects", zValidator("json", CreateProjectInput), (c) => {
     const input = c.req.valid("json");
-    return c.json(projects.createProject(db, input), 201);
+    return c.json(projects.createProject(db, input, actorFrom(bearer(c))), 201);
   });
   app.patch("/api/projects/:id", zValidator("json", UpdateProjectInput), (c) => {
-    const out = projects.updateProject(db, Number(c.req.param("id")), c.req.valid("json"));
+    const out = projects.updateProject(db, Number(c.req.param("id")), c.req.valid("json"), actorFrom(bearer(c)));
     return out ? c.json(out) : c.json({ error: "not found" }, 404);
   });
 
@@ -462,7 +468,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const i = issues.getIssue(db, Number(c.req.param("id")));
     return i ? c.json(i) : c.json({ error: "not found" }, 404);
   });
-  app.post("/api/issues", zValidator("json", CreateIssueInput), (c) => c.json(issues.createIssue(db, c.req.valid("json")), 201));
+  app.post("/api/issues", zValidator("json", CreateIssueInput), (c) => c.json(issues.createIssue(db, c.req.valid("json"), actorFrom(bearer(c))), 201));
   app.post("/api/issues/reorder", zValidator("json", ReorderIssuesInput), (c) => {
     const { status, orderedIds } = c.req.valid("json");
     const n = issues.reorderIssues(db, status as any, orderedIds);
@@ -480,7 +486,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     if (patch.status !== undefined && !issues.canEditStatus(db, id, patch.status, { actorRole: bearer(c)?.role })) {
       return c.json({ error: "invalid status transition: deploy is a deterministic lane (only a verified merge enters it) and backlog items can only be moved to todo by the human operator" }, 409);
     }
-    const out = issues.updateIssue(db, id, patch);
+    const out = issues.updateIssue(db, id, patch, actorFrom(bearer(c)));
     return out ? c.json(out) : c.json({ error: "not found" }, 404);
   });
   // Issue #202: delete a board issue from ANY lane (backlog/todo/in_progress/
@@ -518,7 +524,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       actorEmail: s?.email ?? "admin@thecollective.com",
       actorRole: s?.role ?? "operator",
       action: "issue_deleted",
-      summary: `deleted issue #${out.id} "${out.title}" (project ${issue?.project_id ?? "none"})`,
+      summary: `deleted issue #${out.id} "${out.title}"`,
+      projectId: issue?.project_id, issueId: id,
     });
     return c.json({ deleted: true, id: out.id });
   });
@@ -537,6 +544,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       actorRole: s?.role ?? "operator",
       action: "issue_restored",
       summary: `restored issue #${id} "${restored.title}"`,
+      projectId: restored.project_id, issueId: id,
     });
     return c.json({ restored: true, id });
   });
@@ -1241,6 +1249,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         logActivity(db, {
           actorId: ai?.id ?? 1, actorEmail: ai?.email ?? "admin@thecollective.com", action: "update_issue",
           summary: "Issue #" + it.id + " rework complete (PR #" + it.pr_number + " head updated after review) — re-entered review",
+          issueId: it.id,
         });
       } catch (e) {
         console.log("[rework] re-entry check failed for issue " + it.id + " (PR #" + it.pr_number + "): " + ((e as Error).message || e));
@@ -1285,6 +1294,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           logActivity(db, {
             actorId: ai?.id ?? 1, actorEmail: ai?.email ?? "admin@thecollective.com", action: "update_issue",
             summary: "Issue #" + it.id + " (PR #" + it.pr_number + ") " + (out.reason === "conflicts" ? "conflicts with the target branch" : "approved but CI build failing") + " — returned for rework (deterministic; reason attached to the rework prompt)",
+            issueId: it.id,
           });
         } else if (out.reason && out.reason !== "not-approved") {
           console.log("[merge] issue " + it.id + " (PR #" + it.pr_number + ") not merged: " + out.reason);
@@ -1525,7 +1535,17 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
 
   // ---------- Dashboard / observability ----------
   app.get("/api/agents", (c) => c.json(listUsers(db)));
-  app.get("/api/activity", (c) => c.json(listActivity(db, Number(c.req.query("limit") ?? 50))));
+  app.get("/api/activity", (c) => c.json(listActivity(db, { limit: Number(c.req.query("limit") ?? 50) })));
+  // Per-project changelog (issue #197): the same append-only activity feed filtered
+  // to one project, so anyone can answer "what shipped / what changed here and who
+  // did it". Read-only — no write surface.
+  app.get("/api/projects/:id/activity", (c) => {
+    const pid = Number(c.req.param("id"));
+    const p = projects.getProject(db, pid);
+    if (!p) return c.json({ error: "not found" }, 404);
+    const entries = listActivity(db, { projectId: pid, limit: Number(c.req.query("limit") ?? 200) });
+    return c.json({ projectId: pid, project: p.name, entries });
+  });
   app.get("/api/sessions", (c) => c.json(listSessions(db, Number(c.req.query("limit") ?? 30), c.req.query("active") === "1")));
   // Read a completed session's recorded pi trace for rendering in the dashboard's
   // session audit section. Returns the trace HTML (or a clean no-trace state).

@@ -1,4 +1,5 @@
-import type { Db, Release, ReleaseReadiness, ReleaseStatus } from "@collective/core";
+import type { Db, Release, ReleaseReadiness, ReleaseStatus, ActivityActor } from "@collective/core";
+import { logActivity, SYSTEM_ACTOR } from "@collective/core";
 import { getIssue, listIssues, updateIssue } from "@collective/issues";
 import type { PullRequest } from "@collective/gitproviders";
 import { parseCommitType, type ChangelogEntry } from "./changelog.js";
@@ -51,12 +52,19 @@ export function getRelease(db: Db, id: number): Release | undefined {
 export function createRelease(
   db: Db,
   opts: { projectId?: number; name: string; description?: string },
+  actor?: ActivityActor,
 ): Release {
   const { lastInsertRowid } = db.run(
     "INSERT INTO releases (project_id, name, description, status, created_at) VALUES (?, ?, ?, 'draft', ?)",
     opts.projectId ?? null, opts.name, opts.description ?? "", Date.now(),
   );
-  return getRelease(db, lastInsertRowid)!;
+  const release = getRelease(db, lastInsertRowid)!;
+  logActivity(db, {
+    ...(actor ?? SYSTEM_ACTOR), action: "release.created",
+    summary: `created release "${release.name}"`,
+    projectId: release.project_id,
+  });
+  return release;
 }
 
 /**
@@ -67,6 +75,7 @@ export function updateRelease(
   db: Db,
   id: number,
   patch: { name?: string; description?: string; status?: ReleaseStatus },
+  actor?: ActivityActor,
 ): Release | undefined {
   const cur = getRelease(db, id);
   if (!cur) return undefined;
@@ -84,7 +93,16 @@ export function updateRelease(
   if (sets.length === 0) return cur;
   params.push(id);
   db.run("UPDATE releases SET " + sets.join(", ") + " WHERE id = ?", ...params);
-  return getRelease(db, id);
+  const release = getRelease(db, id)!;
+  // Release lifecycle transition (draft -> ready -> deploying -> deployed / rolled_back).
+  if (patch.status !== undefined && patch.status !== cur.status) {
+    logActivity(db, {
+      ...(actor ?? SYSTEM_ACTOR), action: "release.stage_changed",
+      summary: `release "${cur.name}" moved ${cur.status} -> ${patch.status}`,
+      projectId: release.project_id,
+    });
+  }
+  return release;
 }
 
 /**
