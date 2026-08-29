@@ -318,6 +318,25 @@ describe("harness standard cycle (integration)", () => {
     expect(archiForbidden.status).toBe(403);
   });
 
+  it("DELETE records a rejected-idea row (title+description+reason), idempotent on re-delete (issue #227)", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const issue = await (await req(app, "/api/issues", { body: { title: "Dark mode", description: "Theme toggle" } })).json();
+    const del = await req(app, `/api/issues/${issue.id}?reason=not%20needed`, { method: "DELETE" });
+    expect(del.status).toBe(200);
+    const rows = db.query<{ source_issue_id: number | null; title: string; description: string | null; reason: string | null }>("SELECT * FROM rejected_ideas");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].source_issue_id).toBe(issue.id);
+    expect(rows[0].title).toBe("Dark mode");
+    expect(rows[0].description).toBe("Theme toggle");
+    expect(rows[0].reason).toBe("not needed");
+    // Re-deleting the same issue 404s (already soft-deleted) — so no duplicate
+    // rejected-idea row is ever created via the API (idempotent by construction).
+    const del2 = await req(app, `/api/issues/${issue.id}`, { method: "DELETE" });
+    expect(del2.status).toBe(404);
+    expect(db.query<{ n: number }>("SELECT COUNT(*) n FROM rejected_ideas WHERE source_issue_id = ?", issue.id)[0].n).toBe(1);
+  });
+
   it("board surfaces a PR link for review-lane issues with an open PR, none otherwise", async () => {
     const { db, devon } = seedDb();
     const withPr = createIssue(db, { title: "Has open PR", assigneeId: devon });

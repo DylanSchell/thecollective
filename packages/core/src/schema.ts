@@ -156,6 +156,18 @@ export const SCHEMA_SQL = [
     last_read_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, channel_id)
   )`,
+  // Persistent registry of ideas that were rejected (recorded when their
+  // describing issue was deleted) so the architect stops re-suggesting them.
+  `CREATE TABLE IF NOT EXISTS rejected_ideas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER,
+    title TEXT NOT NULL,
+    description TEXT,
+    source_issue_id INTEGER,
+    reason TEXT,
+    rejected_by TEXT,
+    created_at INTEGER NOT NULL
+  )`,
 ];
 
 /**
@@ -225,5 +237,18 @@ export const MIGRATION_SQL = [
     channel_id INTEGER NOT NULL,
     last_read_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, channel_id)
+  )`,
+  // Persistent registry of rejected ideas (recorded when their issue is deleted)
+  // so the architect stops re-suggesting them. SCHEMA_SQL covers fresh DBs; this
+  // backfills DBs created before the table existed (idempotent).
+  `CREATE TABLE IF NOT EXISTS rejected_ideas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER,
+    title TEXT NOT NULL,
+    description TEXT,
+    source_issue_id INTEGER,
+    reason TEXT,
+    rejected_by TEXT,
+    created_at INTEGER NOT NULL
   )`,
 ];

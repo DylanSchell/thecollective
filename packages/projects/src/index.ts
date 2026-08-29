@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Db, Idea, Project, ProjectStatus, Role, ActivityActor } from "@collective/core";
+import type { Db, Idea, Project, ProjectStatus, Role, ActivityActor, RejectedIdea } from "@collective/core";
 import { logActivity, SYSTEM_ACTOR } from "@collective/core";
 import { createIssue, emitBoard, listIssues } from "@collective/issues";
 import { listReleases, releaseIssues, releaseReadiness } from "@collective/releases";
@@ -16,6 +16,35 @@ export function createIdea(db: Db, opts: { title: string; description?: string; 
   const idea = db.get<Idea>("SELECT * FROM ideas WHERE id = ?", lastInsertRowid)!;
   emitBoard({ type: "board.changed", reason: "idea.seeded", issueId: undefined, projectId: undefined, timestamp: Date.now() });
   return idea;
+}
+
+/** Persistent rejected-ideas registry (architect feature #227). Records an idea
+ * that was rejected so the architect does not re-suggest it. Deleting an issue
+ * that already has a rejected-idea row is idempotent — the row is keyed on
+ * source_issue_id, so a repeat delete of the same issue never duplicates. */
+export function recordRejectedIdea(
+  db: Db,
+  opts: { projectId?: number | null; title: string; description?: string | null; sourceIssueId?: number | null; reason?: string | null; rejectedBy?: string | null },
+): RejectedIdea {
+  if (opts.sourceIssueId != null) {
+    const existing = db.get<RejectedIdea>("SELECT * FROM rejected_ideas WHERE source_issue_id = ?", opts.sourceIssueId);
+    if (existing) return existing;
+  }
+  const { lastInsertRowid } = db.run(
+    "INSERT INTO rejected_ideas (project_id, title, description, source_issue_id, reason, rejected_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    opts.projectId ?? null, opts.title, opts.description ?? null, opts.sourceIssueId ?? null,
+    opts.reason ?? null, opts.rejectedBy ?? null, Date.now(),
+  );
+  return db.get<RejectedIdea>("SELECT * FROM rejected_ideas WHERE id = ?", lastInsertRowid)!;
+}
+
+/** List rejected ideas, newest first. When projectId is given, only that
+ * project's rejections are returned; otherwise all rejected ideas are returned. */
+export function listRejectedIdeas(db: Db, projectId?: number): RejectedIdea[] {
+  if (projectId != null) {
+    return db.query<RejectedIdea>("SELECT * FROM rejected_ideas WHERE project_id = ? ORDER BY created_at DESC, id DESC", projectId);
+  }
+  return db.query<RejectedIdea>("SELECT * FROM rejected_ideas ORDER BY created_at DESC, id DESC");
 }
 
 export function acceptIdea(db: Db, id: number): Idea | undefined {
@@ -273,7 +302,7 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
         const proj = i.project_id != null ? db.get<{ git_repo: string | null }>("SELECT git_repo FROM projects WHERE id = ?", i.project_id) : undefined;
         return {
           kind: "issue", id: i.id, title: i.title,
-          hint: "Feature-suggestion request (issue #" + i.id + ", project repo " + (proj?.git_repo ?? "not configured") + "): BEFORE writing anything, inspect the project's GIT LOG (list_git_log, projectId=" + (i.project_id ?? "") + " or issueId=" + i.id + ") to see what has already been built/shipped, AND review the project's backlog for duplicates. Then write a concrete new feature/improvement suggestion into this issue via update_issue (issueId " + i.id + ", title=..., description=...). Never suggest something that already exists in the git log or backlog. Keep it in the backlog — only the human operator moves a backlog item to todo.",
+          hint: "Feature-suggestion request (issue #" + i.id + ", project repo " + (proj?.git_repo ?? "not configured") + "): BEFORE writing anything, call list_merged_feats(projectId=" + (i.project_id ?? "") + " or issueId=" + i.id + ") to see the feat-commits already built/shipped on main, call list_rejected_ideas(projectId=" + (i.project_id ?? "") + ") to see ideas previously rejected, AND review the project's backlog for duplicates. Then write a concrete new feature/improvement suggestion into this issue via update_issue (issueId " + i.id + ", title=..., description=...). Never suggest something that already exists in the merged feats, was previously rejected, or is already in the backlog. Keep it in the backlog — only the human operator moves a backlog item to todo.",
         };
       });
       // ONE spec work item per cycle, deterministically picked — archi never
