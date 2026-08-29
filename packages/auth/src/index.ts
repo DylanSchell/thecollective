@@ -43,7 +43,7 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
   // end-to-end (platform self-deploy, releases, and every-merge-ships site
   // deploys). There is deliberately no devops agent role.
   marketing:      ["projects.list", "chat.read", "chat.post", "marketing.build"],
-  documentation:  ["projects.list", "chat.read", "chat.post", "docs.write", "git.read"],
+  documentation:  ["projects.list", "chat.read", "chat.post", "docs.write", "git.read", "git.submit"],
   support:        ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "issues.assign", "git.read"],
   // Release manager (Spec 06): coordination-only — groups issues into releases,
   // watches readiness, and triggers the deploy. Never does implementation work.
