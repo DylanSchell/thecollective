@@ -528,10 +528,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         const title = "Suggest a new feature or improvement for " + p.name;
         const description =
           "The architect should propose a new feature or improvement for the project \"" + p.name + "\".\n" +
-          "Check out the project's main branch (" + (p.git_repo ?? "repo not configured") + ") and review the existing backlog " +
-          "for this project so no duplicate features or bugfixes are suggested, then write the suggestion " +
-          "into this issue (title + description) via update_issue. Leave it in the backlog — the human " +
-          "operator decides whether to move it to the todo column.";
+          "Before suggesting anything, the architect MUST inspect the project's GIT LOG (list_git_log, " +
+          "projectId=" + p.id + ") to see what has already been built/shipped, " +
+          "AND review the existing backlog for this project, so no duplicate features or bugfixes are " +
+          "suggested. Then write the suggestion into this issue (title + description) via update_issue. " +
+          "Leave it in the backlog — the human operator decides whether to move it to the todo column.";
         const issue = issues.createIssue(db, {
           projectId: p.id, title, description, status: "backlog", labels: [ARCHITECT_FEATURE_LABEL], priority: "low",
         });

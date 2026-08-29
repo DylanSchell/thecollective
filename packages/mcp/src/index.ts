@@ -644,6 +644,46 @@ export const TOOLS: CollectiveTool[] = [
     },
   },
   {
+    name: "list_git_log",
+    description: "List the recent commit history (git log) of a project's repository — what the project has ALREADY built/shipped. The architect MUST call this before suggesting a new feature for a project (architect-feature requests), so it can check whether a proposed feature/improvement already exists in the codebase and avoid suggesting a duplicate. Resolves the repo from the issue's project (pass issueId) or an explicit owner/repo.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { type: "number", description: "Project id whose repo's git log to read (optional; resolves the repo from the project)" },
+        issueId: { type: "number", description: "Collective issue id to resolve the repo from (optional)" },
+        owner: { type: "string", description: "Repo owner (optional)" },
+        repo: { type: "string", description: "Repo name (optional)" },
+        limit: { type: "number", description: "Max commits to return (default 50)" },
+      },
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "git.read");
+      if (!ctx.git) return "ERROR: git host not configured";
+      // Resolve the repo deterministically: explicit owner/repo -> projectId -> issueId.
+      const owner = args.owner ? String(args.owner) : undefined;
+      const repo = args.repo ? String(args.repo) : undefined;
+      let fromProject: { owner: string | undefined; repo: string | undefined } = { owner, repo };
+      if (!fromProject.owner || !fromProject.repo) {
+        if (args.projectId !== undefined) {
+          const p = projects.getProject(ctx.db, Number(args.projectId));
+          if (p?.git_repo) {
+            const [o, r] = p.git_repo.split("/", 2);
+            fromProject = { owner: fromProject.owner ?? o, repo: fromProject.repo ?? r };
+          }
+        }
+      }
+      const { owner: o2, repo: r2 } = resolveRepoFromIssue(ctx.db, args.issueId ? Number(args.issueId) : undefined);
+      const resolvedOwner = fromProject.owner ?? o2;
+      const resolvedRepo = fromProject.repo ?? r2;
+      if (!resolvedOwner || !resolvedRepo) {
+        return 'ERROR: could not determine repo owner/name — pass owner/repo, projectId, or issueId (this run has no project repo).';
+      }
+      const commits = await ctx.git.listGitLog({ owner: resolvedOwner, repo: resolvedRepo, limit: args.limit !== undefined ? Number(args.limit) : undefined });
+      return text(commits);
+    },
+  },
+  {
     name: "list_releases",
     description: "List releases, optionally filtered by project/status (release manager role).",
     inputSchema: {

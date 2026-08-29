@@ -235,10 +235,17 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
       // for duplicates, then writing the concrete suggestion into the issue via
       // update_issue (title + description). The item stays in the backlog; only
       // the human operator may move it to todo.
-      const featureSuggestions = listIssues(db, { status: "backlog", label: "architect-feature" }).map((i): WorkItem => ({
-        kind: "issue", id: i.id, title: i.title,
-        hint: "Feature-suggestion request (issue #" + i.id + "): check out the project's main branch, review the project's backlog for duplicates, then write a concrete new feature/improvement suggestion into this issue via update_issue (issueId " + i.id + ", title=..., description=...). Keep it in the backlog — only the human operator moves a backlog item to todo.",
-      }));
+      const featureSuggestions = listIssues(db, { status: "backlog", label: "architect-feature" }).map((i): WorkItem => {
+        // The git repo for the suggestion's project, so the architect can inspect
+        // the project's git log (list_git_log) for already-built features before
+        // suggesting anything — this is the whole point of the git-log duplicate
+        // check (issue #203): the backlog alone misses what already shipped.
+        const proj = i.project_id != null ? db.get<{ git_repo: string | null }>("SELECT git_repo FROM projects WHERE id = ?", i.project_id) : undefined;
+        return {
+          kind: "issue", id: i.id, title: i.title,
+          hint: "Feature-suggestion request (issue #" + i.id + ", project repo " + (proj?.git_repo ?? "not configured") + "): BEFORE writing anything, inspect the project's GIT LOG (list_git_log, projectId=" + (i.project_id ?? "") + " or issueId=" + i.id + ") to see what has already been built/shipped, AND review the project's backlog for duplicates. Then write a concrete new feature/improvement suggestion into this issue via update_issue (issueId " + i.id + ", title=..., description=...). Never suggest something that already exists in the git log or backlog. Keep it in the backlog — only the human operator moves a backlog item to todo.",
+        };
+      });
       // ONE spec work item per cycle, deterministically picked — archi never
       // decides what to work on. The single item is the highest-priority todo
       // issue WITHOUT a spec: its job is to write the spec (with a junior/senior
