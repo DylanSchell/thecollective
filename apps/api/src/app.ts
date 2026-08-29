@@ -20,6 +20,19 @@ import { AGENT_USERS } from "./agent-users.js";
 
 /** Roles driven by the scheduler tick, not the dispatcher. */
 const COORDINATION_ROLES = new Set(["manager", "release", "architect"]);
+
+/**
+ * Canonicalize an endpoint URL to its host:port key, ignoring protocol and any
+ * path/trailing slash — so http://host:8080 and http://host:8080/v1 collapse to
+ * the same concurrency-accounting key (issue #206). Distinct hosts/ports stay
+ * separate endpoints.
+ */
+function normalizeEndpointKey(baseUrl: string): string {
+  if (!baseUrl) return "";
+  const noProto = baseUrl.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  // Authority is everything up to the first path separator.
+  return noProto.split("/")[0].toLowerCase();
+}
 import type { Db, Role } from "@collective/core";
 import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput, UpdateProjectInput, CreateReleaseInput, UpdateReleaseInput } from "@collective/contracts";
 
@@ -777,7 +790,9 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // No global cap — capacity is per endpoint (Spec 05); scaling means adding
     // personas, not sessions. Coordination roles count too: the architect and
     // manager share llama-swap with devon up to its cap.
-    const endpoint = configStore.resolveAgentConfig(db, role).base_url;
+    // Store under the canonical host:port key so a session stored as
+    // http://host:8080 and one resolved as http://host:8080/v1 count together.
+    const endpoint = normalizeEndpointKey(configStore.resolveAgentConfig(db, role).base_url);
     const sameEndpoint = [...SESSIONS.values()].filter((s) => s.endpoint === endpoint).length;
     if (sameEndpoint >= maxActivePerEndpoint) {
       return c.json({
@@ -865,8 +880,9 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // its concurrency cap or who are already running — launching would 409 at
     // connect. Same model as the dispatcher's pending rows.
     const resolved = configStore.resolveAgentConfig(db, user.role as Role);
+    const endpointBusyKey = normalizeEndpointKey(resolved.base_url);
     const endpointBusy =
-      [...SESSIONS.values()].filter((s) => s.endpoint === resolved.base_url && s.endpoint).length >= maxActivePerEndpoint;
+      endpointBusyKey && [...SESSIONS.values()].filter((s) => s.endpoint === endpointBusyKey).length >= maxActivePerEndpoint;
     const identityBusy =
       [...SESSIONS.values()].some((s) => (s.email === identity || s.name === identity) && Date.now() - s.lastSeen < maxAgentIdleMs) ||
       (db.get<{ last_seen_at: number | null }>(
@@ -1382,7 +1398,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         // Endpoint busy: another live session is on this identity's resolved
         // endpoint at the per-endpoint cap — the dispatcher should skip it
         // rather than launch a worker that will 409 immediately.
-        const busy = [...SESSIONS.values()].filter((s) => s.endpoint === resolved.base_url && s.endpoint).length >= maxActivePerEndpoint;
+        const busyKey = normalizeEndpointKey(resolved.base_url);
+        const busy = busyKey && [...SESSIONS.values()].filter((s) => s.endpoint === busyKey).length >= maxActivePerEndpoint;
         // Identity busy: THE SAME persona already has a live session — one
         // individual runs one task at a time. Consulted from persisted state too,
         // so the answer survives an API restart (a live worker under a restarted

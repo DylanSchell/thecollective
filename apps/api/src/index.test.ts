@@ -565,6 +565,44 @@ describe("harness standard cycle (integration)", () => {
     expect(c.status).toBe(200);
   });
 
+  // Issue #206: the per-endpoint cap compares host:port, not the full URL path.
+  it("per-endpoint cap collapses same host:port across path variants (issue #206)", async () => {
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    const now = Date.now();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "Devon", "devon@thecollective.com", "developer", "agent", now);
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "JuniorBot", "juniorbot@thecollective.com", "junior", "agent", now);
+    // Same host:port but DIFFERENT path variants -> must collapse to ONE endpoint.
+    db.run("INSERT INTO agent_config (role, provider, model, base_url, enabled, updated_at) VALUES (?,?,?,?,?,?)",
+      "developer", "llama-swap", "qwen36-35b", "http://host.docker.internal:8080/v1", 1, now);
+    db.run("INSERT INTO agent_config (role, provider, model, base_url, enabled, updated_at) VALUES (?,?,?,?,?,?)",
+      "junior", "llama-swap", "qwen36-35b", "http://host.docker.internal:8080/", 1, now);
+    const { app } = createApp(db, { git: null, maxActivePerEndpoint: 1 });
+    const a = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    expect(a.status).toBe(200);
+    // Different path variant, SAME host:port -> 409 per-endpoint (the old bug compared paths as distinct).
+    const b = await req(app, "/api/agent/session", { body: { identity: "juniorbot@thecollective.com" } });
+    expect(b.status).toBe(409);
+    expect((await b.json()).error).toContain("endpoint busy");
+  });
+
+  it("distinct host:port remain separate endpoints (issue #206)", async () => {
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    const now = Date.now();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "Devon", "devon@thecollective.com", "developer", "agent", now);
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "JuniorBot", "juniorbot@thecollective.com", "junior", "agent", now);
+    db.run("INSERT INTO agent_config (role, provider, model, base_url, enabled, updated_at) VALUES (?,?,?,?,?,?)",
+      "developer", "llama-swap", "qwen36-35b", "http://host.docker.internal:8080", 1, now);
+    db.run("INSERT INTO agent_config (role, provider, model, base_url, enabled, updated_at) VALUES (?,?,?,?,?,?)",
+      "junior", "llama-swap", "qwen36-35b", "http://192.168.178.241:8080", 1, now);
+    const { app } = createApp(db, { git: null, maxActivePerEndpoint: 1 });
+    const d = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    const j = await req(app, "/api/agent/session", { body: { identity: "juniorbot@thecollective.com" } });
+    expect(d.status).toBe(200);
+    expect(j.status).toBe(200); // distinct host -> parallel
+  });
+
   it("allows junior and devon to run in parallel on different endpoints", async () => {
     const db = openDb(":memory:");
     for (const sql of SCHEMA_SQL) db.run(sql);
