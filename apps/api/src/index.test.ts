@@ -412,6 +412,12 @@ describe("harness standard cycle (integration)", () => {
       const issue = backlogCol.issues.find((i: any) => i.id === id);
       expect(issue).toBeDefined();
       expect(issue.labels).toContain("architect-feature");
+      // The embedded hint must require the architect to consult all three
+      // duplicate-checks (merged feat-commit feed, rejected-ideas registry,
+      // open backlog) before writing a suggestion (architect feature #239).
+      expect(issue.description).toContain("list_merged_feats");
+      expect(issue.description).toContain("list_rejected_ideas");
+      expect(issue.description).toMatch(/open backlog/i);
     }
 
     // Second click: idempotent — already-open requests are skipped.

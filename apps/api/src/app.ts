@@ -574,11 +574,13 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // this iterates over EVERY project and enqueues a feature-suggestion request
   // for the architect to fill in. Each request is created directly in the
   // backlog lane (tagged architect-feature), which the architect then completes
-  // (checking out the project's main branch and checking the backlog for
-  // duplicates). Backlog items can only be moved to todo by the human operator
-  // (canEditStatus), so the architect's suggestions stay parked until the human
-  // decides to set one in motion. Repeated clicks never duplicate a request that
-  // is already open (not done) for the same project.
+  // after checking the three sources of truth for duplicates: the merged
+  // feat-commit feed (list_merged_feats), the rejected-ideas registry
+  // (list_rejected_ideas), and the project's open backlog. Backlog items can
+  // only be moved to todo by the human operator (canEditStatus), so the
+  // architect's suggestions stay parked until the human decides to set one in
+  // motion. Repeated clicks never duplicate a request that is already open (not
+  // done) for the same project.
   const ARCHITECT_FEATURE_LABEL = "architect-feature";
   app.post("/api/architect-features", (c) => {
     const projectsList = projects.listProjects(db);
@@ -599,10 +601,15 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         const title = "Suggest a new feature or improvement for " + p.name;
         const description =
           "The architect should propose a new feature or improvement for the project \"" + p.name + "\".\n" +
-          "Before suggesting anything, the architect MUST inspect the project's GIT LOG (list_git_log, " +
-          "projectId=" + p.id + ") to see what has already been built/shipped, " +
-          "AND review the existing backlog for this project, so no duplicate features or bugfixes are " +
-          "suggested. Then write the suggestion into this issue (title + description) via update_issue. " +
+          "Before suggesting anything, the architect MUST consult three sources of truth and check for " +
+          "duplicates, in this order: (1) the merged feat-commit feed (list_merged_feats, projectId=" + p.id + ") " +
+          "to see which features have already been implemented/shipped on the project's main branch; " +
+          "(2) the rejected-ideas registry (list_rejected_ideas, projectId=" + p.id + ") to see ideas that were " +
+          "rejected before (even when their describing issue was deleted); (3) the project's open backlog, so no " +
+          "duplicate features or bugfixes are suggested. Never suggest a feature that already exists in the git log " +
+          "(list_merged_feats), was previously rejected (list_rejected_ideas), or is already tracked in the backlog; " +
+          "if a related idea was rejected before, note that prior rejection. Then write the suggestion into this " +
+          "issue (title + description) via update_issue. " +
           "Leave it in the backlog — the human operator decides whether to move it to the todo column.";
         const issue = issues.createIssue(db, {
           projectId: p.id, title, description, status: "backlog", labels: [ARCHITECT_FEATURE_LABEL], priority: "low",
