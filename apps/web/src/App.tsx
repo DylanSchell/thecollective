@@ -207,7 +207,13 @@ export function App() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh", fontFamily: "system-ui, sans-serif" }}>
-      <nav style={{ display: "flex", gap: 8, padding: "8px 12px", borderBottom: "1px solid var(--border)", background: "var(--bg-elevated)", flexShrink: 0, alignItems: "center" }}>
+      {/* Issue #219: pin the top bar to the top of the viewport on every page,
+          not just the dashboard. The dashboard stays fixed because it already
+          scrolls its content internally; pages that let the body scroll (e.g.
+          Releases, Changelog) would otherwise carry the nav away. Sticky on the
+          shared nav keeps it pinned everywhere. z-index 50 sits above page
+          content but below the modals/overlays (z-index 100+). */}
+      <nav style={{ display: "flex", gap: 8, padding: "8px 12px", borderBottom: "1px solid var(--border)", background: "var(--bg-elevated)", flexShrink: 0, alignItems: "center", position: "sticky", top: 0, zIndex: 50 }}>
         <button onClick={() => navigate("/chat")} style={tabStyle(view === "chat")}>Chat</button>
         <button onClick={() => navigate("/board")} style={tabStyle(view === "board")}>Board</button>
         <button onClick={() => navigate("/dashboard")} style={tabStyle(view === "dashboard")}>Dashboard</button>
