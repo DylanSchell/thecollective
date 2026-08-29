@@ -100,6 +100,22 @@ describe("ForgejoProvider PR methods", () => {
     expect(out.user).toBe("archi");
   });
 
+  it("listCommits maps the project's git log from the commits endpoint", async () => {
+    requestMock.mockResolvedValue([
+      { sha: "abc", commit: { message: "feat: add CLI tool", author: { name: "Devon", date: "2024-01-02T03:04:05Z" } }, html_url: "http://g/commit/abc" },
+      { sha: "def", commit: { message: "fix: typo", author: { name: "Archi", date: "2024-01-01T00:00:00Z" } }, html_url: "http://g/commit/def" },
+    ]);
+    const p = new ForgejoProvider({ kind: "forgejo", token: "tok", baseUrl: "http://g" });
+    const out = await p.listCommits("dylan", "r", { limit: 20 });
+    expect(requestMock).toHaveBeenCalledWith("http://g/api/v1/repos/dylan/r/commits?limit=20", "tok");
+    expect(out).toHaveLength(2);
+    expect(out[0].sha).toBe("abc");
+    expect(out[0].message).toBe("feat: add CLI tool");
+    expect(out[0].author).toBe("Devon");
+    expect(out[0].date).toBe(Date.parse("2024-01-02T03:04:05Z"));
+    expect(out[0].url).toBe("http://g/commit/abc");
+  });
+
   it("getPrStatus includes the formal review state from reviews", async () => {
     requestMock.mockResolvedValueOnce({ head: { sha: "abc" } });
     requestMock.mockResolvedValueOnce({ state: "success", statuses: [{ context: "CI / build", state: "success" }] });

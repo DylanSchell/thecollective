@@ -1,5 +1,5 @@
 import { request } from "./http.js";
-import type { CommitStatus, GitHostConfig, GitRepo, GitHostProvider, OpenPrOptions, PullRequest } from "./types.js";
+import type { CommitStatus, GitCommit, GitHostConfig, GitRepo, GitHostProvider, OpenPrOptions, PullRequest } from "./types.js";
 
 const BASE = "https://api.github.com";
 
@@ -99,6 +99,21 @@ export class GitHubProvider implements GitHostProvider {
       head: data.head?.ref ?? "", base: data.base?.ref ?? "",
       headSha: data.head?.sha ?? data.sha,
     };
+  }
+
+  /** List recent commits on the repo's default branch (git log for the architect's duplicate check). */
+  async listCommits(owner: string, repo: string, opts: { limit?: number } = {}): Promise<GitCommit[]> {
+    const limit = opts.limit ?? 50;
+    // GET /repos/{owner}/{repo}/commits returns commits on the default branch,
+    // newest first, each with .sha and .commit.{message,author,committer}.
+    const data = await request(`${BASE}/repos/${owner}/${repo}/commits?per_page=${limit}`, this.cfg.token);
+    return (Array.isArray(data) ? data : []).map((c: any) => ({
+      sha: c.sha ?? "",
+      message: c.commit?.message ?? "",
+      author: c.commit?.author?.name ?? c.author?.login ?? "",
+      date: c.commit?.author?.date ? Date.parse(c.commit.author.date) : Date.now(),
+      url: c.html_url,
+    }));
   }
 
   async closePr(owner: string, repo: string, prNumber: number): Promise<PullRequest> {

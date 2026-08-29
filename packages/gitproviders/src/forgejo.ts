@@ -1,5 +1,5 @@
 import { request } from "./http.js";
-import type { CommitStatus, ForgejoIssue, GitHostConfig, GitRepo, GitHostProvider, IssueCreateOptions, IssueEditOptions, OpenPrOptions, PullRequest } from "./types.js";
+import type { CommitStatus, ForgejoIssue, GitCommit, GitHostConfig, GitRepo, GitHostProvider, IssueCreateOptions, IssueEditOptions, OpenPrOptions, PullRequest } from "./types.js";
 
 /** Forgejo and Gitea share the same REST API. */
 export class ForgejoProvider implements GitHostProvider {
@@ -117,6 +117,21 @@ export class ForgejoProvider implements GitHostProvider {
       headSha: data.head?.sha, draft: data.draft,
       mergeable: data.mergeable === false ? false : undefined,
     };
+  }
+
+  /** List recent commits on the repo's default branch (git log for the architect's duplicate check). */
+  async listCommits(owner: string, repo: string, opts: { limit?: number } = {}): Promise<GitCommit[]> {
+    const limit = opts.limit ?? 50;
+    // GET /api/v1/repos/{owner}/{repo}/commits returns commits on the default
+    // branch, newest first, each with .sha and .commit.{message,author,committer}.
+    const data = await request(this.repoPath(owner, repo) + `/commits?limit=${limit}`, this.cfg.token);
+    return (Array.isArray(data) ? data : []).map((c: any) => ({
+      sha: c.sha ?? c.node_id ?? "",
+      message: c.commit?.message ?? "",
+      author: c.commit?.author?.name ?? c.author?.login ?? "",
+      date: c.commit?.author?.date ? Date.parse(c.commit.author.date) : (c.created_at ? Date.parse(c.created_at) : Date.now()),
+      url: c.html_url,
+    }));
   }
 
   async closePr(owner: string, repo: string, prNumber: number): Promise<PullRequest> {

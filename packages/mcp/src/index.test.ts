@@ -431,6 +431,30 @@ describe("deterministic pr_number back-link + merge resolution", () => {
     expect(out).toMatch(/issueId=<N>/);
   });
 
+  it("list_git_log resolves the repo from issueId and returns the project's git log", async () => {
+    const { db, issue } = seed();
+    const commits = [
+      { sha: "abc", message: "feat: add CLI tool", author: "Devon", date: 1000, url: "u" },
+      { sha: "def", message: "fix: typo", author: "Archi", date: 500, url: "u2" },
+    ];
+    const git = { listGitLog: async (args: any) => { called = args; return commits; } } as any;
+    let called: any = null;
+    const ctx = { db, actorId: 1, actorRole: "architect" as const, git };
+    const out = await callTool("list_git_log", { issueId: issue.id }, ctx);
+    const parsed = JSON.parse(out);
+    expect(called.owner).toBe("dylan");
+    expect(called.repo).toBe("thecollective");
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0].message).toBe("feat: add CLI tool");
+  });
+
+  it("list_git_log errors with guidance when no repo is resolvable", async () => {
+    const { db } = seed();
+    // issueId with no project repo, no owner/repo, no projectId
+    const out = await callTool("list_git_log", { issueId: 99999 }, { db, actorId: 1, actorRole: "architect" as const, git: {} as any });
+    expect(out).toMatch(/could not determine repo owner\/name/);
+  });
+
   it("review_pr REQUEST_CHANGES records the reviewed head SHA (rework baseline)", async () => {
     const { db } = seed();
     const issue = createIssue(db, { title: "baseline capture" });

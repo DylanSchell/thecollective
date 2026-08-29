@@ -29,6 +29,18 @@ export interface PullRequest {
   draft?: boolean;
 }
 
+/** A single commit on a repo's default/main branch (for the architect's
+ * git-log duplicate check before it suggests a new feature). */
+export interface GitCommit {
+  sha: string;
+  message: string;
+  /** Committer/author display name. */
+  author: string;
+  /** Commit date in ms-since-epoch. */
+  date: number;
+  url?: string;
+}
+
 /** Combined CI status of a commit (aggregates individual check/status runs). */
 export interface CommitStatus {
   state: "success" | "failure" | "pending" | "error" | "unknown";
@@ -107,6 +119,13 @@ export interface GitHostProvider {
   mergePr(owner: string, repo: string, prNumber: number): Promise<PullRequest>;
   /** Close an open pull request without merging (e.g. a stray/phantom PR). */
   closePr(owner: string, repo: string, prNumber: number): Promise<PullRequest>;
+  /**
+   * List recent commits on a repo's default branch (the project's git log).
+   * Used by the architect to check what the project has ALREADY built/shipped
+   * before suggesting a new feature, so it does not propose something that
+   * already exists in the codebase.
+   */
+  listCommits(owner: string, repo: string, opts?: { limit?: number }): Promise<GitCommit[]>;
   /**
    * Submit a formal review on a pull request (approval gate). Event is one of
    * "APPROVED" | "REQUEST_CHANGES" | "COMMENT". Returns the created review.

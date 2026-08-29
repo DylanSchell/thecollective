@@ -259,6 +259,15 @@ export class GitWorkspace {
     return this.provider.listPrs(owner, repo, { state: input.state });
   }
 
+  /** Recent commits on a repo's default branch (project git log) — lets the
+   *  architect check what the project has already built before suggesting a
+   *  new feature, so it avoids proposing an existing feature as a duplicate. */
+  async listGitLog(input: { owner?: string; repo?: string; limit?: number }): Promise<import("@collective/gitproviders").GitCommit[]> {
+    const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
+    if (!owner || !repo) throw new Error("could not determine repo owner/name");
+    return this.provider.listCommits(owner, repo, { limit: input.limit });
+  }
+
   async getPrStatus(input: PrStatusInput): Promise<import("@collective/gitproviders").CommitStatus> {
     const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
     if (!owner || !repo) throw new Error("could not determine repo owner/name");
