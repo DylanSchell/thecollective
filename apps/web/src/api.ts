@@ -126,6 +126,10 @@ export const api = {
     const s = qs.toString();
     return fetch(`${BASE}/board${s ? "?" + s : ""}`).then((r) => j<BoardDto>(r));
   },
+  // Issue #243: keyboard shortcut "n" opens the board's new-issue form, which
+  // POSTs here (the same create route the agent intake uses).
+  createIssue: (body: { title: string; description?: string; priority?: IssueDto["priority"]; projectId?: number }): Promise<IssueDto> =>
+    fetch(`${BASE}/issues`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => j<IssueDto>(r)),
   updateIssue: (id: number, patch: IssuePatch): Promise<IssueDto> =>
     fetch(`${BASE}/issues/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) }).then((r) => j<IssueDto>(r)),
   reorderIssues: (status: string, orderedIds: number[]): Promise<{ reordered: number }> =>

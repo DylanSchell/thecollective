@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { IssueDto, ProjectDto } from "@collective/contracts";
 import { api, type BoardDto, type BoardQuery } from "./api.js";
 import { TraceModal, type TraceSession } from "./TraceModal.js";
+// Issue #243: keyboard shortcuts — pure keymap + help-table builder, unit-tested
+// in keymap.test.ts. The board wires these into its keydown handler below.
+import { buildHelpTable, isLaneJumpPrefix, laneKeyToLane, type LaneKey } from "./keymap.js";
 
 const PRIORITY_COLORS: Record<string, string> = { low: "#64748b", medium: "#d97706", high: "#dc2626", urgent: "#7f1d1d" };
 const COLUMNS: { status: string; title: string }[] = [
@@ -88,6 +91,16 @@ function ProjectBadge({ name }: { name: string }) {
 const fmtDate = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const isOverdue = (i: IssueDto) => i.due_date != null && i.due_date < Date.now() && i.status !== "done";
 
+// Issue #243: shortcuts must never fire while the operator is typing in an
+// editable field (input, textarea, select, contenteditable) — otherwise j/k/n
+// would collide with normal text entry. Returns true when the keydown target is
+// an editable field, so the board's global handler can skip those keystrokes.
+const isTypingTarget = (target: EventTarget | null): boolean => {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+  return target.isContentEditable;
+};
+
 export function Board() {
   const [board, setBoard] = useState<BoardDto | null>(null);
   const [all, setAll] = useState<BoardDto | null>(null); // unfiltered, for label/assignee options
@@ -118,6 +131,22 @@ export function Board() {
   // APPLY labels. The detail popup edits them via the PATCH issues/:id route
   // (labels are persisted server-side as a string[]).
   const [labelDraft, setLabelDraft] = useState<string>("");
+
+  // Issue #243: keyboard shortcuts. `selectedId` is the card the operator is
+  // navigating with j/k/g+[lane]; `pendingG` arms the g+[lane] chord; `showHelp`
+  // and `createOpen` drive the help overlay and new-issue form.
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [pendingG, setPendingG] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  // New-issue form fields (opened by the n shortcut).
+  const [createTitle, setCreateTitle] = useState("");
+  const [createDesc, setCreateDesc] = useState("");
+  const [createPriority, setCreatePriority] = useState<IssueDto["priority"]>("medium");
+  const [createProjectId, setCreateProjectId] = useState<number | "">("");
+  const [createBusy, setCreateBusy] = useState(false);
+  const createTitleRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback((q: BoardQuery) => {
     api.board(q).then(setBoard).catch(console.error);
@@ -205,11 +234,137 @@ export function Board() {
     });
   };
 
+  // Issue #243: a flat, lane-ordered view of the VISIBLE issues (after search
+  // + hidden-lane filtering) for keyboard selection traversal. Each entry
+  // carries its lane so g+[lane] can jump the selection to a lane's first card.
+  const visibleIssues = useMemo(() => {
+    if (!filteredBoard) return [];
+    return filteredBoard.columns.flatMap((c) => c.issues.map((i) => ({ ...i, _lane: c.status as LaneKey })));
+  }, [filteredBoard]);
+
+  // Issue #243: global keydown handler for the board shortcuts. Skips while
+  // typing in a field; Esc closes overlays; ? opens help; / focuses search; n
+  // opens the new-issue form; Enter opens the selected issue; j/k move the
+  // selection; g+[lane] jumps the selection to a lane.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Esc always works — even while typing in a field — to close the topmost
+      // overlay (help, new-issue, detail) and return focus to the board, or to
+      // clear the selection when nothing is open.
+      if (e.key === "Escape") {
+        if (showHelp) { setShowHelp(false); return; }
+        if (createOpen) { setCreateOpen(false); return; }
+        if (detailIssue) { setDetailIssue(null); return; }
+        setSelectedId(null);
+        return;
+      }
+      // Every other shortcut is disabled while typing in an editable field, so
+      // j/k/n// etc. never collide with normal editing (issue #243).
+      if (isTypingTarget(e.target)) return;
+
+      if (e.key === "?") { e.preventDefault(); setShowHelp(true); return; }
+
+      // g + [lane] chord: the first g arms it, the next lane key jumps.
+      if (pendingG) {
+        const lane = laneKeyToLane(e.key);
+        setPendingG(false);
+        if (lane) {
+          e.preventDefault();
+          const idx = visibleIssues.findIndex((i) => i._lane === lane);
+          if (idx !== -1) setSelectedId(visibleIssues[idx].id);
+          return;
+        }
+        if (isLaneJumpPrefix(e.key)) { setPendingG(true); return; }
+      } else if (isLaneJumpPrefix(e.key)) {
+        e.preventDefault();
+        setPendingG(true);
+        return;
+      }
+
+      if (e.key === "/") { e.preventDefault(); searchRef.current?.focus(); return; }
+      if (e.key === "n" || e.key === "N") { e.preventDefault(); setCreateOpen(true); return; }
+      if (e.key === "Enter") {
+        // Let Enter inside open overlays/forms do its own thing.
+        if (detailIssue || createOpen || showHelp) return;
+        e.preventDefault();
+        const issue = visibleIssues.find((i) => i.id === selectedId);
+        if (issue) setDetailIssue(issue);
+        return;
+      }
+      if (e.key === "j") {
+        e.preventDefault();
+        if (visibleIssues.length === 0) return;
+        const cur = visibleIssues.findIndex((i) => i.id === selectedId);
+        const next = cur === -1 ? 0 : Math.min(visibleIssues.length - 1, cur + 1);
+        setSelectedId(visibleIssues[next].id);
+        return;
+      }
+      if (e.key === "k") {
+        e.preventDefault();
+        if (visibleIssues.length === 0) return;
+        const cur = visibleIssues.findIndex((i) => i.id === selectedId);
+        const next = cur === -1 ? visibleIssues.length - 1 : Math.max(0, cur - 1);
+        setSelectedId(visibleIssues[next].id);
+        return;
+      }
+      // h/l move between lanes (wrapping at the ends), selecting the target
+      // lane's first issue. Only considers lanes present in the visible board.
+      if (e.key === "h" || e.key === "l") {
+        e.preventDefault();
+        const visibleLanes = [...new Set(visibleIssues.map((i) => i._lane))];
+        if (visibleLanes.length === 0) return;
+        const curIdx = visibleIssues.findIndex((i) => i.id === selectedId);
+        const curLane = curIdx !== -1 ? visibleIssues[curIdx]._lane : null;
+        let targetLane: LaneKey;
+        if (curLane == null || !visibleLanes.includes(curLane)) {
+          targetLane = visibleLanes[0];
+        } else {
+          const i = visibleLanes.indexOf(curLane);
+          const delta = e.key === "l" ? 1 : -1;
+          targetLane = visibleLanes[(i + delta + visibleLanes.length) % visibleLanes.length];
+        }
+        const target = visibleIssues.find((it) => it._lane === targetLane);
+        if (target) setSelectedId(target.id);
+        return;
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [visibleIssues, selectedId, detailIssue, createOpen, showHelp, pendingG]);
+
+  // Issue #243: keep the selected card in view as the selection moves (j/k/g).
+  useEffect(() => {
+    if (selectedId == null) return;
+    const el = document.getElementById("board-card-" + selectedId);
+    if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [selectedId]);
+
+  // Issue #243: focus the new-issue title when the form opens via the n key.
+  useEffect(() => {
+    if (createOpen) createTitleRef.current?.focus();
+  }, [createOpen]);
+
   const hasActiveFilters = Object.keys(filters).length > 0
     || query.trim() !== ""
     || hiddenStatuses.size > 0;
 
   const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(null), 4000); };
+
+  // Create a new issue from the keyboard-opened form, then reload the board so
+  // the new card appears immediately.
+  const submitNewIssue = useCallback(() => {
+    if (!createTitle.trim() || createBusy) return;
+    setCreateBusy(true);
+    api.createIssue({
+      title: createTitle.trim(),
+      description: createDesc.trim() || undefined,
+      priority: createPriority,
+      projectId: createProjectId === "" ? undefined : Number(createProjectId),
+    })
+      .then(() => { setCreateOpen(false); setCreateTitle(""); setCreateDesc(""); setCreateProjectId(""); setCreatePriority("medium"); load(filters); })
+      .catch((e) => flash("Failed to create issue: " + ((e as Error).message ?? e)))
+      .finally(() => setCreateBusy(false));
+  }, [createTitle, createDesc, createPriority, createProjectId, createBusy, flash, load, filters]);
 
   // Issue #102: persist an item's labels through the PATCH issues/:id route.
   // Optimistically updates the open detail popup, and reverts with a notice if
@@ -330,10 +485,13 @@ export function Board() {
     });
   }, [board, filters, load]);
 
-  const cardStyle = (i: IssueDto, dragging: boolean): CSSProperties => ({
-    background: "var(--bg-elevated)", border: "1px solid " + (dragging ? "#4f46e5" : "var(--border)"),
+  // Issue #243: `selected` highlights the keyboard-selected card with the same
+  // indigo border/shadow the drag state uses, so the operator can always see
+  // which card j/k/g+[lane]/Enter will act on.
+  const cardStyle = (i: IssueDto, dragging: boolean, selected: boolean): CSSProperties => ({
+    background: "var(--bg-elevated)", border: "1px solid " + (dragging || selected ? "#4f46e5" : "var(--border)"),
     borderRadius: 8, padding: "8px 10px", marginBottom: 8, cursor: "grab",
-    boxShadow: dragging ? "0 4px 12px rgba(79,70,229,.25)" : "0 1px 2px rgba(0,0,0,.06)",
+    boxShadow: dragging || selected ? "0 4px 12px rgba(79,70,229,.25)" : "0 1px 2px rgba(0,0,0,.06)",
     opacity: dragging ? 0.6 : 1,
   });
 
@@ -366,9 +524,10 @@ export function Board() {
             is paused while a search is active (reordering a filtered subset is
             ambiguous), then resumes once cleared. */}
         <input
+          ref={searchRef}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search title, description, id…"
+          placeholder="Search title, description, id… (press / to focus)"
           style={{ padding: "5px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", fontSize: 13, minWidth: 240, background: "var(--bg-elevated)", color: "var(--text)" }}
         />
         <label style={{ fontSize: 13 }}>Priority
@@ -417,7 +576,12 @@ export function Board() {
         {hasActiveFilters && (
           <button onClick={() => { setFilters({}); setQuery(""); setHiddenStatuses(new Set()); }} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>Clear filters</button>
         )}
-        <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--text-muted)" }}>WIP limits: in_progress ≤ 1 · review ≤ 2 · deploy = pending deployment · drag within a lane to reorder</span>
+        <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
+          {/* Issue #243: discoverable entry point to the shortcut help overlay. */}
+          <button onClick={() => setShowHelp(true)} title="Keyboard shortcuts"
+            style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>⌨ Shortcuts</button>
+          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>WIP limits: in_progress ≤ 1 · review ≤ 2 · deploy = pending deployment · drag within a lane to reorder</span>
+        </span>
       </div>
       {notice && <div style={{ marginBottom: 10, padding: "8px 12px", borderRadius: 6, background: "var(--danger-bg)", border: "1px solid var(--danger-border)", color: "var(--danger-text)", fontSize: 13 }}>{notice}</div>}
       <style>{"@keyframes livepulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }"}</style>
@@ -469,7 +633,8 @@ export function Board() {
                 return (
                   <div key={i.id}>
                     {showDropLine(col.status, idx) && <div style={dropLine} />}
-                    <div draggable={query.trim() === ""}
+                    <div id={"board-card-" + i.id}
+                      draggable={query.trim() === ""}
                       title={query.trim() !== "" ? "Drag is paused while searching" : undefined}
                       onDragStart={() => { setDragId(i.id); setDropPos(null); }}
                       onDragEnd={() => { setDragId(null); setDropPos(null); }}
@@ -483,7 +648,7 @@ export function Board() {
                         const before = e.clientY < rect.top + rect.height / 2;
                         setDropPos({ status: col.status, index: before ? idx : idx + 1 });
                       }}
-                      style={{ ...cardStyle(i, dragId === i.id) }}>
+                      style={{ ...cardStyle(i, dragId === i.id, selectedId === i.id) }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                         <span style={{ width: 8, height: 8, borderRadius: 8, background: PRIORITY_COLORS[i.priority] ?? "#94a3b8", flexShrink: 0 }} />
                         <span style={{ fontSize: 13, fontWeight: 500 }}>{i.title}</span>
@@ -723,6 +888,78 @@ export function Board() {
           leaving the board tab — it renders as a modal here instead of
           navigating to /dashboard?trace=... */}
       {traceSession && <TraceModal session={traceSession} onClose={() => setTraceSession(null)} />}
+
+      {/* Issue #243: keyboard-shortcut help overlay (press ? to open, Esc to close). */}
+      {showHelp && (
+        <div onClick={() => setShowHelp(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1100, padding: 16 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 560, background: "var(--bg-elevated)", border: "1px solid var(--border)", borderRadius: 10, padding: 20, boxShadow: "0 10px 40px rgba(0,0,0,0.25)", maxHeight: "80vh", overflowY: "auto" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <h2 style={{ fontSize: 17, margin: 0 }}>Keyboard shortcuts</h2>
+              <button onClick={() => setShowHelp(false)} title="Close (Esc)" style={{ border: "none", background: "none", cursor: "pointer", fontSize: 18, color: "var(--text-secondary)" }}>✕</button>
+            </div>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+              <thead>
+                <tr>
+                  <th style={{ textAlign: "left", padding: "6px 8px", borderBottom: "1px solid var(--border)", color: "var(--text-muted)", fontSize: 12 }}>Keys</th>
+                  <th style={{ textAlign: "left", padding: "6px 8px", borderBottom: "1px solid var(--border)", color: "var(--text-muted)", fontSize: 12 }}>Action</th>
+                  <th style={{ textAlign: "left", padding: "6px 8px", borderBottom: "1px solid var(--border)", color: "var(--text-muted)", fontSize: 12 }}>Description</th>
+                </tr>
+              </thead>
+              <tbody>
+                {buildHelpTable().map((r) => (
+                  <tr key={r.label}>
+                    <td style={{ padding: "6px 8px", borderBottom: "1px solid var(--border-soft)", whiteSpace: "nowrap", fontWeight: 600, color: "var(--accent-text)" }}><code>{r.keys}</code></td>
+                    <td style={{ padding: "6px 8px", borderBottom: "1px solid var(--border-soft)", fontWeight: 500 }}>{r.label}</td>
+                    <td style={{ padding: "6px 8px", borderBottom: "1px solid var(--border-soft)", color: "var(--text-secondary)" }}>{r.description}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 0, marginTop: 12 }}>Shortcuts are disabled while you are typing in a field. Press Esc to close this overlay.</p>
+          </div>
+        </div>
+      )}
+
+      {/* Issue #243: new-issue form (opened by the n shortcut). */}
+      {createOpen && (
+        <div onClick={() => setCreateOpen(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1100, padding: 16 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 460, background: "var(--bg-elevated)", border: "1px solid var(--border)", borderRadius: 10, padding: 20, boxShadow: "0 10px 40px rgba(0,0,0,0.25)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <h2 style={{ fontSize: 17, margin: 0 }}>New issue</h2>
+              <button onClick={() => setCreateOpen(false)} title="Close (Esc)" style={{ border: "none", background: "none", cursor: "pointer", fontSize: 18, color: "var(--text-secondary)" }}>✕</button>
+            </div>
+            <input
+              ref={createTitleRef}
+              value={createTitle}
+              onChange={(e) => setCreateTitle(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submitNewIssue(); } }}
+              placeholder="Issue title"
+              style={{ width: "100%", boxSizing: "border-box", padding: 10, marginBottom: 10, border: "1px solid var(--border-strong)", borderRadius: 6, fontSize: 14, background: "var(--bg-elevated)", color: "var(--text)" }}
+            />
+            <textarea
+              value={createDesc}
+              onChange={(e) => setCreateDesc(e.target.value)}
+              placeholder="Description"
+              rows={4}
+              style={{ width: "100%", boxSizing: "border-box", padding: 10, marginBottom: 10, border: "1px solid var(--border-strong)", borderRadius: 6, fontSize: 14, resize: "vertical", background: "var(--bg-elevated)", color: "var(--text)" }}
+            />
+            <div style={{ display: "flex", gap: 10, marginBottom: 12 }}>
+              <select value={createPriority} onChange={(e) => setCreatePriority(e.target.value as IssueDto["priority"])} style={{ flex: 1, padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", color: "var(--text)" }}>
+                {(["low", "medium", "high", "urgent"] as const).map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+              <select value={createProjectId} onChange={(e) => setCreateProjectId(e.target.value === "" ? "" : Number(e.target.value))} style={{ flex: 1, padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", color: "var(--text)" }}>
+                <option value="">No project</option>
+                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </div>
+            <button
+              onClick={submitNewIssue}
+              disabled={!createTitle.trim() || createBusy}
+              style={{ width: "100%", padding: 10, borderRadius: 6, border: "none", background: createTitle.trim() && !createBusy ? "var(--accent)" : "var(--border-strong)", color: "#fff", fontWeight: 600, cursor: createTitle.trim() && !createBusy ? "pointer" : "default", fontSize: 14 }}
+            >{createBusy ? "Creating…" : "Create issue"}</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
