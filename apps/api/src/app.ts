@@ -17,6 +17,7 @@ import { gitOpsFromEnv, gitOpsFromTokensFile, seedEmptyRepo, type GitWorkspace }
 import { roleSystemPrompt } from "@collective/agentkit";
 import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, setSessionActivity, endSessionsForIdentity, setSessionTrace, getSessionTrace, type ActivityActor } from "@collective/core";
 import { AGENT_USERS } from "./agent-users.js";
+import { buildAgentHealth, type AgentHealthInput } from "./agent-health.js";
 
 /** Roles driven by the scheduler tick, not the dispatcher. */
 const COORDINATION_ROLES = new Set(["manager", "release", "architect"]);
@@ -1535,6 +1536,68 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
 
   // ---------- Dashboard / observability ----------
   app.get("/api/agents", (c) => c.json(listUsers(db)));
+  // Live agent-roster health (issue #215): for each roster agent, the current
+  // status (busy / idle / offline / cooldown) derived from the live session
+  // heartbeat age + recent tool activity, plus the by-status summary and
+  // per-endpoint concurrency cap utilization. Read-only — the web "Agents"
+  // view polls this on the board live-refresh cadence (#242) to stay current.
+  app.get("/api/agents/health", (c) => {
+    const now = Date.now();
+    // Heartbeat liveness: a live bridge heartbeats every ~45s, so anything
+    // idle past sessionLivenessMs is dead by definition (mirrors the reap sweep).
+    const offlineAfterMs = sessionLivenessMs;
+    // No tool activity within this window => idle, not busy (matches the
+    // dashboard's ACTIVE_WORK_IDLE_MS live-work signal).
+    const idleAfterMs = Number(process.env.ACTIVE_WORK_IDLE_MS || 5 * 60 * 1000);
+    // A session ended within this window => the agent is resting (cooldown).
+    const cooldownMs = Number(process.env.AGENT_COOLDOWN_MS || 5 * 60 * 1000);
+    // Busy detection uses the tool-action signal (the activity feed), matching the
+    // dashboard's live-work "what is being worked on now" signal: a tool call
+    // logs an activity entry, and that is what separates a working agent from an
+    // idle one. last_activity_at (persisted) is only stamped on heartbeat, so the
+    // activity feed is the authoritative recent-activity timestamp here.
+    const lastActionAt = new Map<string, number>();
+    for (const a of db.query<{ actor_email: string | null; created_at: number }>(
+      "SELECT actor_email, created_at FROM activity ORDER BY id DESC LIMIT 500",
+    )) {
+      const key = a.actor_email ?? "";
+      if (key && !lastActionAt.has(key)) lastActionAt.set(key, a.created_at);
+    }
+    const roster: AgentHealthInput[] = AGENT_USERS
+      .map((u): AgentHealthInput | null => {
+        const user = db.get<{ id: number; name: string; email: string | null; role: string }>(
+          "SELECT id, name, email, role FROM users WHERE email = ?", u.email,
+        );
+        if (!user) return null;
+        const role = user.role as Role;
+        let endpoint: string | null = null;
+        try { endpoint = normalizeEndpointKey(configStore.resolveAgentConfig(db, role).base_url); } catch { /* unresolved config */ }
+        // Live session (in-memory): the source of truth for the connect gate.
+        const live = [...SESSIONS.values()].find((s) => s.email === u.email || s.name === u.name);
+        // Persisted signals: token activity (survives an API restart) + the most
+        // recent ended session (cooldown) + a fallback last_seen for the heartbeat.
+        const persisted = db.get<{ last_seen_at: number | null; last_activity_at: number | null }>(
+          "SELECT last_seen_at, last_activity_at FROM sessions WHERE identity = ? AND status='active' ORDER BY id DESC LIMIT 1", u.email,
+        );
+        const ended = db.get<{ ended_at: number | null }>(
+          "SELECT ended_at FROM sessions WHERE identity = ? AND status='ended' AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1", u.email,
+        );
+        const task = db.get<{ id: number }>(
+          "SELECT id FROM issues WHERE status='in_progress' AND claimed_by = ? ORDER BY id DESC LIMIT 1", u.email,
+        );
+        return {
+          id: user.id, name: user.name, email: user.email, role,
+          endpoint,
+          activeLastSeen: live?.lastSeen ?? persisted?.last_seen_at ?? null,
+          activeEndpoint: live?.endpoint ?? null,
+          lastActivityAt: lastActionAt.get(u.email) ?? persisted?.last_activity_at ?? null,
+          lastEndedAt: ended?.ended_at ?? null,
+          taskIssueId: task?.id ?? null,
+        };
+      })
+      .filter((x): x is AgentHealthInput => x !== null);
+    return c.json(buildAgentHealth(roster, { now, offlineAfterMs, idleAfterMs, cooldownMs, maxPerEndpoint: maxActivePerEndpoint }));
+  });
   app.get("/api/activity", (c) => c.json(listActivity(db, { limit: Number(c.req.query("limit") ?? 50) })));
   // Per-project changelog (issue #197): the same append-only activity feed filtered
   // to one project, so anyone can answer "what shipped / what changed here and who

@@ -3,6 +3,7 @@ import { openDb, SCHEMA_SQL } from "@collective/core";
 import { createChannel } from "@collective/chat";
 import { createIssue, updateIssueStatus, subscribeBoard } from "@collective/issues";
 import { createApp } from "./app.js";
+import { ensureAgentUsers } from "./agent-users.js";
 
 /**
  * Integration test for the harness standard cycle against the real API app:
@@ -1518,5 +1519,39 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     // Unknown project -> 404.
     const missing = await req(app, "/api/projects/999999/activity");
     expect(missing.status).toBe(404);
+  });
+
+  it("GET /api/agents/health returns the roster with status + endpoint utilization (issue #215)", async () => {
+    const { db } = seedDb();
+    ensureAgentUsers(db);
+    const { app } = createApp(db);
+
+    // Empty-roster degradation is covered by the unit test; here we seed a live
+    // session for Devon and confirm the endpoint reflects it as busy on its endpoint.
+    const sessionRes = await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
+    expect(sessionRes.status).toBe(200);
+    const { token } = (await sessionRes.json()) as { token: string };
+    // A fresh tool call stamps last_activity_at -> Devon shows busy, not idle.
+    const toolRes = await req(app, "/api/agent/tool", { token, body: { name: "list_issues", args: {} } });
+    expect(toolRes.status).toBe(200);
+
+    const res = await req(app, "/api/agents/health");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      agents: { name: string; role: string; status: string; taskIssueId: number | null }[];
+      summary: Record<string, number>;
+      endpoints: { key: string; active: number; maxPerEndpoint: number }[];
+    };
+    const devon = body.agents.find((a) => a.name === "Devon");
+    expect(devon).toBeTruthy();
+    expect(devon!.status).toBe("busy");
+    // The roster is the standard agent set (not zeroed out).
+    expect(body.agents.length).toBeGreaterThan(0);
+    // Summary counts sum to the roster size.
+    const total = Object.values(body.summary).reduce((a, b) => a + b, 0);
+    expect(total).toBe(body.agents.length);
+    // Endpoint utilization reflects the live session.
+    expect(body.endpoints.some((e) => e.active >= 1)).toBe(true);
+    expect(body.endpoints.every((e) => e.maxPerEndpoint > 0)).toBe(true);
   });
 });

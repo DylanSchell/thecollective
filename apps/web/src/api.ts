@@ -5,6 +5,22 @@ export interface BoardDto {
   columns: { status: string; title: string; issues: IssueDto[] }[];
 }
 
+// Live agent-roster health (issue #215): per-agent status + endpoint concurrency.
+export type AgentHealthStatus = "busy" | "idle" | "offline" | "cooldown";
+export interface AgentHealthEntry {
+  id: number; name: string; email: string | null; role: string;
+  endpoint: string | null; activeLastSeen: number | null; activeEndpoint: string | null;
+  lastActivityAt: number | null; lastEndedAt: number | null; taskIssueId: number | null;
+  status: AgentHealthStatus; endpointActive: number;
+}
+export interface AgentHealthDto {
+  agents: AgentHealthEntry[];
+  summary: Record<AgentHealthStatus, number>;
+  endpoints: { key: string; active: number; maxPerEndpoint: number; utilization: number }[];
+  maxPerEndpoint: number;
+  generatedAt: number;
+}
+
 export interface BoardQuery { priority?: string; assigneeId?: number; label?: string; }
 export type IssuePatch = Partial<Pick<IssueDto, "status" | "priority" | "assignee_id">> & { labels?: string[]; dueDate?: number | null; assigneeId?: number };
 
@@ -116,6 +132,8 @@ export const api = {
   restoreIssue: (id: number): Promise<{ restored: boolean; id: number }> =>
     fetch(`${BASE}/issues/${id}/restore`, { method: "POST" }).then((r) => j<{ restored: boolean; id: number }>(r)),
   agents: (): Promise<{ id: number; name: string; email: string | null; role: string; kind: string }[]> => fetch(`${BASE}/agents`).then((r) => j(r)),
+  // Live agent-roster health (issue #215): polled on the board live-refresh cadence.
+  agentsHealth: (): Promise<AgentHealthDto> => fetch(`${BASE}/agents/health`).then((r) => j<AgentHealthDto>(r)),
   // Activity feed (issue #197): global feed + per-project changelog, both read-only.
   activity: (limit = 50): Promise<ActivityDto[]> =>
     fetch(`${BASE}/activity?limit=${limit}`).then((r) => j<ActivityDto[]>(r)),
