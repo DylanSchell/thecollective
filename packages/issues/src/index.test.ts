@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test";
 import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
-import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues, routeMergedIssue, canEditStatus, developerForRank, enforceRankAssignment, enforceSeniorFallback, isSeniorFallbackHold, assignIssue, deleteIssue } from "./index.js";
+import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues, routeMergedIssue, canEditStatus, developerForRank, enforceRankAssignment, enforceSeniorFallback, isSeniorFallbackHold, assignIssue, deleteIssue, restoreIssue } from "./index.js";
 
 function seed(): Db {
   const db = openDb(":memory:");
@@ -356,30 +356,59 @@ describe("issues", () => {
     expect(canEditStatus(db, i.id, "done")).toBe(true);
   });
 
-  it("deleteIssue removes a todo issue and cleans up derived rows", () => {
+  it("deleteIssue soft-deletes an unguarded issue from any lane and cleans up derived rows", () => {
     const db = seed();
     db.run("INSERT INTO unassigned_tracker (issue_id, cycles, first_seen_at, last_seen_at) VALUES (?,?,?,?)", 999, 1, 1, 1);
     const i = createIssue(db, { title: "duplicate", priority: "medium" });
-    db.run("UPDATE issues SET release_id = 7, pr_number = 42, pr_repo = 'dylan/thecollective' WHERE id = ?", i.id);
     const res = deleteIssue(db, i.id);
     expect(res).toEqual({ ok: true, id: i.id, title: "duplicate" });
-    expect(getIssue(db, i.id)).toBeUndefined();
-    expect(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM issues WHERE id = ?", i.id)?.n).toBe(0);
+    expect(getIssue(db, i.id)).toBeUndefined(); // hidden from reads
+    const row = db.get<{ deleted_at: number | null }>("SELECT deleted_at FROM issues WHERE id = ?", i.id);
+    expect(row?.deleted_at).not.toBeNull(); // soft delete keeps the row
+    expect(listIssues(db, {})).not.toContainEqual(expect.objectContaining({ id: i.id }));
   });
 
-  it("deleteIssue refuses a non-todo issue by default and accepts it with force", () => {
+  it("deleteIssue refuses an issue with an open PR, an active claim, or a non-done release; force bypasses", () => {
     const db = seed();
-    const i = createIssue(db, { title: "started work" });
-    updateIssue(db, i.id, { status: "in_progress" });
-    expect(deleteIssue(db, i.id)).toEqual({ ok: false, code: "not_deletable", status: "in_progress" });
-    expect(getIssue(db, i.id)).toBeDefined(); // untouched
-    const forced = deleteIssue(db, i.id, { force: true });
-    expect(forced).toEqual({ ok: true, id: i.id, title: "started work" });
-    expect(getIssue(db, i.id)).toBeUndefined();
+    // AC2 — open PR (pr_number set, issue not merged).
+    const pr = createIssue(db, { title: "open pr" });
+    db.run("UPDATE issues SET pr_number = 42, pr_repo = 'dylan/thecollective' WHERE id = ?", pr.id);
+    expect(deleteIssue(db, pr.id)).toEqual({ ok: false, code: "open_pr", prNumber: 42 });
+    // AC2 — actively claimed in_progress work.
+    const claim = createIssue(db, { title: "claimed" });
+    db.run("UPDATE issues SET status='in_progress', claimed_by='devon@thecollective.com' WHERE id = ?", claim.id);
+    expect(deleteIssue(db, claim.id)).toEqual({ ok: false, code: "in_progress", claimedBy: "devon@thecollective.com" });
+    // AC3 — tied to a not-yet-done release.
+    const rel = createIssue(db, { title: "in release" });
+    db.run("INSERT INTO releases (project_id, name, description, status, created_at) VALUES (NULL, 'r', '', 'draft', ?)", Date.now());
+    const relId = db.get<{ id: number }>("SELECT id FROM releases ORDER BY id DESC LIMIT 1")!.id;
+    db.run("UPDATE issues SET release_id = ? WHERE id = ?", relId, rel.id);
+    expect(deleteIssue(db, rel.id)).toEqual({ ok: false, code: "in_release", releaseId: relId, releaseStatus: "draft" });
+    // A merged (done) issue with a pr_number is NOT treated as having an open PR.
+    const merged = createIssue(db, { title: "merged" });
+    db.run("UPDATE issues SET status='done', pr_number=7 WHERE id = ?", merged.id);
+    expect(deleteIssue(db, merged.id)).toEqual({ ok: true, id: merged.id, title: "merged" });
+    // force bypasses the guards for authorized operator cleanup.
+    const forced = deleteIssue(db, pr.id, { force: true });
+    expect(forced).toEqual({ ok: true, id: pr.id, title: "open pr" });
+    expect(getIssue(db, pr.id)).toBeUndefined();
   });
 
-  it("deleteIssue returns not_found for a missing issue", () => {
+  it("deleteIssue returns not_found for a missing or already-deleted issue", () => {
     const db = seed();
     expect(deleteIssue(db, 999)).toEqual({ ok: false, code: "not_found" });
+    const i = createIssue(db, { title: "dup" });
+    deleteIssue(db, i.id);
+    expect(deleteIssue(db, i.id)).toEqual({ ok: false, code: "not_found" }); // already deleted
+  });
+
+  it("restoreIssue brings a soft-deleted issue back onto the board", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "oops" });
+    deleteIssue(db, i.id);
+    expect(getIssue(db, i.id)).toBeUndefined();
+    const restored = restoreIssue(db, i.id);
+    expect(restored?.id).toBe(i.id);
+    expect(getIssue(db, i.id)?.title).toBe("oops");
   });
 });

@@ -11,6 +11,7 @@ interface IssueRow {
   release_id: number | null;
   spec: string | null; spec_rank: string | null;
   created_at: number; updated_at: number;
+  deleted_at: number | null;
 }
 
 function rowToIssue(row: IssueRow): Issue {
@@ -27,6 +28,7 @@ function rowToIssue(row: IssueRow): Issue {
     pr_number: row.pr_number ?? null,
     pr_repo: row.pr_repo ?? null,
     created_at: row.created_at, updated_at: row.updated_at,
+    deleted_at: row.deleted_at ?? null,
   };
 }
 
@@ -39,16 +41,23 @@ function safeParseLabels(raw: string): string[] {
   }
 }
 
-function getIssueRow(db: Db, id: number): IssueRow | undefined {
-  return db.get<IssueRow>("SELECT * FROM issues WHERE id = ?", id);
+function getIssueRow(db: Db, id: number, opts: { includeDeleted?: boolean } = {}): IssueRow | undefined {
+  // Soft-delete (issue #202): hidden from reads by default; includeDeleted lets
+  // restore/admin surfaces reach the row regardless of its deleted_at marker.
+  return db.get<IssueRow>(
+    "SELECT * FROM issues WHERE id = ?" + (opts.includeDeleted ? "" : " AND deleted_at IS NULL"),
+    id,
+  );
 }
 
 export function listIssues(
   db: Db,
-  opts?: { projectId?: number; assigneeId?: number; status?: string; priority?: string; label?: string; excludeDone?: boolean },
+  opts?: { projectId?: number; assigneeId?: number; status?: string; priority?: string; label?: string; excludeDone?: boolean; includeDeleted?: boolean },
 ): Issue[] {
   const where: string[] = [];
   const params: unknown[] = [];
+  // Soft-delete (issue #202): deleted issues are hidden from listings by default.
+  if (!opts?.includeDeleted) where.push("deleted_at IS NULL");
   if (opts?.projectId != null) { where.push("project_id = ?"); params.push(opts.projectId); }
   if (opts?.assigneeId != null) { where.push("assignee_id = ?"); params.push(opts.assigneeId); }
   if (opts?.status != null) { where.push("status = ?"); params.push(opts.status); }
@@ -69,33 +78,63 @@ export function getIssue(db: Db, id: number): Issue | undefined {
 }
 
 /**
- * Result of deleteIssue. The safe default restricts deletion to the todo lane
- * (issue #96: remove duplicates / no-longer-needed items); anything already
- * started / shipped is refused unless the capability holder passes force.
+ * Result of deleteIssue (issue #202 — delete issues across the board).
+ * The default is **guarded**, not lane-scoped: deletion is refused while the
+ * issue is actively worked (in_progress + claimed), has an open pull request,
+ * or is tied to a not-yet-done release. `force` (authorized operators) bypasses
+ * every guard for exceptional cleanup. Deletion is a soft delete so the row can
+ * be restored and the activity feed / release history still resolve the id.
  */
 export type DeleteIssueResult =
   | { ok: true; id: number; title: string }
   | { ok: false; code: "not_found" }
-  | { ok: false; code: "not_deletable"; status: string };
+  | { ok: false; code: "open_pr"; prNumber: number | null }
+  | { ok: false; code: "in_progress"; claimedBy: string | null }
+  | { ok: false; code: "in_release"; releaseId: number | null; releaseStatus: string | null };
 
 /**
- * Delete a board issue. By default only issues still in the **todo** lane can
- * be deleted (duplicates / no-longer-needed items); deleting in_progress /
- * review / deploy / done work is refused with `not_deletable` unless `force`
- * is passed by an authorized caller. The row (and its release/PR linkage,
- * which live on the issue row) is removed atomically, and any unassigned-
- * tracker row is cleaned up so no dangling references remain. The git PR
- * itself is never touched — this is a board-issue deletion only.
+ * Delete a board issue (soft delete). Works from **any** board column, but is
+ * refused while the issue is protected:
+ *  - AC2 — actively worked: `in_progress` with a claimed worker.
+ *  - AC2 — has an open pull request: `pr_number` set and the issue not yet
+ *    merged (a merged issue sits in the deploy/done lane, so those are treated
+ *    as having no open PR).
+ *  - AC3 — tied to a release that is not fully done (draft/ready/deploying).
+ *
+ * On success the row is soft-deleted (deleted_at set) and its release / PR /
+ * claim references are cleared in the same transaction so no dangling refs
+ * remain; the unassigned-tracker row is cleaned up too. The git PR itself is
+ * never touched — this is a board-issue deletion only. `force` bypasses the
+ * guards for authorized operator cleanup.
  */
 export function deleteIssue(db: Db, id: number, opts: { force?: boolean } = {}): DeleteIssueResult {
   const issue = getIssue(db, id);
   if (!issue) return { ok: false, code: "not_found" };
-  if (issue.status !== "todo" && !opts.force) {
-    return { ok: false, code: "not_deletable", status: issue.status };
+  if (!opts.force) {
+    // AC2 — active work: in_progress with a live claim is not deletable.
+    if (issue.status === "in_progress" && issue.claimed_by != null) {
+      return { ok: false, code: "in_progress", claimedBy: issue.claimed_by };
+    }
+    // AC2 — an associated PR is open until the issue is merged (deploy/done).
+    if (issue.pr_number != null && issue.status !== "deploy" && issue.status !== "done") {
+      return { ok: false, code: "open_pr", prNumber: issue.pr_number };
+    }
+    // AC3 — a not-yet-done release still owns this issue.
+    if (issue.release_id != null) {
+      const rel = db.get<{ status: string }>("SELECT status FROM releases WHERE id = ?", issue.release_id);
+      if (rel && rel.status !== "deployed" && rel.status !== "rolled_back") {
+        return { ok: false, code: "in_release", releaseId: issue.release_id, releaseStatus: rel.status };
+      }
+    }
   }
+  const now = Date.now();
   db.run("BEGIN");
   try {
-    db.run("DELETE FROM issues WHERE id = ?", id);
+    // Soft delete + clear release/PR/claim references atomically (AC6).
+    db.run(
+      "UPDATE issues SET deleted_at = ?, release_id = NULL, pr_number = NULL, pr_repo = NULL, claimed_by = NULL, updated_at = ? WHERE id = ?",
+      now, now, id,
+    );
     // Clean up any derived rows referencing the issue so no dangling refs remain.
     db.run("DELETE FROM unassigned_tracker WHERE issue_id = ?", id);
     db.run("COMMIT");
@@ -103,8 +142,23 @@ export function deleteIssue(db: Db, id: number, opts: { force?: boolean } = {}):
     db.run("ROLLBACK");
     throw e;
   }
-  emitBoard({ type: "board.changed", reason: "issue.deleted", issueId: issue.id, projectId: issue.project_id ?? undefined, timestamp: Date.now() });
+  emitBoard({ type: "board.changed", reason: "issue.deleted", issueId: issue.id, projectId: issue.project_id ?? undefined, timestamp: now });
   return { ok: true, id: issue.id, title: issue.title };
+}
+
+/**
+ * Restore a soft-deleted issue (issue #202 — operators can undo a mistaken
+ * delete). Clears the deleted_at marker so the issue reappears in board/reads;
+ * release/PR references were cleared on delete and are NOT restored. Returns
+ * the restored issue, or undefined if the id is unknown.
+ */
+export function restoreIssue(db: Db, id: number): Issue | undefined {
+  db.run("UPDATE issues SET deleted_at = NULL, updated_at = ? WHERE id = ?", Date.now(), id);
+  const issue = getIssueRow(db, id) ? getIssue(db, id) : undefined;
+  if (issue) {
+    emitBoard({ type: "board.changed", reason: "issue.updated", issueId: id, projectId: issue.project_id ?? undefined, timestamp: Date.now() });
+  }
+  return issue;
 }
 
 export function createIssue(

@@ -57,7 +57,8 @@ export const SCHEMA_SQL = [
     reviewed_sha TEXT,
     ci_error TEXT,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
   )`,
   `CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -181,6 +182,7 @@ export const MIGRATION_SQL = [
   `ALTER TABLE issues ADD COLUMN spec_rank TEXT`,
   `ALTER TABLE issues ADD COLUMN reviewed_sha TEXT`,
   `ALTER TABLE issues ADD COLUMN ci_error TEXT`,
+  `ALTER TABLE issues ADD COLUMN deleted_at INTEGER`,
   `ALTER TABLE agent_config ADD COLUMN api_key TEXT`,
   `CREATE TABLE IF NOT EXISTS issues_mirror (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

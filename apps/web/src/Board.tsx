@@ -347,17 +347,11 @@ export function Board() {
     setFilters((f) => ({ ...f, label: f.label === label ? undefined : label }));
   };
 
-  // Issue #96: delete a board item (remove a duplicate / no-longer-needed todo
-  // item). Only shown on todo-lane cards (the deletable scope). Confirms before
-  // calling the delete API, removes the card in place on success, and reverts
-  // (reloads) with a clear message if the delete fails (e.g. the item moved out
-  // of todo meanwhile).
+  // Issue #202: delete a board item from any lane. Confirms before calling the
+  // delete API, removes the card in place on success, and reverts (reloads)
+  // with the server's clear message if the delete is refused (e.g. the item has
+  // an open PR, is actively claimed, or sits in a not-yet-done release).
   const removeIssue = useCallback((id: number, title: string) => {
-    const issue = board?.columns.flatMap((c) => c.issues).find((i) => i.id === id);
-    if (issue && issue.status !== "todo") {
-      flash("Only todo items can be deleted");
-      return;
-    }
     if (!window.confirm(`Permanently delete "${title}"? This cannot be undone.`)) return;
     setBoard((prev) => (prev
       ? { ...prev, columns: prev.columns.map((c) => ({ ...c, issues: c.issues.filter((i) => i.id !== id) })) }
@@ -532,17 +526,16 @@ export function Board() {
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                         <span style={{ width: 8, height: 8, borderRadius: 8, background: PRIORITY_COLORS[i.priority] ?? "#94a3b8", flexShrink: 0 }} />
                         <span style={{ fontSize: 13, fontWeight: 500 }}>{i.title}</span>
-                        {/* Issue #96: delete affordance — only on todo-lane cards
-                            (the deletable scope), with a confirmation step. */}
-                        {col.status === "todo" && (
-                          <button
+                        {/* Issue #202: delete affordance on every lane's cards,
+                            with a confirmation step; the server enforces the
+                            open-PR / active-claim / release guards. */}
+                        <button
                             title="Delete this item"
                             onClick={(e) => { e.stopPropagation(); removeIssue(i.id, i.title); }}
                             style={{ background: "none", border: "none", cursor: "pointer", color: "var(--border-strong)", fontSize: 14, padding: "0 2px", lineHeight: 1 }}
                           >
                             🗑
                           </button>
-                        )}
                         {live && (() => {
                           const liveSession = sessions.find((s) => s.identity === claimer);
                           const chip = (

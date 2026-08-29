@@ -13,7 +13,7 @@ export type Capability =
   | "issues.create"
   | "issues.update"     // move an issue between board columns
   | "issues.assign"     // assign an issue to a developer
-  | "issues.delete"     // delete a board item (remove duplicate / no-longer-needed todo items)
+  | "issues.delete"     // delete a board issue (issue #202); route enforces AC4: operator/manager, or the assignee (execution roles)
   | "docs.write"
   | "marketing.build"
   | "git.submit"      // submit code changes as a pull request
@@ -31,7 +31,9 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
   // sweep merges any open, formally-approved PR). git.read is its only git
   // surface (list_prs / get_pr_status for coordination visibility).
   manager:        ["ideas.seed", "projects.create", "projects.update", "projects.assign", "projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "issues.delete", "config.manage", "git.read"],
-  architect:      ["ideas.flesh", "projects.update", "projects.list", "chat.read", "chat.post", "docs.write", "issues.create", "issues.update", "issues.assign", "issues.delete", "git.read", "git.review"],
+  // Architect never deletes board items (issue #202 AC4) — it specs/reviews, it
+  // does not own data-lifecycle removal.
+  architect:      ["ideas.flesh", "projects.update", "projects.list", "chat.read", "chat.post", "docs.write", "issues.create", "issues.update", "issues.assign", "git.read", "git.review"],
   developer:      ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "git.read", "git.submit"],
   // Intern-level execution role on the secondary LLM endpoint. Same shape as a
   // developer (it must push PRs to go through review), but no ideas.seed / deploy
