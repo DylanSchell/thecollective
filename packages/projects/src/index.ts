@@ -348,8 +348,11 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
         kind: "issue", id: i.id, title: i.title, hint: "Junior task (assigned): implement exactly this issue, keep it small, open a PR for the architect.",
       }));
     case "documentation":
-      return projects.map((p): WorkItem => ({
-        kind: "project", id: p.id, title: p.name, hint: "Write documentation for end users, developers, and agents.",
+      // Doc work is issue-based (like developer), scoped to documentation-labeled
+      // items in todo/in_progress — mirrors the dispatch path so the dashboard's
+      // pending-work count matches what the dispatcher will actually launch.
+      return [...listIssues(db, { status: "todo", label: "documentation" }), ...listIssues(db, { status: "in_progress", label: "documentation" })].map((i): WorkItem => ({
+        kind: "issue", id: i.id, title: i.title, hint: "Documentation task: write the docs for this issue and open a PR for the architect to review.",
       }));
     case "marketing":
       return projects.filter((p) => p.status !== "idea").map((p): WorkItem => ({

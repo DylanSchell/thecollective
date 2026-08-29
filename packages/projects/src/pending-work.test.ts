@@ -124,9 +124,14 @@ describe("getPendingWork role-matched queue", () => {
     // is the open issue queue (workspace-scoping already prefers assigned work)
     expect(w.map((i) => i.title).sort()).toEqual(["issue-inprog", "issue-todo", "junior-task"]);
   });
-  it("documentation sees every project", () => {
+  it("documentation sees documentation-labeled open issues (issue-based, not per-project)", () => {
+    // Doc work is issue-based and scoped to the 'documentation' label, mirroring
+    // the developer queue. A doc-labeled todo is in the doc queue; a feature
+    // todo (no label) is not, and a done doc item is excluded.
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, labels, created_at, updated_at) VALUES (1,'doc-task','','todo','medium','[\"documentation\"]',1,1)");
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, labels, created_at, updated_at) VALUES (1,'doc-done','','done','medium','[\"documentation\"]',1,1)");
     const w = getPendingWork(db, "documentation");
-    expect(w.map((i) => i.title).sort()).toEqual(["proj-built", "proj-idea"]);
+    expect(w.map((i) => i.title)).toEqual(["doc-task"]);
   });
   it("marketing sees only non-idea projects", () => {
     const w = getPendingWork(db, "marketing");

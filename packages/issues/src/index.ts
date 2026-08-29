@@ -312,24 +312,48 @@ export function developerForRank(db: Db, rank: "junior" | "senior"): number | nu
 }
 
 /**
+ * Deterministic spec-rank → documentation agent mapping (mirrors developerForRank):
+ * doc work is classified junior/senior, but DocBot is classified SENIOR and is the
+ * sole doc agent, so it picks up BOTH junior and senior doc work. Returns the
+ * least-loaded documentation-role agent, or null when none exists.
+ */
+export function documentationForRank(db: Db, _rank: "junior" | "senior"): number | null {
+  // DocBot is senior and the only documentation persona — it takes every rank.
+  // Least-loaded pick keeps the resolver future-proof if more doc agents appear.
+  return db.get<{ id: number }>(
+    "SELECT u.id FROM users u WHERE u.role = 'documentation' AND u.kind = 'agent' " +
+      "ORDER BY (SELECT COUNT(*) FROM issues i WHERE i.assignee_id = u.id AND i.status IN ('todo','in_progress')) ASC, u.id ASC LIMIT 1",
+  )?.id ?? null;
+}
+
+/** True when the issue carries the documentation label (doc work, not feature work). */
+export function isDocumentationWork(db: Db, id: number): boolean {
+  const issue = db.get<{ labels: string }>("SELECT labels FROM issues WHERE id = ?", id);
+  return issue != null && safeParseLabels(issue.labels).includes("documentation");
+}
+
+/**
  * Enforce the deterministic assignment invariant: a TODO issue with a spec rank
- * must be assigned to the developer its rank maps to (junior → junior agent,
- * senior → senior developer). Returns the assignee id after enforcement (possibly
- * newly assigned), or null when the issue has no rank / no matching agent exists.
- * Only TODO is touched: in_progress/review keep their assignee by design
- * (rework items, junior→senior escalations, and continuation runs must not be
- * bounced back to the rank's default developer mid-flight).
+ * must be assigned to the agent its rank maps to (junior → junior agent,
+ * senior → senior developer). Documentation work (labeled 'documentation')
+ * routes to the doc agent instead — DocBot is senior and takes both ranks.
+ * Returns the assignee id after enforcement (possibly newly assigned), or null
+ * when the issue has no rank / no matching agent exists. Only TODO is touched:
+ * in_progress/review keep their assignee by design (rework items, junior→senior
+ * escalations, and continuation runs must not be bounced back to the rank's
+ * default developer mid-flight).
  */
 export function enforceRankAssignment(db: Db, id: number): number | null {
-  const issue = db.get<{ id: number; assignee_id: number | null; spec_rank: string | null; status: string }>(
-    "SELECT id, assignee_id, spec_rank, status FROM issues WHERE id = ?", id,
+  const issue = db.get<{ id: number; assignee_id: number | null; spec_rank: string | null; status: string; labels: string }>(
+    "SELECT id, assignee_id, spec_rank, status, labels FROM issues WHERE id = ?", id,
   );
   if (!issue || (issue.spec_rank !== "junior" && issue.spec_rank !== "senior")) return null;
   if (issue.status !== "todo") return issue.assignee_id;
-  const dev = developerForRank(db, issue.spec_rank);
-  if (dev == null) return issue.assignee_id;
-  if (issue.assignee_id !== dev) assignIssue(db, id, dev);
-  return dev;
+  const isDoc = issue.labels != null && safeParseLabels(issue.labels).includes("documentation");
+  const target = isDoc ? documentationForRank(db, issue.spec_rank) : developerForRank(db, issue.spec_rank);
+  if (target == null) return issue.assignee_id;
+  if (issue.assignee_id !== target) assignIssue(db, id, target);
+  return target;
 }
 
 /**
@@ -339,12 +363,15 @@ export function enforceRankAssignment(db: Db, id: number): number | null {
  * fallback is not stolen back on the next poll; the pure enforceRankAssignment
  * itself always routes by rank (a spec write re-classifies immediately). The
  * hold expires as soon as the senior gains its own (non-junior) work.
+ * Documentation work routes to the doc agent (senior DocBot), never to a
+ * developer, so it is never a senior-fallback hold either.
  */
 export function isSeniorFallbackHold(db: Db, id: number): boolean {
-  const issue = db.get<{ assignee_id: number | null; spec_rank: string | null }>(
-    "SELECT assignee_id, spec_rank FROM issues WHERE id = ?", id,
+  const issue = db.get<{ assignee_id: number | null; spec_rank: string | null; labels: string }>(
+    "SELECT assignee_id, spec_rank, labels FROM issues WHERE id = ?", id,
   );
   if (!issue || issue.spec_rank !== "junior" || issue.assignee_id == null) return false;
+  if (issue.labels != null && safeParseLabels(issue.labels).includes("documentation")) return false;
   const holder = db.get<{ role: string }>("SELECT role FROM users WHERE id = ?", issue.assignee_id);
   if (holder?.role !== "developer") return false;
   const nonJuniorOpen =

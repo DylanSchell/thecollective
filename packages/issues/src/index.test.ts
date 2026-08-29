@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test";
 import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
-import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues, routeMergedIssue, canEditStatus, developerForRank, enforceRankAssignment, enforceSeniorFallback, isSeniorFallbackHold, assignIssue, deleteIssue, restoreIssue } from "./index.js";
+import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues, routeMergedIssue, canEditStatus, developerForRank, documentationForRank, enforceRankAssignment, enforceSeniorFallback, isSeniorFallbackHold, assignIssue, deleteIssue, restoreIssue } from "./index.js";
 
 function seed(): Db {
   const db = openDb(":memory:");
@@ -47,6 +47,37 @@ describe("issues", () => {
     const i2 = createIssue(db, { title: "ranked 2" });
     updateIssue(db, i2.id, { spec: "do it too", specRank: "junior" });
     expect(getIssue(db, i2.id)?.assignee_id).toBe(pb); // pebble is now least-loaded
+  });
+
+  it("documentationForRank returns the doc agent for both ranks (DocBot is senior and the only doc persona)", () => {
+    const db = seed();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('DocBot','docbot@thecollective.com','documentation','agent',1)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@thecollective.com','developer','agent',2)");
+    const doc = db.get<{ id: number }>("SELECT id FROM users WHERE email='docbot@thecollective.com'")!.id;
+    // DocBot is the only documentation agent; both junior and senior doc work route to it.
+    expect(documentationForRank(db, "junior")).toBe(doc);
+    expect(documentationForRank(db, "senior")).toBe(doc);
+  });
+
+  it("enforceRankAssignment routes a documentation-labeled ranked todo to DocBot (senior takes junior+senior), not a developer", () => {
+    const db = seed();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('DocBot','docbot@thecollective.com','documentation','agent',1)");
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@thecollective.com','developer','agent',2)");
+    const doc = db.get<{ id: number }>("SELECT id FROM users WHERE email='docbot@thecollective.com'")!.id;
+    const dv = db.get<{ id: number }>("SELECT id FROM users WHERE email='devon@thecollective.com'")!.id;
+    // Junior doc work -> DocBot (senior doc agent), not the junior/developer role.
+    const d1 = createIssue(db, { title: "doc junior", labels: ["documentation"] });
+    const r1 = updateIssue(db, d1.id, { spec: "j", specRank: "junior" });
+    expect(r1?.assignee_id).toBe(doc);
+    // Senior doc work -> DocBot too.
+    const d2 = createIssue(db, { title: "doc senior", labels: ["documentation"] });
+    const r2 = updateIssue(db, d2.id, { spec: "s", specRank: "senior" });
+    expect(r2?.assignee_id).toBe(doc);
+    // A NON-doc (feature) junior issue still routes to the junior/developer path —
+    // devon is a senior here, so a senior feature issue goes to the developer role.
+    const f1 = createIssue(db, { title: "feature senior", labels: ["ui"] });
+    const r3 = updateIssue(db, f1.id, { spec: "f", specRank: "senior" });
+    expect(r3?.assignee_id).toBe(dv);
   });
 
   it("senior fallback: an idle senior picks up the oldest eligible junior todo", () => {
