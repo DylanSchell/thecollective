@@ -9,6 +9,8 @@ describe("keymap bindings", () => {
     const ids = BINDINGS.map((b) => b.id);
     expect(ids).toContain("move-next");      // j
     expect(ids).toContain("move-prev");      // k
+    expect(ids).toContain("lane-prev");      // h
+    expect(ids).toContain("lane-next");      // l
     expect(ids).toContain("lane-jump");      // g + [lane]
     expect(ids).toContain("focus-search");   // /
     expect(ids).toContain("new-issue");      // n

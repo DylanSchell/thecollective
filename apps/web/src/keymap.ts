@@ -33,6 +33,8 @@ export const LANE_JUMP_KEYS: Record<string, LaneKey> = {
 export const BINDINGS: Binding[] = [
   { id: "move-next", keys: "j", label: "Next issue", description: "Move the selection down to the next issue on the board." },
   { id: "move-prev", keys: "k", label: "Previous issue", description: "Move the selection up to the previous issue on the board." },
+  { id: "lane-prev", keys: "h", label: "Previous lane", description: "Move the selection to the previous lane's first issue." },
+  { id: "lane-next", keys: "l", label: "Next lane", description: "Move the selection to the next lane's first issue." },
   { id: "lane-jump", keys: "g", label: "Jump to a lane", description: "Press g then a lane key (t/i/r/d/o) to jump the selection to that lane." },
   { id: "focus-search", keys: "/", label: "Focus search", description: "Focus the board search box." },
   { id: "new-issue", keys: "n", label: "New issue", description: "Open the new-issue form." },

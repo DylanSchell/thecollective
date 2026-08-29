@@ -248,14 +248,20 @@ export function Board() {
   // selection; g+[lane] jumps the selection to a lane.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target)) return;
-
+      // Esc always works — even while typing in a field — to close the topmost
+      // overlay (help, new-issue, detail) and return focus to the board, or to
+      // clear the selection when nothing is open.
       if (e.key === "Escape") {
         if (showHelp) { setShowHelp(false); return; }
         if (createOpen) { setCreateOpen(false); return; }
         if (detailIssue) { setDetailIssue(null); return; }
+        setSelectedId(null);
         return;
       }
+      // Every other shortcut is disabled while typing in an editable field, so
+      // j/k/n// etc. never collide with normal editing (issue #243).
+      if (isTypingTarget(e.target)) return;
+
       if (e.key === "?") { e.preventDefault(); setShowHelp(true); return; }
 
       // g + [lane] chord: the first g arms it, the next lane key jumps.
@@ -299,6 +305,26 @@ export function Board() {
         const cur = visibleIssues.findIndex((i) => i.id === selectedId);
         const next = cur === -1 ? visibleIssues.length - 1 : Math.max(0, cur - 1);
         setSelectedId(visibleIssues[next].id);
+        return;
+      }
+      // h/l move between lanes (wrapping at the ends), selecting the target
+      // lane's first issue. Only considers lanes present in the visible board.
+      if (e.key === "h" || e.key === "l") {
+        e.preventDefault();
+        const visibleLanes = [...new Set(visibleIssues.map((i) => i._lane))];
+        if (visibleLanes.length === 0) return;
+        const curIdx = visibleIssues.findIndex((i) => i.id === selectedId);
+        const curLane = curIdx !== -1 ? visibleIssues[curIdx]._lane : null;
+        let targetLane: LaneKey;
+        if (curLane == null || !visibleLanes.includes(curLane)) {
+          targetLane = visibleLanes[0];
+        } else {
+          const i = visibleLanes.indexOf(curLane);
+          const delta = e.key === "l" ? 1 : -1;
+          targetLane = visibleLanes[(i + delta + visibleLanes.length) % visibleLanes.length];
+        }
+        const target = visibleIssues.find((it) => it._lane === targetLane);
+        if (target) setSelectedId(target.id);
         return;
       }
     };
