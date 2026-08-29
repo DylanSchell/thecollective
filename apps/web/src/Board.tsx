@@ -118,14 +118,6 @@ export function Board() {
   // APPLY labels. The detail popup edits them via the PATCH issues/:id route
   // (labels are persisted server-side as a string[]).
   const [labelDraft, setLabelDraft] = useState<string>("");
-  // Issue #165: seeding a new idea was only possible from the chat/dashboard
-  // sidebar. The board is the most-used screen, so it now has its own "Seed an
-  // idea" button (top-right of the header) that opens a small modal mirroring
-  // the chat-sidebar form (title + description, POSTed via /ideas).
-  const [ideaOpen, setIdeaOpen] = useState(false);
-  const [ideaTitle, setIdeaTitle] = useState("");
-  const [ideaDesc, setIdeaDesc] = useState("");
-  const [ideaSubmitting, setIdeaSubmitting] = useState(false);
 
   const load = useCallback((q: BoardQuery) => {
     api.board(q).then(setBoard).catch(console.error);
@@ -218,30 +210,6 @@ export function Board() {
     || hiddenStatuses.size > 0;
 
   const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(null), 4000); };
-
-  // Issue #165: seed a new idea from the board (the most-used screen). The
-  // modal posts to /ideas and flashes a confirmation on success.
-  const submitIdea = useCallback(() => {
-    const title = ideaTitle.trim();
-    if (!title || ideaSubmitting) return;
-    setIdeaSubmitting(true);
-    api.createIdea({ title, description: ideaDesc.trim() })
-      .then(() => {
-        setIdeaOpen(false);
-        setIdeaTitle("");
-        setIdeaDesc("");
-        flash("Idea seeded");
-      })
-      .catch((e) => flash("Failed to seed idea: " + ((e as Error).message ?? e)))
-      .finally(() => setIdeaSubmitting(false));
-  }, [ideaTitle, ideaDesc, ideaSubmitting, flash]);
-
-  const closeIdea = useCallback(() => {
-    if (ideaSubmitting) return;
-    setIdeaOpen(false);
-    setIdeaTitle("");
-    setIdeaDesc("");
-  }, [ideaSubmitting]);
 
   // Issue #102: persist an item's labels through the PATCH issues/:id route.
   // Optimistically updates the open detail popup, and reverts with a notice if
@@ -389,13 +357,6 @@ export function Board() {
             Live
           </span>
         </h2>
-        {/* Issue #165: the board is the most-used screen, so seed-an-idea lives
-            here too — one click opens the same title/description form. */}
-        <button
-          onClick={() => setIdeaOpen(true)}
-          title="Seed a new idea"
-          style={{ background: "var(--accent, #4f46e5)", color: "#fff", border: "1px solid var(--accent, #4f46e5)", borderRadius: 6, padding: "6px 14px", fontWeight: 600, fontSize: 13, cursor: "pointer" }}
-        >+ Seed an idea</button>
       </div>
 
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
@@ -604,58 +565,6 @@ export function Board() {
         })}
       </div>
       {!board && <p style={{ color: "var(--text-muted)" }}>Loading board…</p>}
-
-      {/* Seed-an-idea popup (issue #165): a compact form on the board screen so
-          a new idea can be seeded without leaving the most-used view. POSTs to
-          /ideas, mirrors the chat-sidebar form. */}
-      {ideaOpen && (
-        <div
-          onClick={closeIdea}
-          style={{
-            position: "fixed", inset: 0, background: "rgba(0,0,0,0.4)",
-            display: "flex", alignItems: "center", justifyContent: "center",
-            zIndex: 1000,
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: "var(--bg-elevated)", borderRadius: 12, padding: 24, maxWidth: 480,
-              width: "90%", boxShadow: "0 8px 32px rgba(0,0,0,.2)",
-            }}
-          >
-            <h3 style={{ margin: 0, fontSize: 17 }}>Seed an idea</h3>
-            <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "4px 0 14px" }}>The manager agent can turn an open idea into a project.</p>
-            <input
-              value={ideaTitle}
-              onChange={(e) => setIdeaTitle(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submitIdea(); } }}
-              placeholder="Idea title"
-              autoFocus
-              style={{ width: "100%", padding: 8, marginBottom: 8, border: "1px solid var(--border-strong)", borderRadius: 6, boxSizing: "border-box" }}
-            />
-            <textarea
-              value={ideaDesc}
-              onChange={(e) => setIdeaDesc(e.target.value)}
-              placeholder="Description"
-              rows={4}
-              style={{ width: "100%", padding: 8, marginBottom: 8, border: "1px solid var(--border-strong)", borderRadius: 6, boxSizing: "border-box", resize: "vertical" }}
-            />
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button
-                onClick={closeIdea}
-                disabled={ideaSubmitting}
-                style={{ padding: "7px 14px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer", fontSize: 13 }}
-              >Cancel</button>
-              <button
-                onClick={submitIdea}
-                disabled={ideaSubmitting || !ideaTitle.trim()}
-                style={{ padding: "7px 14px", borderRadius: 6, border: "1px solid #4f46e5", background: "#4f46e5", color: "#fff", cursor: "pointer", fontSize: 13, fontWeight: 600 }}
-              >{ideaSubmitting ? "Seeding…" : "Submit idea"}</button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Detail view popup */}
       {detailIssue && (
