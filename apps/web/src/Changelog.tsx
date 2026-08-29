@@ -79,7 +79,7 @@ export function Changelog() {
   }, [projectId, projects]);
 
   return (
-    <div style={{ padding: 16 }}>
+    <div style={{ padding: 16, height: "100%", overflowY: "auto", boxSizing: "border-box" }}>
       <div style={box}>
         <h2 style={{ marginTop: 0, fontSize: 17 }}>Activity / Changelog</h2>
         <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--muted, #6b7280)" }}>

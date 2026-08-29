@@ -82,7 +82,7 @@ export function Releases() {
   const statusLabel = (s: string) => (s === "ready" ? "ready ✓" : s);
 
   return (
-    <div style={{ display: "flex", gap: 16, padding: 12 }}>
+    <div style={{ display: "flex", gap: 16, padding: 12, height: "100%", overflowY: "auto", boxSizing: "border-box" }}>
       <div style={{ flex: 1 }}>
         <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12, flexWrap: "wrap" }}>
           <h3 style={{ margin: 0 }}>Releases</h3>
