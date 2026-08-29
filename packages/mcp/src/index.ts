@@ -98,7 +98,7 @@ export const TOOLS: CollectiveTool[] = [
       if (deployable) {
         deployPort = args.deployPort !== undefined ? Number(args.deployPort) : projects.nextFreePort(ctx.db);
       }
-      return text(projects.createProject(ctx.db, { name: String(args.name), description: args.description ? String(args.description) : undefined, ideaId: args.ideaId ? Number(args.ideaId) : undefined, ownerId: ctx.actorId, deployable, deployPort }));
+      return text(projects.createProject(ctx.db, { name: String(args.name), description: args.description ? String(args.description) : undefined, ideaId: args.ideaId ? Number(args.ideaId) : undefined, ownerId: ctx.actorId, deployable, deployPort }, { actorId: ctx.actorId, actorRole: ctx.actorRole, actorEmail: ctx.actorEmail }));
     },
   },
   {
@@ -134,7 +134,7 @@ export const TOOLS: CollectiveTool[] = [
         deployable: args.deployable !== undefined ? Boolean(args.deployable) : undefined,
         deployPort: args.deployPort !== undefined ? Number(args.deployPort) : undefined,
         status: args.status !== undefined ? String(args.status) as any : undefined,
-      });
+      }, { actorId: ctx.actorId, actorRole: ctx.actorRole, actorEmail: ctx.actorEmail });
       return text(out ?? "not found");
     },
   },
@@ -212,7 +212,7 @@ export const TOOLS: CollectiveTool[] = [
         description: args.description ? String(args.description) : undefined,
         priority: args.priority as any,
         assigneeId: ctx.actorId,
-      }));
+      }, { actorId: ctx.actorId, actorRole: ctx.actorRole, actorEmail: ctx.actorEmail }));
     },
   },
   {
@@ -314,7 +314,7 @@ export const TOOLS: CollectiveTool[] = [
           return text({ error: "review requires an open PR back-link — open_pr records it; a manual move to review without a PR cannot be reviewed" });
         }
       }
-      return text(issues.updateIssueStatus(ctx.db, iid, status) ?? "not found");
+      return text(issues.updateIssueStatus(ctx.db, iid, status, { actorId: ctx.actorId, actorRole: ctx.actorRole, actorEmail: ctx.actorEmail }) ?? "not found");
     },
   },
   {
@@ -350,7 +350,7 @@ export const TOOLS: CollectiveTool[] = [
         status,
         priority: args.priority as any,
         assigneeId: args.assigneeId !== undefined ? Number(args.assigneeId) : undefined,
-      });
+      }, { actorId: ctx.actorId, actorRole: ctx.actorRole, actorEmail: ctx.actorEmail });
       return text(out ?? "not found");
     },
   },
@@ -737,7 +737,7 @@ export const TOOLS: CollectiveTool[] = [
         projectId: args.projectId ? Number(args.projectId) : undefined,
         name: String(args.name),
         description: args.description ? String(args.description) : undefined,
-      }));
+      }, { actorId: ctx.actorId, actorRole: ctx.actorRole, actorEmail: ctx.actorEmail }));
     },
   },
   {
@@ -760,7 +760,7 @@ export const TOOLS: CollectiveTool[] = [
         name: args.name !== undefined ? String(args.name) : undefined,
         description: args.description !== undefined ? String(args.description) : undefined,
         status: args.status as any,
-      }) ?? "not found");
+      }, { actorId: ctx.actorId, actorRole: ctx.actorRole, actorEmail: ctx.actorEmail }) ?? "not found");
     },
   },
   {

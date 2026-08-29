@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { Db, Idea, Project, ProjectStatus, Role } from "@collective/core";
+import type { Db, Idea, Project, ProjectStatus, Role, ActivityActor } from "@collective/core";
+import { logActivity, SYSTEM_ACTOR } from "@collective/core";
 import { createIssue, emitBoard, listIssues } from "@collective/issues";
 import { listReleases, releaseIssues, releaseReadiness } from "@collective/releases";
 
@@ -91,6 +92,7 @@ export function getProject(db: Db, id: number): Project | undefined {
 export function createProject(
   db: Db,
   opts: { name: string; description?: string; ownerId?: number; ideaId?: number; gitHost?: string; gitRepo?: string; deployable?: boolean; deployPort?: number; envVars?: Record<string, string> },
+  actor?: ActivityActor,
 ): Project {
   const now = Date.now();
   const { lastInsertRowid } = db.run(
@@ -120,6 +122,11 @@ export function createProject(
   }
   const project = getProject(db, lastInsertRowid)!;
   emitBoard({ type: "board.changed", reason: "project.created", projectId: project.id, timestamp: now });
+  logActivity(db, {
+    ...(actor ?? SYSTEM_ACTOR), action: "project.created",
+    summary: `created project "${project.name}"`,
+    projectId: project.id,
+  });
   return project;
 }
 
@@ -128,7 +135,10 @@ export function updateProject(
   db: Db,
   id: number,
   patch: { name?: string; description?: string; ownerId?: number | null; ideaId?: number | null; gitHost?: string | null; gitRepo?: string | null; deployable?: boolean; deployPort?: number | null; envVars?: Record<string, string>; status?: ProjectStatus },
+  actor?: ActivityActor,
 ): Project | undefined {
+  const prev = getProject(db, id);
+  if (!prev) return undefined;
   const sets: string[] = [];
   const params: unknown[] = [];
   if (patch.name !== undefined) { sets.push("name = ?"); params.push(patch.name); }
@@ -141,17 +151,37 @@ export function updateProject(
   if (patch.deployPort !== undefined) { sets.push("deploy_port = ?"); params.push(patch.deployPort); }
   if (patch.envVars !== undefined) { sets.push("env_vars = ?"); params.push(serializeEnvVars(patch.envVars)); }
   if (patch.status !== undefined) { sets.push("status = ?"); params.push(patch.status); }
-  if (sets.length === 0) return getProject(db, id);
+  if (sets.length === 0) return prev;
   sets.push("updated_at = ?");
   params.push(Date.now(), id);
   db.run("UPDATE projects SET " + sets.join(", ") + " WHERE id = ?", ...params);
-  return getProject(db, id);
+  const project = getProject(db, id)!;
+  // Project stage change (idea -> spec -> in_progress -> shipped): a lifecycle
+  // event for the per-project changelog.
+  if (patch.status !== undefined && patch.status !== prev.status) {
+    logActivity(db, {
+      ...(actor ?? SYSTEM_ACTOR), action: "project.stage_changed",
+      summary: `project "${prev.name}" moved ${prev.status} -> ${patch.status}`,
+      projectId: id,
+    });
+  }
+  return project;
 }
 
-export function updateProjectStatus(db: Db, id: number, status: ProjectStatus): Project | undefined {
+export function updateProjectStatus(db: Db, id: number, status: ProjectStatus, actor?: ActivityActor): Project | undefined {
+  const prev = getProject(db, id);
+  if (!prev) return undefined;
   db.run("UPDATE projects SET status = ?, updated_at = ? WHERE id = ?", status, Date.now(), id);
   const row = db.get<ProjectRow>("SELECT * FROM projects WHERE id = ?", id);
-  return row ? rowToProject(row) : undefined;
+  const project = row ? rowToProject(row) : undefined;
+  if (project && status !== prev.status) {
+    logActivity(db, {
+      ...(actor ?? SYSTEM_ACTOR), action: "project.stage_changed",
+      summary: `project "${prev.name}" moved ${prev.status} -> ${status}`,
+      projectId: id,
+    });
+  }
+  return project;
 }
 
 export function assignProjectOwner(db: Db, id: number, ownerId: number): Project | undefined {
@@ -342,7 +372,15 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
     }
   }
 }
-export function updateProjectGit(db: Db, id: number, gitHost: string, gitRepo: string): Project | undefined {
+export function updateProjectGit(db: Db, id: number, gitHost: string, gitRepo: string, actor?: ActivityActor): Project | undefined {
   db.run("UPDATE projects SET git_host = ?, git_repo = ?, updated_at = ? WHERE id = ?", gitHost, gitRepo, Date.now(), id);
-  return db.get<Project>("SELECT * FROM projects WHERE id = ?", id);
+  const project = db.get<Project>("SELECT * FROM projects WHERE id = ?", id);
+  if (project) {
+    logActivity(db, {
+      ...(actor ?? SYSTEM_ACTOR), action: "project.git_created",
+      summary: `git repo created for project "${project.name}" (${gitRepo})`,
+      projectId: id,
+    });
+  }
+  return project;
 }

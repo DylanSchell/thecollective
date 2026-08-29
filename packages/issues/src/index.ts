@@ -1,4 +1,5 @@
-import type { Db, Issue, IssuePriority, IssueStatus } from "@collective/core";
+import type { Db, Issue, IssuePriority, IssueStatus, ActivityActor } from "@collective/core";
+import { logActivity, SYSTEM_ACTOR } from "@collective/core";
 import { emitBoard } from "./board-events.js";
 
 interface IssueRow {
@@ -164,6 +165,7 @@ export function restoreIssue(db: Db, id: number): Issue | undefined {
 export function createIssue(
   db: Db,
   opts: { projectId?: number; title: string; description?: string; priority?: IssuePriority; assigneeId?: number; labels?: string[]; dueDate?: number; status?: IssueStatus },
+  actor?: ActivityActor,
 ): Issue {
   const now = Date.now();
   // New issues land at the bottom of the target lane (default todo — the manual
@@ -178,6 +180,11 @@ export function createIssue(
   );
   const issue = getIssue(db, lastInsertRowid)!;
   emitBoard({ type: "board.changed", reason: "issue.created", issueId: issue.id, projectId: issue.project_id ?? undefined, timestamp: now });
+  logActivity(db, {
+    ...(actor ?? SYSTEM_ACTOR), action: "issue.created",
+    summary: `created issue #${issue.id} "${issue.title}"`,
+    projectId: issue.project_id, issueId: issue.id,
+  });
   return issue;
 }
 
@@ -197,7 +204,7 @@ export interface IssueUpdate {
 }
 
 /** Generic issue update: only the provided fields are changed. */
-export function updateIssue(db: Db, id: number, patch: IssueUpdate): Issue | undefined {
+export function updateIssue(db: Db, id: number, patch: IssueUpdate, actor?: ActivityActor): Issue | undefined {
   const sets: string[] = [];
   const params: unknown[] = [];
   if (patch.title !== undefined) { sets.push("title = ?"); params.push(patch.title); }
@@ -220,6 +227,24 @@ export function updateIssue(db: Db, id: number, patch: IssueUpdate): Issue | und
   emitBoard({ type: "board.changed", reason: "issue.updated", issueId: id, timestamp: Date.now() });
   params.push(Date.now(), id);
   db.run("UPDATE issues SET " + sets.join(", ") + " WHERE id = ?", ...params);
+  // Activity (derived read projection): record the key state transitions as a
+  // side effect of the real update. A status change is the moved/reviewed/merged
+  // signal; a spec write is the architect's classification. Both are issue- and
+  // project-scoped so they land in the per-project changelog.
+  if (patch.status !== undefined) {
+    logActivity(db, {
+      ...(actor ?? SYSTEM_ACTOR), action: "issue.moved",
+      summary: `moved issue #${id} to ${patch.status}`,
+      issueId: id,
+    });
+  }
+  if (patch.spec !== undefined) {
+    logActivity(db, {
+      ...(actor ?? SYSTEM_ACTOR), action: "issue.spec_written",
+      summary: `spec written for issue #${id}`,
+      issueId: id,
+    });
+  }
   // Deterministic assignment (the manager never assigns): writing a spec rank
   // routes the TODO issue to its rank's developer (junior → junior agent,
   // senior → senior developer) in the same write. Covers every caller — the MCP
@@ -259,8 +284,8 @@ export function reorderIssues(db: Db, status: IssueStatus, orderedIds: number[])
   return n;
 }
 
-export function updateIssueStatus(db: Db, id: number, status: IssueStatus): Issue | undefined {
-  return updateIssue(db, id, { status });
+export function updateIssueStatus(db: Db, id: number, status: IssueStatus, actor?: ActivityActor): Issue | undefined {
+  return updateIssue(db, id, { status }, actor);
 }
 
 export function assignIssue(db: Db, id: number, assigneeId: number): Issue | undefined {

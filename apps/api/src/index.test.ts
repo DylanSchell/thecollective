@@ -1484,4 +1484,39 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/event-stream");
   });
+
+  it("activity feed: global feed + per-project changelog (issue #197)", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    // A project + a project-scoped issue; creating both logs activity entries.
+    const projRes = await req(app, "/api/projects", { body: { name: "Aircade", deployable: false } });
+    const proj = (await projRes.json()) as { id: number; name: string };
+    const issueRes = await req(app, "/api/issues", { body: { title: "New ticket", projectId: proj.id } });
+    const issue = (await issueRes.json()) as { id: number };
+    // A status move logs an issue.moved entry.
+    await req(app, `/api/issues/${issue.id}`, { method: "PATCH", body: { status: "in_progress" } });
+
+    // Global feed has the project.created + issue.created + issue.moved entries.
+    const globalRes = await req(app, "/api/activity?limit=50");
+    expect(globalRes.status).toBe(200);
+    const global = (await globalRes.json()) as { action: string; issue_id: number | null; project_id: number | null }[];
+    expect(global.some((e) => e.action === "project.created")).toBe(true);
+    expect(global.some((e) => e.action === "issue.created" && e.issue_id === issue.id)).toBe(true);
+    expect(global.some((e) => e.action === "issue.moved" && e.issue_id === issue.id)).toBe(true);
+
+    // Per-project changelog filters to this project and resolves issue titles.
+    const feedRes = await req(app, `/api/projects/${proj.id}/activity`);
+    expect(feedRes.status).toBe(200);
+    const feed = (await feedRes.json()) as { projectId: number; project: string; entries: { action: string; issue_id: number | null; project_id: number | null; issue_title: string | null }[] };
+    expect(feed.project).toBe("Aircade");
+    const moved = feed.entries.find((e) => e.action === "issue.moved");
+    expect(moved?.issue_id).toBe(issue.id);
+    expect(moved?.issue_title).toBe("New ticket");
+    // Every entry is scoped to this project only.
+    expect(feed.entries.every((e) => e.project_id === proj.id)).toBe(true);
+
+    // Unknown project -> 404.
+    const missing = await req(app, "/api/projects/999999/activity");
+    expect(missing.status).toBe(404);
+  });
 });

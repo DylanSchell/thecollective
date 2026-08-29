@@ -182,6 +182,28 @@ export type DispatchPendingRow = z.infer<typeof DispatchPendingRowSchema>;
 export type DispatchPendingResponse = z.infer<typeof DispatchPendingResponseSchema>;
 export type ReleaseDetailDto = z.infer<typeof ReleaseDetailSchema>;
 
+// ---------- Activity feed / per-project changelog (issue #197) ----------
+export const ActivitySchema = z.object({
+  id: z.number(),
+  actor_id: z.number(),
+  actor_email: z.string().nullable(),
+  actor_role: z.string().nullable(),
+  action: z.string(),
+  summary: z.string(),
+  project_id: z.number().nullable(),
+  issue_id: z.number().nullable(),
+  project_name: z.string().nullable().optional(),
+  issue_title: z.string().nullable().optional(),
+  created_at: z.number(),
+});
+export const ProjectActivitySchema = z.object({
+  projectId: z.number(),
+  project: z.string(),
+  entries: z.array(ActivitySchema),
+});
+export type ActivityDto = z.infer<typeof ActivitySchema>;
+export type ProjectActivityDto = z.infer<typeof ProjectActivitySchema>;
+
 // Issue schema carries release_id so the board/API can show release grouping.
 export const ReleaseIdPatchSchema = z.object({ releaseId: z.number().nullable() });
 
