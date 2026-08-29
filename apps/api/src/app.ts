@@ -18,6 +18,7 @@ import { roleSystemPrompt } from "@collective/agentkit";
 import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, setSessionActivity, endSessionsForIdentity, setSessionTrace, getSessionTrace, type ActivityActor } from "@collective/core";
 import { AGENT_USERS } from "./agent-users.js";
 import { buildAgentHealth, type AgentHealthInput } from "./agent-health.js";
+import { buildAnalytics, type AgentMetric, type AnalyticsWindow, type IssueMetric, type ActivityMetric } from "./analytics.js";
 
 /** Roles driven by the scheduler tick, not the dispatcher. */
 const COORDINATION_ROLES = new Set(["manager", "release", "architect"]);
@@ -1597,6 +1598,43 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       })
       .filter((x): x is AgentHealthInput => x !== null);
     return c.json(buildAgentHealth(roster, { now, offlineAfterMs, idleAfterMs, cooldownMs, maxPerEndpoint: maxActivePerEndpoint }));
+  });
+  // Team analytics (issue #223): historical metrics — cycle time, throughput,
+  // and agent workload — computed from the issue/activity store. Read-only and
+  // complementary to the live roster health snapshot (#215). `days` selects the
+  // rolling window (default 30); the throughput trend is bucketed daily.
+  app.get("/api/analytics", (c) => {
+    const days = Math.max(1, Number(c.req.query("days") ?? 30) || 30);
+    const now = Date.now();
+    const windowStartMs = now - days * 24 * 3600 * 1000;
+    const window: AnalyticsWindow = { now, windowStartMs, bucketMs: 24 * 3600 * 1000 };
+    const issueRows = db.query<{
+      id: number; title: string; project_id: number | null; status: string;
+      assignee_id: number | null; claimed_by: string | null; claimed_at: number | null;
+      created_at: number; updated_at: number;
+    }>(
+      "SELECT id, title, project_id, status, assignee_id, claimed_by, claimed_at, created_at, updated_at FROM issues WHERE deleted_at IS NULL",
+    );
+    const issues: IssueMetric[] = issueRows.map((r) => ({
+      id: r.id, title: r.title, projectId: r.project_id, status: r.status,
+      assigneeId: r.assignee_id, claimedBy: r.claimed_by, claimedAt: r.claimed_at,
+      createdAt: r.created_at, updatedAt: r.updated_at,
+    }));
+    const activityRows = db.query<{ issue_id: number | null; action: string; summary: string; created_at: number; actor_email: string | null }>(
+      "SELECT issue_id, action, summary, created_at, actor_email FROM activity",
+    );
+    const activity: ActivityMetric[] = activityRows.map((a) => ({
+      issueId: a.issue_id, action: a.action, summary: a.summary, createdAt: a.created_at, actorEmail: a.actor_email,
+    }));
+    const agents: AgentMetric[] = AGENT_USERS
+      .map((u) => {
+        const user = db.get<{ id: number; name: string; email: string | null }>(
+          "SELECT id, name, email FROM users WHERE email = ?", u.email,
+        );
+        return user ? { id: user.id, name: user.name, email: user.email } : null;
+      })
+      .filter((x): x is AgentMetric => x !== null);
+    return c.json(buildAnalytics({ issues, activity, agents, window }));
   });
   app.get("/api/activity", (c) => c.json(listActivity(db, { limit: Number(c.req.query("limit") ?? 50) })));
   // Per-project changelog (issue #197): the same append-only activity feed filtered

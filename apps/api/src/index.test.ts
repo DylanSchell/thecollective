@@ -1555,3 +1555,32 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     expect(body.endpoints.every((e) => e.maxPerEndpoint > 0)).toBe(true);
   });
 });
+
+describe("team analytics (issue #223)", () => {
+  it("GET /api/analytics returns cycle-time / throughput / workload metrics", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const res = await app.request("/api/analytics?days=30");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      cycleTime: { count: number; medianMs: number | null; p95Ms: number | null; recent: unknown[] };
+      throughput: { windowStart: number; bucketMs: number; series: { bucketStart: number; count: number }[]; total: number };
+      workload: { agentId: number; name: string; open: number; completed: number; share: number }[];
+      generatedAt: number;
+    };
+    expect(typeof body.generatedAt).toBe("number");
+    expect(body.throughput.bucketMs).toBe(24 * 3600 * 1000);
+    expect(Array.isArray(body.throughput.series)).toBe(true);
+    expect(body.throughput.series.length).toBeGreaterThan(0);
+    expect(Array.isArray(body.cycleTime.recent)).toBe(true);
+    expect(Array.isArray(body.workload)).toBe(true);
+    // Roster agents are surfaced even with no work (graceful empty state).
+    expect(body.workload.length).toBeGreaterThan(0);
+    for (const a of body.workload) {
+      expect(typeof a.open).toBe("number");
+      expect(typeof a.completed).toBe("number");
+      expect(a.share).toBeGreaterThanOrEqual(0);
+      expect(a.share).toBeLessThanOrEqual(1);
+    }
+  });
+});
