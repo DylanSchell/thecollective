@@ -510,6 +510,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       return c.json({ error: "forbidden: only the issue's assignee or an operator/manager can delete" }, 403);
     }
     const force = c.req.query("force") === "1" || c.req.query("force") === "true";
+    // Optional rejection reason (architect feature #227): the deleter can pass a
+    // short note explaining why the idea was rejected, which is persisted so the
+    // architect does not re-suggest the idea later. Absent => reason null.
+    const reason = c.req.query("reason") ? String(c.req.query("reason")).trim() || null : null;
     const out = issues.deleteIssue(db, id, { force });
     if (!out.ok) {
       if (out.code === "not_found") return c.json({ error: "not found" }, 404);
@@ -517,6 +521,20 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       if (out.code === "open_pr") return c.json({ error: `issue has an open pull request #${out.prNumber}; close it before deleting`, prNumber: out.prNumber }, 409);
       if (out.code === "in_release") return c.json({ error: `issue is in release #${out.releaseId} (${out.releaseStatus}); remove it from the release first`, releaseId: out.releaseId, releaseStatus: out.releaseStatus }, 409);
       return c.json({ error: "cannot delete issue" }, 409);
+    }
+    // Architect feature #227: deleting an issue records a rejected-idea row so
+    // the rejection is not lost when the describing issue is soft-deleted. The
+    // architect consults this registry (list_rejected_ideas) before suggesting a
+    // new feature. Idempotent — re-deleting the same issue never duplicates.
+    if (issue) {
+      projects.recordRejectedIdea(db, {
+        projectId: issue.project_id,
+        title: issue.title,
+        description: issue.description,
+        sourceIssueId: id,
+        reason,
+        rejectedBy: s?.email ?? "operator",
+      });
     }
     // AC5 audit record: retained in the activity feed (soft-delete keeps the
     // row, so the feed resolves the id even though the issue is hidden).

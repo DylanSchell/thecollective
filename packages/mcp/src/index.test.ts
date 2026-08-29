@@ -455,6 +455,48 @@ describe("deterministic pr_number back-link + merge resolution", () => {
     expect(out).toMatch(/could not determine repo owner\/name/);
   });
 
+  it("list_merged_feats returns only feat-scoped commits with subject + description, newest first", async () => {
+    const { db, issue } = seed();
+    const commits = [
+      { sha: "a", message: "feat(core): add live dashboard\n\nRenders agent health live.", author: "D", date: 3000, url: "u" },
+      { sha: "b", message: "fix: typo in nav", author: "A", date: 2000, url: "u" },
+      { sha: "c", message: "Merge pull request #1 from feat/x", author: "M", date: 1500, url: "u" },
+      { sha: "d", message: "docs: update readme", author: "A", date: 1000, url: "u" },
+      { sha: "e", message: "feat: add CLI\n\nNew CLI entrypoint.", author: "D", date: 500, url: "u" },
+    ];
+    const git = { listGitLog: async () => commits } as any;
+    const out = await callTool("list_merged_feats", { issueId: issue.id }, { db, actorId: 1, actorRole: "architect" as const, git });
+    const parsed = JSON.parse(out);
+    // Only feat commits (a and e), newest first; fix/docs/merge excluded.
+    expect(parsed.map((c: any) => c.sha)).toEqual(["a", "e"]);
+    expect(parsed[0].subject).toBe("add live dashboard");
+    expect(parsed[0].description).toBe("Renders agent health live.");
+    expect(parsed[1].subject).toBe("add CLI");
+    expect(parsed[1].description).toBe("New CLI entrypoint.");
+  });
+
+  it("list_merged_feats errors with guidance when no repo is resolvable", async () => {
+    const { db } = seed();
+    const out = await callTool("list_merged_feats", { issueId: 99999 }, { db, actorId: 1, actorRole: "architect" as const, git: { listGitLog: async () => [] } as any });
+    expect(out).toMatch(/could not determine repo owner\/name/);
+  });
+
+  it("list_rejected_ideas returns all rejected ideas newest first, and filters by projectId", async () => {
+    const { db } = seed();
+    const projA = projects.createProject(db, { name: "A", description: "d" });
+    const projB = projects.createProject(db, { name: "B", description: "d" });
+    const archCtx = { db, actorId: 1, actorRole: "architect" as const };
+    projects.recordRejectedIdea(db, { projectId: projA.id, title: "Rejected A", description: "idea A", reason: "not needed" });
+    projects.recordRejectedIdea(db, { projectId: projB.id, title: "Rejected B", description: "idea B" });
+    // All, newest first (B recorded after A).
+    const all = JSON.parse(await callTool("list_rejected_ideas", {}, archCtx));
+    expect(all.map((r: any) => r.title)).toEqual(["Rejected B", "Rejected A"]);
+    expect(all[1].reason).toBe("not needed");
+    // Filter to one project.
+    const onlyA = JSON.parse(await callTool("list_rejected_ideas", { projectId: projA.id }, archCtx));
+    expect(onlyA.map((r: any) => r.title)).toEqual(["Rejected A"]);
+  });
+
   it("review_pr REQUEST_CHANGES records the reviewed head SHA (rework baseline)", async () => {
     const { db } = seed();
     const issue = createIssue(db, { title: "baseline capture" });

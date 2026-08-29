@@ -74,8 +74,26 @@ export const TOOLS: CollectiveTool[] = [
     },
   },
   {
+    name: "list_rejected_ideas",
+    description: "List previously-rejected ideas (the persistent rejected-ideas registry). Ideas whose describing issue was deleted are recorded here so the architect does not re-suggest them. Accepts an optional projectId to filter to one project; when omitted, returns all rejected ideas. The architect MUST call this before writing an architect-feature suggestion.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { type: "number", description: "Only return rejected ideas for this project (optional)." },
+      },
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      const rows = projects.listRejectedIdeas(ctx.db, args.projectId !== undefined ? Number(args.projectId) : undefined);
+      return text(rows.map((r) => ({
+        id: r.id, projectId: r.project_id, title: r.title, description: r.description,
+        reason: r.reason, rejectedBy: r.rejected_by, createdAt: r.created_at,
+      })));
+    },
+  },
+  {
     name: "create_project",
-    description: "Create a new project in the store. When ideaId is given, the idea is consumed (status seeded) and its title + description become the project's initial feature-request ticket (created deterministically — linked to the new project). deployable is REQUIRED: pass true when the project ships as a container/site (has a Dockerfile) so merged work goes to the deploy lane; pass false for non-deploying projects.",
+    description: "Create a new project in the store.  When ideaId is given, the idea is consumed (status seeded) and its title + description become the project's initial feature-request ticket (created deterministically — linked to the new project). deployable is REQUIRED: pass true when the project ships as a container/site (has a Dockerfile) so merged work goes to the deploy lane; pass false for non-deploying projects.",
     inputSchema: {
       type: "object",
       properties: {
@@ -684,6 +702,53 @@ export const TOOLS: CollectiveTool[] = [
     },
   },
   {
+    name: "list_merged_feats",
+    description: "List the descriptions of feat-scoped conventional commits merged to the project's main branch (newest first). The architect's primary duplicate-check for already-implemented features: it returns only commits whose conventional-commit type is 'feat' (e.g. 'feat(core): ...', 'feat: ...'), each with its subject AND body so the architect sees what was actually implemented. fix/docs/refactor/chore/test/merge commits are excluded. No length cap. Resolves the repo from the issue's project (pass issueId) or an explicit owner/repo.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { type: "number", description: "Project id whose repo's merged feat-commits to read (optional; resolves the repo from the project)" },
+        issueId: { type: "number", description: "Collective issue id to resolve the repo from (optional)" },
+        owner: { type: "string", description: "Repo owner (optional)" },
+        repo: { type: "string", description: "Repo name (optional)" },
+      },
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      assertCan(ctx.actorRole, "git.read");
+      if (!ctx.git) return "ERROR: git host not configured";
+      // Resolve the repo deterministically: explicit owner/repo -> projectId -> issueId.
+      const owner = args.owner ? String(args.owner) : undefined;
+      const repo = args.repo ? String(args.repo) : undefined;
+      let resolvedOwner = owner;
+      let resolvedRepo = repo;
+      if (!resolvedOwner || !resolvedRepo) {
+        if (args.projectId !== undefined) {
+          const p = projects.getProject(ctx.db, Number(args.projectId));
+          if (p?.git_repo) {
+            const [o, r] = p.git_repo.split("/", 2);
+            resolvedOwner = resolvedOwner ?? o;
+            resolvedRepo = resolvedRepo ?? r;
+          }
+        }
+      }
+      const fromIssue = resolveRepoFromIssue(ctx.db, args.issueId ? Number(args.issueId) : undefined);
+      resolvedOwner = resolvedOwner ?? fromIssue.owner;
+      resolvedRepo = resolvedRepo ?? fromIssue.repo;
+      if (!resolvedOwner || !resolvedRepo) {
+        return 'ERROR: could not determine repo owner/name — pass owner/repo, projectId, or issueId (this run has no project repo).';
+      }
+      const commits = await ctx.git.listGitLog({ owner: resolvedOwner, repo: resolvedRepo });
+      const feats = commits.filter((c) => parseConventionalType(c.message) === "feat").map((c) => ({
+        sha: c.sha,
+        subject: conventionalSubject(c.message),
+        description: conventionalBody(c.message),
+        date: c.date,
+      }));
+      return text(feats);
+    },
+  },
+  {
     name: "list_releases",
     description: "List releases, optionally filtered by project/status (release manager role).",
     inputSchema: {
@@ -998,6 +1063,24 @@ export const TOOL_MAP: Record<string, CollectiveTool> = Object.fromEntries(TOOLS
  * architect act on PRs without knowing the repo — the work item's issue id is
  * enough. Returns empty when no issueId or the issue has no project repo.
  */
+/** Extract the conventional-commit type from a commit message, e.g. "feat(core): x" -> "feat", "fix: y" -> "fix". Returns null when there is no conventional type prefix (e.g. "Merge pull request ..." commits). */
+function parseConventionalType(message: string): string | null {
+  const m = /^([a-z]+)(\([^)]*\))?(!)?:/i.exec(message.trim());
+  return m ? m[1].toLowerCase() : null;
+}
+
+/** The one-line subject of a conventional commit (everything before the first blank line). */
+function conventionalSubject(message: string): string {
+  const firstLine = message.split(/\r?\n/, 1)[0]?.trim() ?? "";
+  return firstLine.replace(/^([a-z]+\([^)]*\)|[a-z]+)(!)?:/i, "").trim();
+}
+
+/** The body/description of a conventional commit (everything after the first line), trimmed. */
+function conventionalBody(message: string): string {
+  const lines = message.split(/\r?\n/);
+  return lines.slice(1).join("\n").trim();
+}
+
 function resolveRepoFromIssue(db: Db, issueId?: number): { owner: string | undefined; repo: string | undefined } {
   if (!issueId) return { owner: undefined, repo: undefined };
   const row = db.get<{ git_repo: string | null }>(

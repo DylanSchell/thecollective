@@ -12,6 +12,18 @@ export interface Idea {
   id: number; title: string; description: string; submitted_by: number | null;
   status: string; created_at: number;
 }
+/** A previously-rejected idea (recorded when its describing issue was deleted) so
+ * the architect does not re-suggest it. See the rejected_ideas table. */
+export interface RejectedIdea {
+  id: number;
+  project_id: number | null;
+  title: string;
+  description: string | null;
+  source_issue_id: number | null;
+  reason: string | null;
+  rejected_by: string | null;
+  created_at: number;
+}
 export interface Project {
   id: number; name: string; description: string; status: string;
   owner_id: number | null; idea_id: number | null;
