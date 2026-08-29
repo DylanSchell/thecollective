@@ -102,8 +102,9 @@ export function getCounts(db: Db): DashboardCounts {
     agents: one("SELECT COUNT(*) n FROM users WHERE kind='agent'"),
     projects: one("SELECT COUNT(*) n FROM projects"),
     ideas: one("SELECT COUNT(*) n FROM ideas WHERE status='open'"),
-    issues: one("SELECT COUNT(*) n FROM issues"),
-    openIssues: one("SELECT COUNT(*) n FROM issues WHERE status != 'done'"),
+    // Soft-deleted issues (issue #202) are hidden from the counts too.
+    issues: one("SELECT COUNT(*) n FROM issues WHERE deleted_at IS NULL"),
+    openIssues: one("SELECT COUNT(*) n FROM issues WHERE status != 'done' AND deleted_at IS NULL"),
     messages: one("SELECT COUNT(*) n FROM messages"),
     messagesToday: one("SELECT COUNT(*) n FROM messages WHERE created_at >= ?", Date.now() - 24 * 3600 * 1000),
     activeAgents: one("SELECT COUNT(*) n FROM sessions WHERE status='active'"),

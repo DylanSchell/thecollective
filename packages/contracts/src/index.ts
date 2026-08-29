@@ -65,17 +65,21 @@ export const ReorderIssuesInput = z.object({
   status: z.enum(["backlog", "todo", "in_progress", "review", "deploy", "done"]),
   orderedIds: z.array(z.number()).min(1),
 });
-// Issue #96: deleting a board item (removing duplicates / no-longer-needed
-// todo items). The safe default restricts deletion to the todo lane; force is
-// a capability-gated escape hatch for exceptional cleanup. Kept a plain object
-// (not a discriminated union) because the not-deletable and not-found variants
-// share the `ok: false` discriminator.
+// Issue #202: deleting a board item from any lane. The server refuses (ok:false)
+// with a guard code when the issue has an open PR, is actively claimed, or sits
+// in a not-yet-done release; not_found for a missing/already-deleted id. force
+// is an authorized-operator escape hatch for exceptional cleanup. Kept a plain
+// object (not a discriminated union) because the guard variants share the
+// `ok: false` discriminator.
 export const DeleteIssueResultSchema = z.object({
   ok: z.boolean(),
   id: z.number().optional(),
   title: z.string().optional(),
-  code: z.enum(["not_found", "not_deletable"]).optional(),
-  status: z.string().optional(),
+  code: z.enum(["not_found", "open_pr", "in_progress", "in_release"]).optional(),
+  prNumber: z.number().optional(),
+  claimedBy: z.string().optional(),
+  releaseId: z.number().optional(),
+  releaseStatus: z.string().optional(),
   error: z.string().optional(),
 });
 export type DeleteIssueResult = z.infer<typeof DeleteIssueResultSchema>;

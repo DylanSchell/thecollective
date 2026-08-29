@@ -264,38 +264,57 @@ describe("harness standard cycle (integration)", () => {
     expect(doneCol.issues.map((i: any) => i.id)).toContain(done.id);
   });
 
-  it("DELETE /api/issues/:id removes a todo item and refuses non-todo work", async () => {
-    const { db } = seedDb();
+  it("DELETE /api/issues/:id removes an unguarded issue from any lane and refuses guarded ones", async () => {
+    const { db, devon } = seedDb();
     const { app } = createApp(db);
     const dup = await (await req(app, "/api/issues", { body: { title: "duplicate todo" } })).json();
-    const started = await (await req(app, "/api/issues", { body: { title: "started work" } })).json();
-    db.run("UPDATE issues SET status='in_progress', updated_at=? WHERE id=?", Date.now(), started.id);
+    const claimed = await (await req(app, "/api/issues", { body: { title: "claimed work" } })).json();
+    const withPr = await (await req(app, "/api/issues", { body: { title: "open pr work" } })).json();
+    db.run("UPDATE issues SET status='in_progress', claimed_by='devon@thecollective.com', updated_at=? WHERE id=?", Date.now(), claimed.id);
+    db.run("UPDATE issues SET pr_number=99, pr_repo='thecollective/thecollective', updated_at=? WHERE id=?", Date.now(), withPr.id);
 
-    // delete a todo item succeeds and it disappears from the board
+    // an unguarded todo item can be deleted by the sessionless operator, and it
+    // disappears from the board (soft delete hides it)
     const delRes = await req(app, `/api/issues/${dup.id}`, { method: "DELETE" });
     expect(delRes.status).toBe(200);
     expect((await delRes.json()).deleted).toBe(true);
     const after = await (await req(app, "/api/board")).json();
     const titles = after.columns.flatMap((c: any) => c.issues.map((i: any) => i.title));
     expect(titles).not.toContain("duplicate todo");
-    expect(titles).toContain("started work");
+    expect(titles).toContain("claimed work");
 
-    // deleting a non-todo issue is rejected with 409
-    const conflict = await req(app, `/api/issues/${started.id}`, { method: "DELETE" });
+    // AC2 — an actively claimed in_progress item is refused with 409
+    const conflict = await req(app, `/api/issues/${claimed.id}`, { method: "DELETE" });
     expect(conflict.status).toBe(409);
-    expect((await conflict.json()).error).toContain("only todo items can be deleted");
-    expect((await (await req(app, `/api/issues/${started.id}`)).json()).status).toBe("in_progress");
+    expect((await conflict.json()).error).toContain("in progress and claimed");
+    expect((await (await req(app, `/api/issues/${claimed.id}`)).json()).status).toBe("in_progress");
+
+    // AC2 — an issue with an open PR is refused with 409
+    const prConflict = await req(app, `/api/issues/${withPr.id}`, { method: "DELETE" });
+    expect(prConflict.status).toBe(409);
+    expect((await prConflict.json()).error).toContain("open pull request #99");
 
     // deleting a missing issue is a 404
     expect((await req(app, "/api/issues/99999", { method: "DELETE" })).status).toBe(404);
 
-    // an authenticated session whose role lacks issues.delete is rejected
+    // AC4 — an execution role may delete only an issue it is the assignee of.
     const { app: app2 } = createApp(db);
     const sessionRes = await req(app2, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
     const session = await sessionRes.json();
-    const forbidden = await req(app2, `/api/issues/${started.id}`, { method: "DELETE", token: session.token });
+    const forbidden = await req(app2, `/api/issues/${claimed.id}`, { method: "DELETE", token: session.token });
     expect(forbidden.status).toBe(403);
-    expect((await forbidden.json()).error).toContain("issues.delete");
+    expect((await forbidden.json()).error).toContain("assignee");
+    const mine = await (await req(app2, "/api/issues", { body: { title: "my own" } })).json();
+    db.run("UPDATE issues SET assignee_id=? WHERE id=?", devon, mine.id);
+    const allowed = await req(app2, `/api/issues/${mine.id}`, { method: "DELETE", token: session.token });
+    expect(allowed.status).toBe(200);
+    expect((await allowed.json()).deleted).toBe(true);
+
+    // AC4 — architect/support cannot delete (not the assignee, not manager).
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "Archi", "archi@thecollective.com", "architect", "agent", Date.now());
+    const archi = await (await req(app2, "/api/agent/session", { body: { identity: "archi@thecollective.com" } })).json();
+    const archiForbidden = await req(app2, `/api/issues/${withPr.id}`, { method: "DELETE", token: archi.token });
+    expect(archiForbidden.status).toBe(403);
   });
 
   it("board surfaces a PR link for review-lane issues with an open PR, none otherwise", async () => {

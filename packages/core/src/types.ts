@@ -39,6 +39,10 @@ export interface Issue {
   // web UI can render a clickable "view pull request" link (null when none).
   prUrl?: string | null;
   created_at: number; updated_at: number;
+  // Soft-delete marker (issue #202): set when an operator removes the issue.
+  // Soft-deleted issues are hidden from all reads/board by default so they can
+  // be restored and the activity feed / release history still resolve the id.
+  deleted_at: number | null;
 }
 export type IssueStatus = "backlog" | "todo" | "in_progress" | "review" | "deploy" | "done";
 export type IssuePriority = "low" | "medium" | "high" | "urgent";

@@ -470,32 +470,62 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const out = issues.updateIssue(db, id, patch);
     return out ? c.json(out) : c.json({ error: "not found" }, 404);
   });
-  // Issue #96: delete a board item (remove a duplicate / no-longer-needed todo
-  // item). Capability-gated — deletion is a data-lifecycle action, not open to
-  // every role. The web UI is sessionless (no login), so a sessionless request
-  // is allowed; a Bearer session whose role lacks issues.delete is rejected.
-  // Safe default: only issues still in the todo lane are deletable; anything
-  // already started / shipped is refused unless the caller passes force=1.
+  // Issue #202: delete a board issue from ANY lane (backlog/todo/in_progress/
+  // review/deploy/done). Guarded server-side (open PR / active claim / not-done
+  // release refuse with a descriptive 409) and authorization-scoped (AC4): the
+  // human operator (sessionless) and manager may delete; an execution role
+  // (developer/junior) may only delete an issue it is the assignee of;
+  // architect/support/release and the public cannot. force=1 (authorized
+  // operators) bypasses the guards for exceptional cleanup.
   app.delete("/api/issues/:id", (c) => {
     const s = bearer(c);
-    if (s && !can(s.role, "issues.delete")) {
-      return c.json({ error: "forbidden: role " + s.role + " requires issues.delete" }, 403);
-    }
     const id = Number(c.req.param("id"));
+    const issue = issues.getIssue(db, id);
+    // AC4 authorization: operator (sessionless) / manager always; an execution
+    // role only when it is this issue's assignee. Everything else is refused.
+    const role = s?.role;
+    const isManager = role === "manager";
+    const isAssigneeExec = (role === "developer" || role === "junior") && issue != null && issue.assignee_id === s?.userId;
+    if (s && !isManager && !isAssigneeExec) {
+      return c.json({ error: "forbidden: only the issue's assignee or an operator/manager can delete" }, 403);
+    }
     const force = c.req.query("force") === "1" || c.req.query("force") === "true";
     const out = issues.deleteIssue(db, id, { force });
     if (!out.ok) {
       if (out.code === "not_found") return c.json({ error: "not found" }, 404);
-      return c.json({ error: "only todo items can be deleted", status: out.status }, 409);
+      if (out.code === "in_progress") return c.json({ error: `issue is in progress and claimed by ${out.claimedBy}; unassign or close it first`, status: "in_progress", claimedBy: out.claimedBy }, 409);
+      if (out.code === "open_pr") return c.json({ error: `issue has an open pull request #${out.prNumber}; close it before deleting`, prNumber: out.prNumber }, 409);
+      if (out.code === "in_release") return c.json({ error: `issue is in release #${out.releaseId} (${out.releaseStatus}); remove it from the release first`, releaseId: out.releaseId, releaseStatus: out.releaseStatus }, 409);
+      return c.json({ error: "cannot delete issue" }, 409);
     }
+    // AC5 audit record: retained in the activity feed (soft-delete keeps the
+    // row, so the feed resolves the id even though the issue is hidden).
     logActivity(db, {
       actorId: s?.userId ?? 1,
       actorEmail: s?.email ?? "admin@thecollective.com",
-      actorRole: s?.role ?? "support",
+      actorRole: s?.role ?? "operator",
       action: "issue_deleted",
-      summary: "deleted issue #" + out.id + " \"" + out.title + "\"",
+      summary: `deleted issue #${out.id} "${out.title}" (project ${issue?.project_id ?? "none"})`,
     });
     return c.json({ deleted: true, id: out.id });
+  });
+  // Issue #202: restore a soft-deleted issue (operator/manager only — an
+  // accidental delete is recoverable). Release/PR references were cleared on
+  // delete and are not restored; the issue simply reappears on the board.
+  app.post("/api/issues/:id/restore", (c) => {
+    const s = bearer(c);
+    if (s && s.role !== "manager") return c.json({ error: "forbidden: only an operator/manager can restore" }, 403);
+    const id = Number(c.req.param("id"));
+    const restored = issues.restoreIssue(db, id);
+    if (!restored) return c.json({ error: "not found" }, 404);
+    logActivity(db, {
+      actorId: s?.userId ?? 1,
+      actorEmail: s?.email ?? "admin@thecollective.com",
+      actorRole: s?.role ?? "operator",
+      action: "issue_restored",
+      summary: `restored issue #${id} "${restored.title}"`,
+    });
+    return c.json({ restored: true, id });
   });
 
   // ---------- Architect-feature suggestions (issue #171) ----------
