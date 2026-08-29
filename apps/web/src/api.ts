@@ -60,6 +60,18 @@ export interface ReleaseDetailDto {
   readiness: ReleaseReadinessDto;
 }
 
+// Team analytics (issue #223): historical cycle-time / throughput / workload
+// metrics, complementary to the live roster health view.
+export interface CycleTimeEntry { issueId: number; title: string; cycleMs: number; createdAt: number; doneAt: number; }
+export interface ThroughputPoint { bucketStart: number; count: number; }
+export interface AgentWorkloadEntry { agentId: number; name: string; email: string | null; open: number; completed: number; share: number; }
+export interface AnalyticsDto {
+  cycleTime: { count: number; medianMs: number | null; p95Ms: number | null; recent: CycleTimeEntry[] };
+  throughput: { windowStart: number; bucketMs: number; series: ThroughputPoint[]; total: number };
+  workload: AgentWorkloadEntry[];
+  generatedAt: number;
+}
+
 export interface AgentConfigDto {
   rows: AgentConfigRow[];
   env: { provider?: string; model?: string; base_url?: string; api_key?: string };
@@ -134,6 +146,9 @@ export const api = {
   agents: (): Promise<{ id: number; name: string; email: string | null; role: string; kind: string }[]> => fetch(`${BASE}/agents`).then((r) => j(r)),
   // Live agent-roster health (issue #215): polled on the board live-refresh cadence.
   agentsHealth: (): Promise<AgentHealthDto> => fetch(`${BASE}/agents/health`).then((r) => j<AgentHealthDto>(r)),
+  // Team analytics (issue #223): historical cycle-time / throughput / workload
+  // metrics over a rolling window (`days`), polled on the board live-refresh cadence.
+  analytics: (days = 30): Promise<AnalyticsDto> => fetch(`${BASE}/analytics?days=${days}`).then((r) => j<AnalyticsDto>(r)),
   // Activity feed (issue #197): global feed + per-project changelog, both read-only.
   activity: (limit = 50): Promise<ActivityDto[]> =>
     fetch(`${BASE}/activity?limit=${limit}`).then((r) => j<ActivityDto[]>(r)),
