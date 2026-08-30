@@ -40,6 +40,7 @@
         "@collective/mcp": "workspace:*",
         "@collective/projects": "workspace:*",
         "@collective/releases": "workspace:*",
+        "@collective/search": "workspace:*",
         "@hono/zod-validator": "^0.4.0",
         "hono": "^4.6.0",
         "zod": "^3.23.8",
@@ -244,6 +245,19 @@
         "typescript": "^5.6.0",
       },
     },
+    "packages/search": {
+      "name": "@collective/search",
+      "version": "0.1.0",
+      "dependencies": {
+        "@collective/core": "workspace:*",
+        "@collective/issues": "workspace:*",
+        "@collective/projects": "workspace:*",
+        "@collective/releases": "workspace:*",
+      },
+      "devDependencies": {
+        "typescript": "^5.6.0",
+      },
+    },
   },
   "packages": {
     "@babel/code-frame": ["@babel/code-frame@7.29.7", "", { "dependencies": { "@babel/helper-validator-identifier": "7.29.7", "js-tokens": "4.0.0", "picocolors": "1.1.1" } }, "sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw=="],
@@ -319,6 +333,8 @@
     "@collective/projects": ["@collective/projects@workspace:packages/projects"],
 
     "@collective/releases": ["@collective/releases@workspace:packages/releases"],
+
+    "@collective/search": ["@collective/search@workspace:packages/search"],
 
     "@collective/web": ["@collective/web@workspace:apps/web"],
 

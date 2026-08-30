@@ -11,6 +11,7 @@ import { Analytics } from "./Analytics.js";
 import { FeatureRequest } from "./FeatureRequest.js";
 import { ThemeToggle } from "./ThemeToggle.js";
 import { useTheme } from "./useTheme.js";
+import { GlobalSearch } from "./GlobalSearch.js";
 
 // Public intake route (issue #63). The SPA fallback serves index.html for these
 // paths, so we read the pathname to render the feature-request form standalone.
@@ -224,6 +225,10 @@ export function App() {
         <button onClick={() => navigate("/changelog")} style={tabStyle(view === "changelog")}>Changelog</button>
         <button onClick={() => navigate("/agents")} style={tabStyle(view === "agents")}>Agents</button>
         <button onClick={() => navigate("/analytics")} style={tabStyle(view === "analytics")}>Analytics</button>
+        {/* Issue #278: cross-project global search — searches across every project.
+            On the board view its own "/" focuses the per-project search, so the
+            global shortcut is disabled there (complementary, not a replacement). */}
+        <GlobalSearch disabledShortcut={view === "board"} onNavigate={navigate} />
         <button onClick={() => setIdeaModalOpen(true)} title="Seed an idea for the team to consider" style={{ ...tabStyle(false), background: "var(--accent)", color: "#fff", borderColor: "var(--accent)", fontWeight: 600 }}>Seed an idea</button>
         <button
           onClick={runArchitectFeatures}

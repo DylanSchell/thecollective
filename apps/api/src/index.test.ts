@@ -1638,3 +1638,44 @@ describe("team analytics (issue #223)", () => {
     }
   });
 });
+
+describe("cross-project global search (issue #278)", () => {
+  it("GET /api/search returns grouped, ranked results across projects", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const now = Date.now();
+    db.run("INSERT INTO projects (name, description, status, created_at, updated_at) VALUES (?, ?, 'in_progress', ?, ?)", "Global Search Platform", "Cross-project search", now, now);
+    const pid = db.get<{ id: number }>("SELECT id FROM projects WHERE name='Global Search Platform'")!.id;
+    db.run("INSERT INTO issues (project_id, title, description, status, created_at, updated_at) VALUES (?, ?, ?, 'todo', ?, ?)", pid, "Add global search", "Search across everything", now, now);
+    const iid = db.get<{ id: number }>("SELECT id FROM issues WHERE title='Add global search'")!.id;
+    db.run("UPDATE issues SET pr_number = 999, pr_repo = 'thecollective/horse-tinder' WHERE id = ?", iid);
+    db.run("INSERT INTO releases (project_id, name, description, status, created_at) VALUES (?, ?, ?, 'draft', ?)", pid, "v1.0 launch", "Ship global search", now);
+
+    const res = await app.request("/api/search?q=global%20search");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.query).toBe("global search");
+    expect(body.results.issue.length).toBe(1);
+    expect(body.results.issue[0].title).toBe("Add global search");
+    expect(body.results.issue[0].projectName).toBe("Global Search Platform");
+    expect(body.results.pr.length).toBe(1);
+    expect(body.results.pr[0].prNumber).toBe(999);
+    expect(body.results.pr[0].url).toContain("horse-tinder/pulls/999");
+    expect(body.results.release.length).toBe(1);
+    expect(body.results.release[0].title).toBe("v1.0 launch");
+    expect(body.results.project.length).toBe(1);
+    expect(body.results.project[0].title).toBe("Global Search Platform");
+  });
+
+  it("GET /api/search degrades gracefully on an empty query", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const res = await app.request("/api/search?q=");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    for (const k of ["issue", "project", "release", "pr"] as const) {
+      expect(body.results[k]).toEqual([]);
+      expect(body.counts[k]).toBe(0);
+    }
+  });
+});

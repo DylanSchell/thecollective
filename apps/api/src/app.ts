@@ -12,6 +12,7 @@ import { TOOLS, callTool, maybeMergeApprovedReview, type ToolCtx } from "@collec
 import * as issues from "@collective/issues";
 import { subscribeBoard, emitBoard } from "@collective/issues";
 import * as releases from "@collective/releases";
+import * as search from "@collective/search";
 import { gitHostFromEnv } from "@collective/gitproviders";
 import { gitOpsFromEnv, gitOpsFromTokensFile, seedEmptyRepo, type GitWorkspace } from "@collective/gitops";
 import { roleSystemPrompt } from "@collective/agentkit";
@@ -471,6 +472,16 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       });
     });
     return c.json(board);
+  });
+  // Issue #278: cross-project global search. A read-only endpoint that searches
+  // across every project for issues, projects, releases, and PRs and returns a
+  // deterministic, grouped, ranked payload. Complementary to the per-project
+  // board search — it never replaces it. Soft-deleted issues are excluded by
+  // the search package (consistent with board semantics).
+  app.get("/api/search", (c) => {
+    const q = c.req.query("q") ?? "";
+    const perGroup = c.req.query("limit") ? Number(c.req.query("limit")) : undefined;
+    return c.json(search.searchAll(db, q, { gitBase: gitHostBaseUrl || "https://git", perGroup }));
   });
   app.get("/api/issues/:id", (c) => {
     const i = issues.getIssue(db, Number(c.req.param("id")));
