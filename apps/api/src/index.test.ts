@@ -438,6 +438,35 @@ describe("harness standard cycle (integration)", () => {
     expect(agentMove.status).toBe(409);
   });
 
+  // Issue #260: the architect-feature task's hint must embed the ALREADY-SHIPPED
+  // feat titles (from the git host) inline, so the architect cannot re-propose a
+  // feature the project already has (e.g. minesweeper on Aircade).
+  it("architect-feature work hint embeds the project's merged feat titles from git (issue #260)", async () => {
+    const { db } = seedDb();
+    db.run("INSERT INTO projects (name, git_repo, created_at, updated_at) VALUES (?,?,?,?)", "Aircade", "owner/aircade", 1, 1);
+    const projId = db.get<{ id: number }>("SELECT id FROM projects WHERE name='Aircade'")!.id;
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, labels, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)", projId, "Suggest a new feature or improvement for Aircade", "", "backlog", "low", '["architect-feature"]', 1, 1);
+    // Fake git host whose main branch already has a minesweeper feat commit.
+    const fakeGit = { listGitLog: async () => ([
+      { sha: "a", message: "feat(core): add minesweeper game", author: "x", date: 1 },
+      { sha: "b", message: "fix(core): patch scoring", author: "x", date: 2 },
+    ]) };
+    const { app } = createApp(db, { git: fakeGit as any });
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "Archi", "archi@thecollective.com", "architect", "agent", 1);
+    const sess = await (await req(app, "/api/agent/session", { body: { identity: "archi@thecollective.com" } })).json();
+    expect(sess.token).toBeTruthy();
+    const workRes = await req(app, "/api/agent/work", { token: sess.token });
+    expect(workRes.status).toBe(200);
+    const work = await workRes.json();
+    const fs = work.find((w: any) => w.kind === "issue" && (w.hint ?? "").includes("Feature-suggestion request"));
+    expect(fs).toBeDefined();
+    // The merged feat title (subject, prefix stripped) is inline in the hint.
+    expect(fs.hint).toContain("FEATURES ALREADY SHIPPED ON THIS PROJECT'S MAIN BRANCH");
+    expect(fs.hint).toContain("add minesweeper game");
+    // fix-scoped commits are excluded — only feat titles.
+    expect(fs.hint).not.toContain("patch scoring");
+  });
+
   it("sessions expire after the TTL", async () => {
     const { db } = seedDb();
     // TTL 0: any session is immediately stale

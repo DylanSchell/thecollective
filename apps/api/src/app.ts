@@ -23,6 +23,12 @@ import { buildAnalytics, type AgentMetric, type AnalyticsWindow, type IssueMetri
 /** Roles driven by the scheduler tick, not the dispatcher. */
 const COORDINATION_ROLES = new Set(["manager", "release", "architect"]);
 
+/** One-line subject of a feat-scoped conventional commit, e.g. "feat(core): add x" -> "add x" (architect duplicate guard #260). */
+function featSubject(message: string): string {
+  const first = message.split(/\r?\n/, 1)[0]?.trim() ?? "";
+  return first.replace(/^[a-z]+(\([^)]*\))?(!)?:/i, "").trim();
+}
+
 /**
  * Canonicalize an endpoint URL to its host:port key, ignoring protocol and any
  * path/trailing slash — so http://host:8080 and http://host:8080/v1 collapse to
@@ -926,21 +932,22 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     return c.json(scoped);
   });
 
-  app.get("/api/agent/work", (c) => {
+  app.get("/api/agent/work", async (c) => {
     const s = bearer(c);
     if (!s) return c.json({ error: "unauthorized" }, 401);
-    return c.json(projects.getPendingWork(db, s.role, s.email ?? undefined));
+    const items = projects.getPendingWork(db, s.role, s.email ?? undefined);
+    return c.json(await enrichArchitectFeatureHints(db, gitWorkspace, items));
   });
 
   // Deterministic work peek: resolves the identity's role and returns the pending
   // queue WITHOUT creating a session. The scheduler calls this first so the
   // run/no-run decision is made from board state alone — no slot held, no LLM
   // touched when there is nothing to do.
-  app.post("/api/agent/work/peek", zValidator("json", z.object({ identity: z.string().min(1) })), (c) => {
+  app.post("/api/agent/work/peek", zValidator("json", z.object({ identity: z.string().min(1) })), async (c) => {
     const { identity } = c.req.valid("json");
     const user = db.get<{ role: string }>("SELECT role FROM users WHERE email = ? OR name = ?", identity, identity);
     if (!user) return c.json({ error: "unknown identity: " + identity }, 404);
-    const items = projects.getPendingWork(db, user.role as Role, identity);
+    const items = await enrichArchitectFeatureHints(db, gitWorkspace, projects.getPendingWork(db, user.role as Role, identity));
     // Endpoint/identity busy: the scheduler skips identities whose endpoint is at
     // its concurrency cap or who are already running — launching would 409 at
     // connect. Same model as the dispatcher's pending rows.
@@ -994,6 +1001,55 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     } catch {
       return gitWorkspace;
     }
+  }
+
+  /**
+   * Architect-feature duplicate guard (issue #260): embed the project's ALREADY
+   * SHIPPED feature titles (from the git host's main-branch log) directly into
+   * the architect-feature work item's hint. The architect then has the merged
+   * feat-commit list inline in its prompt (only the titles — the user asked for
+   * titles, not bodies), so it cannot re-propose a feature the project already
+   * has (e.g. adding minesweeper to Aircade when Aircade already ships it). The
+   * rejected-ideas half is embedded deterministically in getPendingWork (DB);
+   * this half needs git host access, so it is applied here in the API layer
+   * where gitWorkspace is available. Any git failure is swallowed — the hint
+   * still carries the tool-call instruction as a fallback.
+   */
+  async function enrichArchitectFeatureHints(
+    _db: Db, git: GitWorkspace | null, items: projects.WorkItem[],
+  ): Promise<projects.WorkItem[]> {
+    if (!git || items.length === 0) return items;
+    const out: projects.WorkItem[] = [];
+    for (const item of items) {
+      if (item.kind !== "issue") { out.push(item); continue; }
+      const row = _db.get<{ project_id: number | null; labels: string | null }>(
+        "SELECT project_id, labels FROM issues WHERE id = ?", item.id,
+      );
+      if (!row || row.project_id == null || !row.labels?.includes("architect-feature")) {
+        out.push(item); continue;
+      }
+      const p = _db.get<{ git_repo: string | null }>("SELECT git_repo FROM projects WHERE id = ?", row.project_id);
+      if (!p?.git_repo) { out.push(item); continue; }
+      try {
+        const [owner, repo] = p.git_repo.split("/", 2);
+        const commits = await git.listGitLog({ owner, repo });
+        // Only feat-scoped commits, and only their one-line subject (titles).
+        const feats = commits
+          .filter((c) => /^feat/i.test(c.message.trim()))
+          .map((c) => featSubject(c.message))
+          .filter((t) => t.length > 0);
+        if (feats.length === 0) { out.push(item); continue; }
+        out.push({
+          ...item,
+          hint: (item.hint ?? "") +
+            "\n\nFEATURES ALREADY SHIPPED ON THIS PROJECT'S MAIN BRANCH (do NOT re-suggest any of these):\n" +
+            feats.map((t) => "- " + t).join("\n"),
+        });
+      } catch {
+        out.push(item); // git unavailable — hint's tool-call fallback still applies
+      }
+    }
+    return out;
   }
 
   app.post("/api/agent/tool", zValidator("json", z.object({ name: z.string().min(1), args: z.record(z.any()).optional() })), async (c) => {

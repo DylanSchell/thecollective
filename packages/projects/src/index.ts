@@ -300,9 +300,18 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
         // suggesting anything — this is the whole point of the git-log duplicate
         // check (issue #203): the backlog alone misses what already shipped.
         const proj = i.project_id != null ? db.get<{ git_repo: string | null }>("SELECT git_repo FROM projects WHERE id = ?", i.project_id) : undefined;
+        // Inline the project's previously-rejected ideas directly into the task
+        // (issue #260): the architect must not rely on remembering to call
+        // list_rejected_ideas — the rejected list is right in the prompt, so a
+        // rejected topic can never be re-suggested. Deterministic DB read, no git.
+        const rejected = i.project_id != null ? listRejectedIdeas(db, i.project_id) : [];
+        const rejectedText = rejected.length > 0
+          ? rejected.map((r) => "- " + r.title + (r.reason ? " (reason: " + r.reason + ")" : "")).join("\n")
+          : "(none on record for this project)";
         return {
           kind: "issue", id: i.id, title: i.title,
-          hint: "Feature-suggestion request (issue #" + i.id + ", project repo " + (proj?.git_repo ?? "not configured") + "): BEFORE writing anything, call list_merged_feats(projectId=" + (i.project_id ?? "") + " or issueId=" + i.id + ") to see the feat-commits already built/shipped on main, call list_rejected_ideas(projectId=" + (i.project_id ?? "") + ") to see ideas previously rejected, AND review the project's backlog for duplicates. Then write a concrete new feature/improvement suggestion into this issue via update_issue (issueId " + i.id + ", title=..., description=...). Never suggest something that already exists in the merged feats, was previously rejected, or is already in the backlog. Keep it in the backlog — only the human operator moves a backlog item to todo.",
+          hint: "Feature-suggestion request (issue #" + i.id + ", project repo " + (proj?.git_repo ?? "not configured") + "): BEFORE writing anything, call list_merged_feats(projectId=" + (i.project_id ?? "") + " or issueId=" + i.id + ") to see the feat-commits already built/shipped on main, AND review the project's backlog for duplicates. Then write a concrete new feature/improvement suggestion into this issue via update_issue (issueId " + i.id + ", title=..., description=...). Never suggest something that already exists in the merged feats, was previously rejected, or is already in the backlog. Keep it in the backlog — only the human operator moves a backlog item to todo." +
+            "\n\nPREVIOUSLY REJECTED IDEAS FOR THIS PROJECT (do NOT re-suggest any of these):\n" + rejectedText,
         };
       });
       // ONE spec work item per cycle, deterministically picked — archi never
