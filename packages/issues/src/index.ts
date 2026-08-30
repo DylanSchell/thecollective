@@ -477,6 +477,19 @@ export {
   type BoardChangeReason,
 } from "./board-events.js";
 
+// Reusable issue templates (architect feature): a pure, unit-tested helper that
+// resolves a template id into pre-filled issue fields. Additive metadata only —
+// no change to issue storage or board behavior.
+export {
+  applyTemplate,
+  templateIds,
+  listTemplates,
+  type IssueTemplate,
+  type IssueTemplates,
+  type PreFilledIssue,
+  type IssuePriority,
+} from "./templates.js";
+
 export interface BoardColumn { status: IssueStatus; title: string; issues: Issue[]; }
 export interface Board {
   projectId: number | null;

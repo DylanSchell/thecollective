@@ -1,0 +1,34 @@
+{
+  "feature": {
+    "id": "feature",
+    "label": "Feature",
+    "titlePattern": "Feature: {{title}}",
+    "body": "## Goal\n\n{{goal}}\n\n## Requirements\n- [ ] \n- [ ] \n\n## Notes\n\n{{notes}}",
+    "priority": "medium",
+    "labels": ["feature"]
+  },
+  "bug": {
+    "id": "bug",
+    "label": "Bug",
+    "titlePattern": "Bug: {{title}}",
+    "body": "## Summary\n\n{{summary}}\n\n## Steps to Reproduce\n1. \n2. \n3. \n\n## Expected Behavior\n\n## Actual Behavior\n\n## Environment\n",
+    "priority": "high",
+    "labels": ["bug"]
+  },
+  "chore": {
+    "id": "chore",
+    "label": "Chore",
+    "titlePattern": "Chore: {{title}}",
+    "body": "## What\n\n{{what}}\n\n## Why\n\n{{why}}\n\n## Notes\n",
+    "priority": "low",
+    "labels": ["chore"]
+  },
+  "spec": {
+    "id": "spec",
+    "label": "Spec / Architect task",
+    "titlePattern": "{{title}}",
+    "body": "## Context\n\n{{context}}\n\n## Requirements\n- [ ] \n\n## Definition of Done\n- [ ] \n",
+    "priority": "medium",
+    "labels": ["spec"]
+  }
+}

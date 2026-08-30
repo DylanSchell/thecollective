@@ -8,6 +8,10 @@ import { buildHelpTable, isLaneJumpPrefix, laneKeyToLane, type LaneKey } from ".
 // Issue #249: board/issues export — pure CSV/JSON serializer + client-side
 // download helper, unit-tested in export.test.ts.
 import { downloadText, issuesToCsv, issuesToJson } from "./export.js";
+// Reusable issue templates (architect feature): a pure helper that resolves a
+// template id into pre-filled issue fields. Imported as a subpath so only this
+// tiny module (no DB backend) lands in the web bundle.
+import { applyTemplate, listTemplates } from "@collective/issues/src/templates.js";
 
 const PRIORITY_COLORS: Record<string, string> = { low: "#64748b", medium: "#d97706", high: "#dc2626", urgent: "#7f1d1d" };
 const COLUMNS: { status: string; title: string }[] = [
@@ -142,6 +146,9 @@ export function Board() {
   const [pendingG, setPendingG] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  // Selected issue template id ("" = blank). Choosing one pre-fills the fields
+  // below via applySelectedTemplate; every field stays editable before saving.
+  const [createTemplateId, setCreateTemplateId] = useState<string>("");
   const searchRef = useRef<HTMLInputElement>(null);
   // New-issue form fields (opened by the n shortcut).
   const [createTitle, setCreateTitle] = useState("");
@@ -149,6 +156,18 @@ export function Board() {
   const [createPriority, setCreatePriority] = useState<IssueDto["priority"]>("medium");
   const [createProjectId, setCreateProjectId] = useState<number | "">("");
   const [createBusy, setCreateBusy] = useState(false);
+
+  // Applying a template pre-fills title/description/priority from its skeleton.
+  // The operator can still edit every field before saving. An unknown/empty id
+  // falls back to a blank issue (applyTemplate returns blanks), so selecting
+  // "(blank)" clears the fields back to the empty form.
+  const applySelectedTemplate = useCallback((id: string) => {
+    const filled = applyTemplate(id);
+    setCreateTemplateId(id);
+    setCreateTitle(filled.title);
+    setCreateDesc(filled.description);
+    setCreatePriority(filled.priority);
+  }, []);
   const createTitleRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback((q: BoardQuery) => {
@@ -386,7 +405,7 @@ export function Board() {
       priority: createPriority,
       projectId: createProjectId === "" ? undefined : Number(createProjectId),
     })
-      .then(() => { setCreateOpen(false); setCreateTitle(""); setCreateDesc(""); setCreateProjectId(""); setCreatePriority("medium"); load(filters); })
+      .then(() => { setCreateOpen(false); setCreateTemplateId(""); setCreateTitle(""); setCreateDesc(""); setCreateProjectId(""); setCreatePriority("medium"); load(filters); })
       .catch((e) => flash("Failed to create issue: " + ((e as Error).message ?? e)))
       .finally(() => setCreateBusy(false));
   }, [createTitle, createDesc, createPriority, createProjectId, createBusy, flash, load, filters]);
@@ -977,6 +996,10 @@ export function Board() {
               rows={4}
               style={{ width: "100%", boxSizing: "border-box", padding: 10, marginBottom: 10, border: "1px solid var(--border-strong)", borderRadius: 6, fontSize: 14, resize: "vertical", background: "var(--bg-elevated)", color: "var(--text)" }}
             />
+            <select value={createTemplateId} onChange={(e) => applySelectedTemplate(e.target.value)} style={{ width: "100%", boxSizing: "border-box", padding: "6px 8px", marginBottom: 10, borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", color: "var(--text)" }} title="Issue template">
+              <option value="">(blank — empty issue)</option>
+              {listTemplates().map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+            </select>
             <div style={{ display: "flex", gap: 10, marginBottom: 12 }}>
               <select value={createPriority} onChange={(e) => setCreatePriority(e.target.value as IssueDto["priority"])} style={{ flex: 1, padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", color: "var(--text)" }}>
                 {(["low", "medium", "high", "urgent"] as const).map((p) => <option key={p} value={p}>{p}</option>)}
