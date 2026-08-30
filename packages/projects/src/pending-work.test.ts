@@ -147,6 +147,23 @@ describe("getPendingWork role-matched queue", () => {
     // the manager still owns seeding + assignment
     expect(w.some((i) => i.kind === "idea" || i.kind === "issue" || i.kind === "escalation")).toBe(true);
   });
+  it("architect-feature hint embeds the project's previously-rejected ideas inline (issue #260)", () => {
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('archi','archi@c.com','architect','agent',1)");
+    // a git-backed project with a previously-rejected idea on record
+    db.run("INSERT INTO projects (name, description, status, owner_id, git_repo, created_at, updated_at) VALUES ('aircade','','building',1,'dylan/aircade',1,1)");
+    const projId = db.get<{ id: number }>("SELECT id FROM projects WHERE name='aircade'")!.id;
+    db.run("INSERT INTO rejected_ideas (project_id, title, reason, created_at) VALUES (?,?,?,1)", projId, "add minesweeper", "already exists");
+    db.run("INSERT INTO rejected_ideas (project_id, title, reason, created_at) VALUES (?,?,?,2)", projId, "dark mode", null);
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, labels, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)", projId, "Suggest a new feature or improvement for aircade", "", "backlog", "low", '["architect-feature"]', 1, 1);
+    const w = getPendingWork(db, "architect");
+    const fs = w.find((x) => x.kind === "issue" && x.hint.includes("Feature-suggestion request"));
+    expect(fs).toBeDefined();
+    // the rejected ideas are right in the hint, so the architect cannot miss them
+    expect(fs!.hint).toContain("PREVIOUSLY REJECTED IDEAS FOR THIS PROJECT");
+    expect(fs!.hint).toContain("add minesweeper");
+    expect(fs!.hint).toContain("dark mode");
+  });
+
   it("architect scheduler peek no longer lists reviews (review lane is dispatched to a worker)", () => {
     db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-review','','review','high',1,1)");
     const w = getPendingWork(db, "architect");
