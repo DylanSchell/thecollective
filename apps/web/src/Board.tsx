@@ -5,6 +5,9 @@ import { TraceModal, type TraceSession } from "./TraceModal.js";
 // Issue #243: keyboard shortcuts — pure keymap + help-table builder, unit-tested
 // in keymap.test.ts. The board wires these into its keydown handler below.
 import { buildHelpTable, isLaneJumpPrefix, laneKeyToLane, type LaneKey } from "./keymap.js";
+// Issue #249: board/issues export — pure CSV/JSON serializer + client-side
+// download helper, unit-tested in export.test.ts.
+import { downloadText, issuesToCsv, issuesToJson } from "./export.js";
 
 const PRIORITY_COLORS: Record<string, string> = { low: "#64748b", medium: "#d97706", high: "#dc2626", urgent: "#7f1d1d" };
 const COLUMNS: { status: string; title: string }[] = [
@@ -350,6 +353,28 @@ export function Board() {
 
   const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(null), 4000); };
 
+  // Issue #249: export the currently-filtered issue set to CSV or JSON. The
+  // serializer is pure and dependency-free (export.ts); here we resolve the
+  // human-readable project/assignee names from the loaded lookup maps, then
+  // trigger a client-side Blob download of the file. Both formats are built
+  // from the same flattened rows, so they always agree — and both honor the
+  // active filters ("export what I'm seeing"), with a clear/full board being
+  // the default when no filters are applied.
+  const exportContext = useMemo(() => ({
+    projectName: (id: number | null) => (id != null ? projectById.get(id) ?? "" : ""),
+    assigneeName: (id: number | null) => (id != null ? userById.get(id)?.name ?? "" : ""),
+  }), [projectById, userById]);
+
+  const exportVisible = useCallback((kind: "csv" | "json") => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    if (kind === "csv") {
+      downloadText(`board-${stamp}.csv`, issuesToCsv(visibleIssues, exportContext), "text/csv;charset=utf-8");
+    } else {
+      downloadText(`board-${stamp}.json`, issuesToJson(visibleIssues, exportContext), "application/json;charset=utf-8");
+    }
+    flash("Exported " + visibleIssues.length + " issue" + (visibleIssues.length === 1 ? "" : "s"));
+  }, [visibleIssues, exportContext, flash]);
+
   // Create a new issue from the keyboard-opened form, then reload the board so
   // the new card appears immediately.
   const submitNewIssue = useCallback(() => {
@@ -577,6 +602,15 @@ export function Board() {
           <button onClick={() => { setFilters({}); setQuery(""); setHiddenStatuses(new Set()); }} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>Clear filters</button>
         )}
         <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
+          {/* Issue #249: export the currently-filtered issue set to CSV or JSON.
+              Downloads happen client-side (Blob) from the already-loaded board
+              payload; both formats honor the active filters. */}
+          <button onClick={() => exportVisible("csv")} disabled={!board}
+            title="Download the visible issues as a CSV file"
+            style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: board ? "pointer" : "default", opacity: board ? 1 : 0.5 }}>⤓ CSV</button>
+          <button onClick={() => exportVisible("json")} disabled={!board}
+            title="Download the visible issues as a JSON file"
+            style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: board ? "pointer" : "default", opacity: board ? 1 : 0.5 }}>⤓ JSON</button>
           {/* Issue #243: discoverable entry point to the shortcut help overlay. */}
           <button onClick={() => setShowHelp(true)} title="Keyboard shortcuts"
             style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>⌨ Shortcuts</button>
