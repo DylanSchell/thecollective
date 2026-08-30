@@ -83,6 +83,28 @@ export interface AgentConfigPatchRow {
   role: string; provider?: string | null; model?: string | null; base_url?: string | null; api_key?: string | null; enabled?: boolean | number;
 }
 
+// Issue #278: cross-project global search. Mirrors the /api/search payload from
+// the @collective/search package: grouped, deterministic, ranked results.
+export type SearchEntityKind = "issue" | "project" | "release" | "pr";
+export interface SearchResultDto {
+  kind: SearchEntityKind;
+  id: number;
+  title: string;
+  description: string;
+  projectId: number | null;
+  projectName: string | null;
+  url: string;
+  prNumber?: number | null;
+  status?: string | null;
+  match: "title" | "id" | "description";
+  score: number;
+}
+export interface SearchResultsDto {
+  query: string;
+  results: Record<SearchEntityKind, SearchResultDto[]>;
+  counts: Record<SearchEntityKind, number>;
+}
+
 export interface FeatureRequestInput {
   projectId: number;
   description: string;
@@ -105,6 +127,10 @@ export const api = {
   postMessage: (body: { channelId: number; body: string; threadRootId?: number }): Promise<MessageDto> =>
     fetch(`${BASE}/messages`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => j<MessageDto>(r)),
   projects: (): Promise<ProjectDto[]> => fetch(`${BASE}/projects`).then((r) => j<ProjectDto[]>(r)),
+  // Issue #278: cross-project global search. The top-nav search box calls this
+  // on the debounced query; the server returns a deterministic grouped payload.
+  search: (q: string): Promise<SearchResultsDto> =>
+    fetch(`${BASE}/search?q=${encodeURIComponent(q)}`).then((r) => j<SearchResultsDto>(r)),
   // Issue #185: deployment configuration — set the host deploy port and the
   // environment variables passed to the project's container at docker run.
   updateProject: (id: number, patch: { deployPort?: number | null; envVars?: Record<string, string> }): Promise<ProjectDto> =>
