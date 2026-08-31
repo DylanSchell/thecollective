@@ -490,6 +490,20 @@ export {
   type IssuePriority,
 } from "./templates.js";
 
+// Color-coded issue labels/tags (architect feature #302): a single predefined
+// catalog of label keys with stable name -> color, shared by the API and web so
+// chips render identically everywhere. Unknown keys fall back to a neutral chip.
+export {
+  LABEL_CATALOG,
+  UNKNOWN_LABEL_COLOR,
+  labelMeta,
+  labelColor,
+  isValidLabel,
+  sanitizeLabels,
+  matchesAllLabels,
+  type LabelDef,
+} from "./labels.js";
+
 export interface BoardColumn { status: IssueStatus; title: string; issues: Issue[]; }
 export interface Board {
   projectId: number | null;

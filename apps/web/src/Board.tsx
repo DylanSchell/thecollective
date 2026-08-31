@@ -12,6 +12,9 @@ import { downloadText, issuesToCsv, issuesToJson } from "./export.js";
 // template id into pre-filled issue fields. Imported as a subpath so only this
 // tiny module (no DB backend) lands in the web bundle.
 import { applyTemplate, listTemplates } from "@collective/issues/src/templates.js";
+// Issue #302: shared color-coded label catalog (stable key -> name + color),
+// used to render colored chips and the multi-select board label filter.
+import { LABEL_CATALOG, labelColor, labelMeta, matchesAllLabels, sanitizeLabels } from "@collective/issues/src/labels.js";
 
 const PRIORITY_COLORS: Record<string, string> = { low: "#64748b", medium: "#d97706", high: "#dc2626", urgent: "#7f1d1d" };
 const COLUMNS: { status: string; title: string }[] = [
@@ -116,6 +119,10 @@ export function Board() {
   // showing which project it belongs to.
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [filters, setFilters] = useState<BoardQuery>({});
+  // Issue #302: client-side multi-select label filter (AND semantics). Applied
+  // locally on the live board payload (like search / lane toggles), so it composes
+  // with the server-side priority/assignee filters and resets with Clear.
+  const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
   // Issue #174: client-side free-text search (title/description/id) and
   // status-lane column visibility. These are applied locally on the already-
   // loaded live board payload (issue #168) rather than round-tripping the
@@ -137,7 +144,6 @@ export function Board() {
   // Label editor (issue #102): the board can FILTER by label but had no way to
   // APPLY labels. The detail popup edits them via the PATCH issues/:id route
   // (labels are persisted server-side as a string[]).
-  const [labelDraft, setLabelDraft] = useState<string>("");
 
   // Issue #243: keyboard shortcuts. `selectedId` is the card the operator is
   // navigating with j/k/g+[lane]; `pendingG` arms the g+[lane] chord; `showHelp`
@@ -227,23 +233,25 @@ export function Board() {
   const filteredBoard = useMemo(() => {
     if (!board) return null;
     const q = query.trim().toLowerCase();
+    const hasLabelFilter = selectedLabels.length > 0;
     return {
       ...board,
       columns: board.columns
         .filter((c) => !hiddenStatuses.has(c.status))
-        .map((c) => {
-          if (!q) return c;
-          return {
-            ...c,
-            issues: c.issues.filter((i) =>
-              String(i.id).includes(q)
+        .map((c) => ({
+          ...c,
+          issues: c.issues.filter((i) => {
+            // Issue #302: multi-select label filter — keep only issues carrying
+            // ALL selected labels (AND), composed with search + hidden lanes.
+            if (hasLabelFilter && !matchesAllLabels(i.labels, selectedLabels)) return false;
+            if (!q) return true;
+            return String(i.id).includes(q)
               || i.title.toLowerCase().includes(q)
-              || (i.description ?? "").toLowerCase().includes(q),
-            ),
-          };
-        }),
+              || (i.description ?? "").toLowerCase().includes(q);
+          }),
+        })),
     };
-  }, [board, query, hiddenStatuses]);
+  }, [board, query, hiddenStatuses, selectedLabels]);
 
   // Issue #174: show/hide a column by status-lane. Hiding a whole column does
   // not disturb the relative order of the cards in the other lanes, so in-lane
@@ -368,7 +376,8 @@ export function Board() {
 
   const hasActiveFilters = Object.keys(filters).length > 0
     || query.trim() !== ""
-    || hiddenStatuses.size > 0;
+    || hiddenStatuses.size > 0
+    || selectedLabels.length > 0;
 
   const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(null), 4000); };
 
@@ -443,20 +452,16 @@ export function Board() {
     });
   }, [flash, load, filters]);
 
-  // Add a label to the detail popup's issue: trims, dedupes, and ignores blanks.
-  const addLabel = (id: number, raw: string) => {
-    const label = raw.trim().replace(/\s+/g, " ");
-    if (!label) return;
-    if (!detailIssue || detailIssue.id !== id) return;
-    if (detailIssue.labels.includes(label)) { setLabelDraft(""); return; }
-    saveLabels(id, [...detailIssue.labels, label]);
-    setLabelDraft("");
-  };
-
-  const removeLabel = (id: number, label: string) => {
-    if (!detailIssue || detailIssue.id !== id) return;
-    saveLabels(id, detailIssue.labels.filter((l) => l !== label));
-  };
+  // Issue #302: toggle a catalog label on the detail popup's item. Sanitizes so
+  // only predefined keys are ever persisted; optimistic update + revert on error.
+  const toggleDetailLabel = useCallback((key: string) => {
+    if (!detailIssue) return;
+    const next =
+      detailIssue.labels.includes(key)
+        ? detailIssue.labels.filter((l) => l !== key)
+        : [...detailIssue.labels, key];
+    saveLabels(detailIssue.id, sanitizeLabels(next));
+  }, [detailIssue, saveLabels]);
 
   const moveIssue = useCallback((id: number, toStatus: string) => {
     if (!board) return;
@@ -510,8 +515,12 @@ export function Board() {
     });
   }, [board, filters, load]);
 
+  // Issue #302: multi-select label filter — toggling a label adds/removes it
+  // from the selected set; the board keeps issues carrying ALL of them (AND).
   const toggleLabel = (label: string) => {
-    setFilters((f) => ({ ...f, label: f.label === label ? undefined : label }));
+    setSelectedLabels((s) =>
+      s.includes(label) ? s.filter((l) => l !== label) : [...s, label],
+    );
   };
 
   // Issue #202: delete a board item from any lane. Confirms before calling the
@@ -591,13 +600,18 @@ export function Board() {
         {labelOptions.length > 0 && (
           <span style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}>
             Labels
-            {labelOptions.map((l) => (
-              <button key={l} onClick={() => toggleLabel(l)}
-                style={{ fontSize: 12, padding: "3px 10px", borderRadius: 999, border: "1px solid var(--border-strong)",
-                  background: filters.label === l ? "var(--accent)" : "var(--bg-elevated)", color: filters.label === l ? "#fff" : "var(--text-secondary)", cursor: "pointer" }}>
-                {l}
-              </button>
-            ))}
+            {labelOptions.map((l) => {
+              const active = selectedLabels.includes(l);
+              const color = labelColor(l);
+              return (
+                <button key={l} onClick={() => toggleLabel(l)}
+                  title={active ? "Filter out " + (labelMeta(l)?.name ?? l) : "Filter by " + (labelMeta(l)?.name ?? l)}
+                  style={{ fontSize: 12, padding: "3px 10px", borderRadius: 999, border: "1px solid " + (active ? color : "var(--border-strong)"),
+                    background: active ? color : "var(--bg-elevated)", color: active ? "#fff" : "var(--text-secondary)", cursor: "pointer", fontWeight: 600 }}>
+                  {labelMeta(l)?.name ?? l}
+                </button>
+              );
+            })}
           </span>
         )}
         {/* Issue #174: status-lane visibility chips — show/hide whole columns.
@@ -618,7 +632,7 @@ export function Board() {
           })}
         </span>
         {hasActiveFilters && (
-          <button onClick={() => { setFilters({}); setQuery(""); setHiddenStatuses(new Set()); }} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>Clear filters</button>
+          <button onClick={() => { setFilters({}); setQuery(""); setHiddenStatuses(new Set()); setSelectedLabels([]); }} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>Clear filters</button>
         )}
         <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
           {/* Issue #249: export the currently-filtered issue set to CSV or JSON.
@@ -746,10 +760,13 @@ export function Board() {
                         )}
                         <RankBadge rank={i.spec_rank} />
                       </div>
+                      {/* Issue #302: colored label chips (stable catalog color per key). */}
                       {i.labels.length > 0 && (
                         <div style={{ display: "flex", gap: 4, marginTop: 6, flexWrap: "wrap" }}>
                           {i.labels.map((l) => (
-                            <span key={l} style={{ fontSize: 11, padding: "1px 8px", borderRadius: 999, background: "var(--accent-soft)", color: "var(--accent-text)" }}>{l}</span>
+                            <span key={l} title={labelMeta(l)?.name ?? l} style={{ fontSize: 10, padding: "1px 8px", borderRadius: 999, background: labelColor(l), color: "#fff", fontWeight: 600, whiteSpace: "nowrap" }}>
+                              {labelMeta(l)?.name ?? l}
+                            </span>
                           ))}
                         </div>
                       )}
@@ -822,7 +839,7 @@ export function Board() {
                   </select>
                   <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 999, background: "var(--bg-muted)", color: "var(--text-secondary)" }}>{detailIssue.status}</span>
                   {detailIssue.labels.length > 0 && detailIssue.labels.map((l) => (
-                    <span key={l} style={{ fontSize: 11, padding: "1px 8px", borderRadius: 999, background: "var(--accent-soft)", color: "var(--accent-text)" }}>{l}</span>
+                    <span key={l} title={labelMeta(l)?.name ?? l} style={{ fontSize: 11, padding: "1px 8px", borderRadius: 999, background: labelColor(l), color: "#fff", fontWeight: 600 }}>{labelMeta(l)?.name ?? l}</span>
                   ))}
                   {detailIssue.spec && detailIssue.spec.trim() !== "" && (
                     <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "var(--warning-bg)", color: "var(--warning-text)", fontWeight: 600 }}>spec</span>
@@ -845,43 +862,25 @@ export function Board() {
               <div style={{ fontSize: 13, whiteSpace: "pre-wrap", marginTop: 4, lineHeight: 1.5 }}>{detailIssue.description || "(no description)"}</div>
             </div>
 
-            {/* Labels (issue #102): the board filters by label but had no way to
-                apply them. This editor adds/removes labels on the item, persisted
-                via PATCH issues/:id. Existing board labels are quick-add chips. */}
+            {/* Labels (issue #302): the fixed label catalog as toggleable, colored
+                chips. Clicking a chip adds/removes that label on the item, persisted
+                via PATCH issues/:id. Custom label creation is out of scope. */}
             <div style={{ marginBottom: 16 }}>
               <strong style={{ fontSize: 13, color: "var(--text-muted)" }}>Labels</strong>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6, alignItems: "center" }}>
-                {detailIssue.labels.map((l) => (
-                  <span key={l} title="Click to remove"
-                    onClick={() => removeLabel(detailIssue.id, l)}
-                    style={{ fontSize: 12, padding: "2px 10px", borderRadius: 999, background: "var(--accent-soft)", color: "var(--accent-text)", cursor: "pointer", border: "1px solid var(--accent-border)" }}>
-                    {l} ✕
-                  </span>
-                ))}
-                {detailIssue.labels.length === 0 && <span style={{ fontSize: 12, color: "var(--text-faint)", fontStyle: "italic" }}>no labels</span>}
-                <input
-                  value={labelDraft}
-                  onChange={(e) => setLabelDraft(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addLabel(detailIssue.id, labelDraft); } }}
-                  placeholder="new label…"
-                  style={{ padding: "5px 8px", borderRadius: 6, border: "1px solid var(--border-strong)", fontSize: 12, width: 110 }}
-                />
-                <button onClick={() => addLabel(detailIssue.id, labelDraft)}
-                  style={{ fontSize: 12, padding: "5px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>Add</button>
-              </div>
-              {labelOptions.length > 0 && (
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8, alignItems: "center" }}>
-                  <span style={{ fontSize: 11, color: "var(--text-faint)" }}>Existing:</span>
-                  {labelOptions.filter((l) => !detailIssue.labels.includes(l)).map((l) => (
-                    <button key={l} onClick={() => addLabel(detailIssue.id, l)}
-                      style={{ fontSize: 11, padding: "2px 10px", borderRadius: 999, border: "1px dashed var(--border-strong)", background: "var(--bg-sunken)", color: "var(--text-secondary)", cursor: "pointer" }}>
-                      + {l}
+                {LABEL_CATALOG.map((l) => {
+                  const on = detailIssue.labels.includes(l.key);
+                  return (
+                    <button key={l.key} title={on ? "Remove " + l.name : "Add " + l.name}
+                      onClick={() => toggleDetailLabel(l.key)}
+                      style={{ fontSize: 11, padding: "2px 10px", borderRadius: 999, border: "1px solid " + (on ? l.color : "var(--border-strong)"),
+                        background: on ? l.color : "var(--bg-sunken)", color: on ? "#fff" : "var(--text-secondary)", cursor: "pointer", fontWeight: 600 }}>
+                      {on ? "✓ " : "+ "}{l.name}
                     </button>
-                  ))}
-                </div>
-              )}
+                  );
+                })}
+              </div>
             </div>
-
             {/* Metadata */}
             <div style={{ display: "flex", gap: 16, fontSize: 12, color: "var(--text-muted)", marginBottom: 16, flexWrap: "wrap" }}>
               {/* Issue #186: show the project this issue belongs to. */}
