@@ -1788,6 +1788,56 @@ describe("recurring scheduled issues API (issue #321)", () => {
   });
 });
 
+describe("saved named board views API (issue #344)", () => {
+  it("creates, lists, applies (via GET), renames, and deletes a view", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+
+    // Empty list initially.
+    let res = await req(app, "/api/views");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([]);
+
+    // Create a saved view (serialized filter spec).
+    const viewSpec = "priority=high&labels=bug&search=urgent";
+    res = await req(app, "/api/views", { method: "POST", body: { name: "Urgent bugs", viewSpec } });
+    expect(res.status).toBe(201);
+    const view = (await res.json()) as any;
+    expect(view.name).toBe("Urgent bugs");
+    expect(view.view_spec).toBe(viewSpec);
+    const id = view.id;
+
+    // Listed.
+    res = await req(app, "/api/views");
+    const list = (await res.json()) as any[];
+    expect(list.length).toBe(1);
+    expect(list[0].view_spec).toBe(viewSpec);
+
+    // Rename.
+    res = await req(app, `/api/views/${id}`, { method: "PATCH", body: { name: "High priority" } });
+    expect((await res.json() as any).name).toBe("High priority");
+
+    // Delete.
+    res = await req(app, `/api/views/${id}`, { method: "DELETE" });
+    expect(res.status).toBe(200);
+    expect((await res.json() as any).deleted).toBe(true);
+    res = await req(app, "/api/views");
+    expect(await res.json()).toEqual([]);
+  });
+
+  it("rejects a duplicate name and an unparseable spec", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    await req(app, "/api/views", { method: "POST", body: { name: "Dup", viewSpec: "priority=high" } });
+    // Duplicate name -> 409.
+    const dup = await req(app, "/api/views", { method: "POST", body: { name: "Dup", viewSpec: "priority=low" } });
+    expect(dup.status).toBe(409);
+    // Unparseable spec -> 400.
+    const bad = await req(app, "/api/views", { method: "POST", body: { name: "Bad", viewSpec: "assigneeId=abc" } });
+    expect(bad.status).toBe(400);
+  });
+});
+
 describe("GET /api/projects/:id/env-config (issue #327)", () => {
   it("404s for an unknown project", async () => {
     const { db } = seedDb();

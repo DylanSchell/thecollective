@@ -1,4 +1,4 @@
-import type { ActivityDto, ChannelDto, DeletedIssueDto, EnvConfigDto, IdeaDto, IssueDto, MessageDto, ProjectActivityDto, ProjectDto, RecurrenceDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto } from "@collective/contracts";
+import type { ActivityDto, ChannelDto, DeletedIssueDto, EnvConfigDto, IdeaDto, IssueDto, MessageDto, ProjectActivityDto, ProjectDto, RecurrenceDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto, ViewDto } from "@collective/contracts";
 
 export interface BoardDto {
   projectId: number | null;
@@ -251,6 +251,18 @@ export const api = {
     fetch(`${BASE}/recurrences/${id}/resume`, { method: "POST" }).then((r) => j<RecurrenceDto>(r)),
   deleteRecurrence: (id: number): Promise<{ deleted: boolean; id: number }> =>
     fetch(`${BASE}/recurrences/${id}`, { method: "DELETE" }).then((r) => j<{ deleted: boolean; id: number }>(r)),
+
+  // Saved named board views (issue #344): persist a board filter combination
+  // as a named, per-project preset. Additive metadata only — saving/applying/
+  // renaming/deleting a view never mutates issues or board state.
+  views: (projectId?: number): Promise<ViewDto[]> =>
+    fetch(`${BASE}/views${projectId != null ? `?projectId=${projectId}` : ""}`).then((r) => j<ViewDto[]>(r)),
+  createView: (body: { name: string; viewSpec: string; projectId?: number }): Promise<ViewDto> =>
+    fetch(`${BASE}/views`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => j<ViewDto>(r)),
+  renameView: (id: number, name: string): Promise<ViewDto> =>
+    fetch(`${BASE}/views/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }).then((r) => j<ViewDto>(r)),
+  deleteView: (id: number): Promise<{ deleted: boolean; id: number }> =>
+    fetch(`${BASE}/views/${id}`, { method: "DELETE" }).then((r) => j<{ deleted: boolean; id: number }>(r)),
 
   // Public feature-request form (issue #63). Parses the server's error message so
   // the form can show a friendly validation message instead of a raw status text.

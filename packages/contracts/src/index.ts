@@ -262,3 +262,21 @@ export const UpdateRecurrenceInput = z.object({
   enabled: z.number().int().min(0).max(1).optional(),
 });
 export type RecurrenceDto = z.infer<typeof RecurrenceSchema>;
+// ---------- Saved named board views (issue #344) ----------
+export const ViewSchema = z.object({
+  id: z.number(),
+  project_id: z.number().nullable(),
+  name: z.string(),
+  view_spec: z.string(),
+  created_at: z.number(),
+  updated_at: z.number(),
+});
+export const CreateViewInput = z.object({
+  projectId: z.number().optional(),
+  name: z.string().min(1),
+  viewSpec: z.string().min(1),
+});
+export const UpdateViewInput = z.object({
+  name: z.string().min(1).optional(),
+});
+export type ViewDto = z.infer<typeof ViewSchema>;
