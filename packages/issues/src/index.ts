@@ -504,6 +504,35 @@ export {
   type LabelDef,
 } from "./labels.js";
 
+// Recurring scheduled issues (architect feature #321): a template configured
+// with a cadence that a deterministic scheduler sweep materializes into a new
+// issue on each due date (pausable, no duplicate runs).
+export {
+  listRecurrences,
+  getRecurrence,
+  createRecurrence,
+  updateRecurrence,
+  pauseRecurrence,
+  resumeRecurrence,
+  deleteRecurrence,
+  sweepRecurrences,
+  type Recurrence,
+  type RecurrenceInput,
+  type RecurrenceUpdate,
+  type RecurrenceMaterialization,
+} from "./recurrences.js";
+
+// Pure next-occurrence scheduler helper (DST-safe, timezone-aware). Exported
+// for tests and the web UI's next-run preview.
+export {
+  nextOccurrence,
+  cadenceLabel,
+  isCadence,
+  defaultTimezone,
+  CADENCES,
+  type Cadence,
+} from "./recurrence.js";
+
 export interface BoardColumn { status: IssueStatus; title: string; issues: Issue[]; }
 export interface Board {
   projectId: number | null;

@@ -1,4 +1,4 @@
-import type { ActivityDto, ChannelDto, IdeaDto, IssueDto, MessageDto, ProjectActivityDto, ProjectDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto } from "@collective/contracts";
+import type { ActivityDto, ChannelDto, IdeaDto, IssueDto, MessageDto, ProjectActivityDto, ProjectDto, RecurrenceDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto } from "@collective/contracts";
 
 export interface BoardDto {
   projectId: number | null;
@@ -233,6 +233,18 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ rows, resetRoles }),
     }).then((r) => j(r)),
+
+  // Recurring scheduled issues (issue #321): manage templates that auto-create
+  // a new issue on a cadence. Pausing/deleting never removes created issues.
+  recurrences: (): Promise<RecurrenceDto[]> => fetch(`${BASE}/recurrences`).then((r) => j<RecurrenceDto[]>(r)),
+  createRecurrence: (body: { templateId: string; cadence: string; projectId?: number; nextRunAt?: number }): Promise<RecurrenceDto> =>
+    fetch(`${BASE}/recurrences`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => j<RecurrenceDto>(r)),
+  pauseRecurrence: (id: number): Promise<RecurrenceDto> =>
+    fetch(`${BASE}/recurrences/${id}/pause`, { method: "POST" }).then((r) => j<RecurrenceDto>(r)),
+  resumeRecurrence: (id: number): Promise<RecurrenceDto> =>
+    fetch(`${BASE}/recurrences/${id}/resume`, { method: "POST" }).then((r) => j<RecurrenceDto>(r)),
+  deleteRecurrence: (id: number): Promise<{ deleted: boolean; id: number }> =>
+    fetch(`${BASE}/recurrences/${id}`, { method: "DELETE" }).then((r) => j<{ deleted: boolean; id: number }>(r)),
 
   // Public feature-request form (issue #63). Parses the server's error message so
   // the form can show a friendly validation message instead of a raw status text.

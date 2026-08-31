@@ -1712,3 +1712,51 @@ describe("cross-project global search (issue #278)", () => {
     }
   });
 });
+
+describe("recurring scheduled issues API (issue #321)", () => {
+  it("creates, lists, pauses, resumes, and deletes a recurrence via the routes", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+
+    // Empty list initially.
+    let res = await req(app, "/api/recurrences");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([]);
+
+    // Create a weekly recurrence from the feature template.
+    res = await req(app, "/api/recurrences", { method: "POST", body: { templateId: "feature", cadence: "weekly" } });
+    expect(res.status).toBe(201);
+    const rec = (await res.json()) as any;
+    expect(rec.template_id).toBe("feature");
+    expect(rec.cadence).toBe("weekly");
+    expect(rec.enabled).toBe(1);
+    const id = rec.id;
+
+    // Listed.
+    res = await req(app, "/api/recurrences");
+    const list = (await res.json()) as any[];
+    expect(list.length).toBe(1);
+
+    // Pause -> enabled 0.
+    res = await req(app, `/api/recurrences/${id}/pause`, { method: "POST" });
+    expect((await res.json() as any).enabled).toBe(0);
+
+    // Resume -> enabled 1.
+    res = await req(app, `/api/recurrences/${id}/resume`, { method: "POST" });
+    expect((await res.json() as any).enabled).toBe(1);
+
+    // Delete.
+    res = await req(app, `/api/recurrences/${id}`, { method: "DELETE" });
+    expect(res.status).toBe(200);
+    expect((await res.json() as any).deleted).toBe(true);
+    res = await req(app, "/api/recurrences");
+    expect(await res.json()).toEqual([]);
+  });
+
+  it("rejects an invalid cadence on create", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const res = await req(app, "/api/recurrences", { method: "POST", body: { templateId: "feature", cadence: "yearly" } });
+    expect(res.status).toBe(400);
+  });
+});

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import type { IssueDto, ProjectDto } from "@collective/contracts";
+import type { IssueDto, ProjectDto, RecurrenceDto } from "@collective/contracts";
 import { api, type BoardDto, type BoardQuery } from "./api.js";
 import { TraceModal, type TraceSession } from "./TraceModal.js";
 // Issue #243: keyboard shortcuts — pure keymap + help-table builder, unit-tested
@@ -12,6 +12,9 @@ import { downloadText, issuesToCsv, issuesToJson } from "./export.js";
 // template id into pre-filled issue fields. Imported as a subpath so only this
 // tiny module (no DB backend) lands in the web bundle.
 import { applyTemplate, listTemplates } from "@collective/issues/src/templates.js";
+// Recurring scheduled issues (issue #321): pure next-occurrence helper for the
+// recurring-template next-run preview in the management modal.
+import { nextOccurrence, cadenceLabel, type Cadence } from "@collective/issues/src/recurrence.js";
 // Issue #302: shared color-coded label catalog (stable key -> name + color),
 // used to render colored chips and the multi-select board label filter.
 import { LABEL_CATALOG, labelColor, labelMeta, matchesAllLabels, sanitizeLabels } from "@collective/issues/src/labels.js";
@@ -162,6 +165,19 @@ export function Board() {
   const [createPriority, setCreatePriority] = useState<IssueDto["priority"]>("medium");
   const [createProjectId, setCreateProjectId] = useState<number | "">("");
   const [createBusy, setCreateBusy] = useState(false);
+
+  // Recurring scheduled issues (issue #321): management modal state.
+  const [recurringOpen, setRecurringOpen] = useState(false);
+  const [recurrences, setRecurrences] = useState<RecurrenceDto[]>([]);
+  const [recurringTemplate, setRecurringTemplate] = useState("feature");
+  const [recurringCadence, setRecurringCadence] = useState<Cadence>("weekly");
+  const [recurringProject, setRecurringProject] = useState<number | "">("");
+  const loadRecurrences = useCallback(() => {
+    api.recurrences().then(setRecurrences).catch(console.error);
+  }, []);
+  useEffect(() => {
+    if (recurringOpen) loadRecurrences();
+  }, [recurringOpen, loadRecurrences]);
 
   // Applying a template pre-fills title/description/priority from its skeleton.
   // The operator can still edit every field before saving. An unknown/empty id
@@ -419,6 +435,29 @@ export function Board() {
       .finally(() => setCreateBusy(false));
   }, [createTitle, createDesc, createPriority, createProjectId, createBusy, flash, load, filters]);
 
+  // Recurring scheduled issues (issue #321): create a recurrence from a template
+  // + cadence, then refresh the list. Pause/resume/delete only manage the
+  // schedule — already-created issues stay on the board.
+  const createRecurrence = useCallback(() => {
+    api.createRecurrence({
+      templateId: recurringTemplate,
+      cadence: recurringCadence,
+      projectId: recurringProject === "" ? undefined : Number(recurringProject),
+    })
+      .then(() => { loadRecurrences(); flash("Recurring template scheduled"); })
+      .catch((e) => flash("Failed to schedule: " + ((e as Error).message ?? e)));
+  }, [recurringTemplate, recurringCadence, recurringProject, loadRecurrences, flash]);
+  const pauseRecurrence = useCallback((id: number) => {
+    api.pauseRecurrence(id).then(loadRecurrences).catch((e) => flash("Failed to pause: " + ((e as Error).message ?? e)));
+  }, [loadRecurrences, flash]);
+  const resumeRecurrence = useCallback((id: number) => {
+    api.resumeRecurrence(id).then(loadRecurrences).catch((e) => flash("Failed to resume: " + ((e as Error).message ?? e)));
+  }, [loadRecurrences, flash]);
+  const deleteRecurrence = useCallback((id: number) => {
+    if (!confirm("Delete this recurrence? Already-created issues are kept.")) return;
+    api.deleteRecurrence(id).then(loadRecurrences).catch((e) => flash("Failed to delete: " + ((e as Error).message ?? e)));
+  }, [loadRecurrences, flash]);
+
   // Issue #102: persist an item's labels through the PATCH issues/:id route.
   // Optimistically updates the open detail popup, and reverts with a notice if
   // the server rejects it.
@@ -657,6 +696,10 @@ export function Board() {
           {/* Issue #243: discoverable entry point to the shortcut help overlay. */}
           <button onClick={() => setShowHelp(true)} title="Keyboard shortcuts"
             style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>⌨ Shortcuts</button>
+          {/* Issue #321: recurring scheduled issues — manage templates that
+              auto-create a new issue on a cadence. */}
+          <button onClick={() => setRecurringOpen(true)} title="Recurring templates"
+            style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>♻ Recurring</button>
           <span style={{ fontSize: 12, color: "var(--text-muted)" }}>WIP limits: in_progress ≤ 1 · review ≤ 2 · deploy = pending deployment · drag within a lane to reorder</span>
         </span>
       </div>
@@ -1023,6 +1066,60 @@ export function Board() {
               disabled={!createTitle.trim() || createBusy}
               style={{ width: "100%", padding: 10, borderRadius: 6, border: "none", background: createTitle.trim() && !createBusy ? "var(--accent)" : "var(--border-strong)", color: "#fff", fontWeight: 600, cursor: createTitle.trim() && !createBusy ? "pointer" : "default", fontSize: 14 }}
             >{createBusy ? "Creating…" : "Create issue"}</button>
+          </div>
+        </div>
+      )}
+      {recurringOpen && (
+        <div onClick={() => setRecurringOpen(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1100, padding: 16 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ background: "var(--bg-panel)", border: "1px solid var(--border-strong)", borderRadius: 12, maxWidth: 640, width: "100%", maxHeight: "86vh", overflowY: "auto", padding: 18, boxShadow: "0 20px 50px rgba(0,0,0,0.4)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <h2 style={{ fontSize: 17, margin: 0 }}>Recurring templates</h2>
+              <button onClick={() => setRecurringOpen(false)} title="Close" style={{ border: "none", background: "none", cursor: "pointer", fontSize: 18, color: "var(--text-secondary)" }}>✕</button>
+            </div>
+            <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 0 }}>Mark a reusable template as recurring and the board auto-creates a new issue on each due date. Pausing/deleting a recurrence never removes already-created issues.</p>
+
+            {/* Create a new recurrence. */}
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 16, padding: 12, border: "1px solid var(--border-strong)", borderRadius: 8 }}>
+              <select value={recurringTemplate} onChange={(e) => setRecurringTemplate(e.target.value)} title="Template" style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", color: "var(--text)" }}>
+                {listTemplates().map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+              </select>
+              <select value={recurringCadence} onChange={(e) => setRecurringCadence(e.target.value as Cadence)} title="Cadence" style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", color: "var(--text)" }}>
+                {(["daily", "weekly", "monthly"] as const).map((c) => <option key={c} value={c}>{cadenceLabel(c)}</option>)}
+              </select>
+              <select value={recurringProject} onChange={(e) => setRecurringProject(e.target.value === "" ? "" : Number(e.target.value))} title="Project" style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", color: "var(--text)" }}>
+                <option value="">No project</option>
+                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+              <button onClick={createRecurrence} style={{ padding: "6px 14px", borderRadius: 6, border: "none", background: "var(--accent)", color: "#fff", fontWeight: 600, cursor: "pointer" }}>Schedule</button>
+            </div>
+
+            {/* List existing recurrences with schedule + next-run preview. */}
+            {recurrences.length === 0 ? (
+              <p style={{ fontSize: 13, color: "var(--text-muted)" }}>No recurring templates yet.</p>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {recurrences.map((r) => {
+                  const tpl = listTemplates().find((t) => t.id === r.template_id);
+                  const next = nextOccurrence(r.cadence as Cadence, r.next_run_at);
+                  return (
+                    <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", border: "1px solid var(--border-strong)", borderRadius: 8, background: "var(--bg-elevated)" }}>
+                      <span style={{ flex: 1, display: "flex", flexDirection: "column", gap: 2 }}>
+                        <span style={{ fontSize: 13, fontWeight: 600 }}>{tpl?.label ?? r.template_id}{r.enabled ? "" : " (paused)"}</span>
+                        <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                          {cadenceLabel(r.cadence as Cadence)} · next run {new Date(next).toLocaleString()}
+                        </span>
+                      </span>
+                      {r.enabled ? (
+                        <button onClick={() => pauseRecurrence(r.id)} style={{ fontSize: 11, padding: "3px 9px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-sunken)", cursor: "pointer" }}>Pause</button>
+                      ) : (
+                        <button onClick={() => resumeRecurrence(r.id)} style={{ fontSize: 11, padding: "3px 9px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--accent)", color: "#fff", cursor: "pointer" }}>Resume</button>
+                      )}
+                      <button onClick={() => deleteRecurrence(r.id)} style={{ fontSize: 11, padding: "3px 9px", borderRadius: 6, border: "1px solid var(--danger-border)", background: "transparent", color: "var(--danger-text)", cursor: "pointer" }}>Delete</button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}

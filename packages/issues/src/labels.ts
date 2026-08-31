@@ -30,6 +30,7 @@ export const LABEL_CATALOG: LabelDef[] = [
   { key: "chore", name: "Chore", color: "#64748b" }, // gray
   { key: "architect-feature", name: "Architect", color: "#16a34a" }, // green
   { key: "research", name: "Research", color: "#ea580c" }, // orange
+  { key: "recurring", name: "Recurring", color: "#0891b2" }, // cyan (issue #321)
 ];
 
 /** Fixed neutral color for label keys that are not part of the catalog. */
