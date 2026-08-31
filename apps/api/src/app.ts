@@ -523,6 +523,13 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     const perGroup = c.req.query("limit") ? Number(c.req.query("limit")) : undefined;
     return c.json(search.searchAll(db, q, { gitBase: gitHostBaseUrl || "https://git", perGroup }));
   });
+  // Issue #338 — Deleted view: list soft-deleted issues (newest first),
+  // optionally scoped to one project via ?projectId=. Registered before the
+  // /api/issues/:id route so "deleted" is not parsed as an id.
+  app.get("/api/issues/deleted", (c) => {
+    const projectId = c.req.query("projectId") ? Number(c.req.query("projectId")) : undefined;
+    return c.json(issues.listDeleted(db, projectId != null ? { projectId } : undefined));
+  });
   app.get("/api/issues/:id", (c) => {
     const i = issues.getIssue(db, Number(c.req.param("id")));
     return i ? c.json(i) : c.json({ error: "not found" }, 404);
@@ -572,7 +579,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // short note explaining why the idea was rejected, which is persisted so the
     // architect does not re-suggest the idea later. Absent => reason null.
     const reason = c.req.query("reason") ? String(c.req.query("reason")).trim() || null : null;
-    const out = issues.deleteIssue(db, id, { force });
+    const out = issues.deleteIssue(db, id, { force, deletedBy: s?.email ?? "operator" });
     if (!out.ok) {
       if (out.code === "not_found") return c.json({ error: "not found" }, 404);
       if (out.code === "in_progress") return c.json({ error: `issue is in progress and claimed by ${out.claimedBy}; unassign or close it first`, status: "in_progress", claimedBy: out.claimedBy }, 409);
@@ -618,14 +625,18 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     });
     return c.json({ deleted: true, id: out.id });
   });
-  // Issue #202: restore a soft-deleted issue (operator/manager only — an
-  // accidental delete is recoverable). Release/PR references were cleared on
-  // delete and are not restored; the issue simply reappears on the board.
+  // Issue #202/#338: restore a soft-deleted issue (operator/manager only — an
+  // accidental delete is recoverable). Restores to its prior lane by default,
+  // or to a chosen lane via ?status= (a Deleted view may offer a re-lane).
+  // Release/PR references were cleared on delete and are not restored; the
+  // rejected-ideas capture is never resurrected either.
   app.post("/api/issues/:id/restore", (c) => {
     const s = bearer(c);
     if (s && s.role !== "manager") return c.json({ error: "forbidden: only an operator/manager can restore" }, 403);
     const id = Number(c.req.param("id"));
-    const restored = issues.restoreIssue(db, id);
+    const statusParam = c.req.query("status");
+    const status = statusParam && (["backlog","todo","in_progress","review","deploy","done"] as const).includes(statusParam as any) ? (statusParam as any) : undefined;
+    const restored = issues.restoreDeleted(db, id, { status });
     if (!restored) return c.json({ error: "not found" }, 404);
     logActivity(db, {
       actorId: s?.userId ?? 1,

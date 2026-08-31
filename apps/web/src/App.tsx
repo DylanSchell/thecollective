@@ -12,6 +12,7 @@ import { FeatureRequest } from "./FeatureRequest.js";
 import { ThemeToggle } from "./ThemeToggle.js";
 import { useTheme } from "./useTheme.js";
 import { GlobalSearch } from "./GlobalSearch.js";
+import { Deleted } from "./Deleted.js";
 
 // Public intake route (issue #63). The SPA fallback serves index.html for these
 // paths, so we read the pathname to render the feature-request form standalone.
@@ -22,7 +23,7 @@ const MENTION_RE = /(@[A-Za-z][A-Za-z0-9_.-]*)/g;
 // Pathname routing for the top-level pages (the SPA fallback serves index.html
 // for these paths): the active tab derives from the URL, so a refresh lands on
 // the same page and browser back/forward work. "/" defaults to the Board.
-const VIEW_PATHS = ["board", "dashboard", "chat", "settings", "releases", "changelog", "agents", "analytics"] as const;
+const VIEW_PATHS = ["board", "dashboard", "chat", "settings", "releases", "changelog", "agents", "analytics", "deleted"] as const;
 type View = (typeof VIEW_PATHS)[number];
 function viewFromPath(p: string): View {
   const seg = p.split("/")[1] ?? "";
@@ -225,6 +226,7 @@ export function App() {
         <button onClick={() => navigate("/changelog")} style={tabStyle(view === "changelog")}>Changelog</button>
         <button onClick={() => navigate("/agents")} style={tabStyle(view === "agents")}>Agents</button>
         <button onClick={() => navigate("/analytics")} style={tabStyle(view === "analytics")}>Analytics</button>
+        <button onClick={() => navigate("/deleted")} style={tabStyle(view === "deleted")}>Deleted</button>
         {/* Issue #278: cross-project global search — searches across every project.
             On the board view its own "/" focuses the per-project search, so the
             global shortcut is disabled there (complementary, not a replacement). */}
@@ -268,6 +270,8 @@ export function App() {
         <div style={{ flex: 1, minHeight: 0 }}><Agents /></div>
       ) : view === "analytics" ? (
         <div style={{ flex: 1, minHeight: 0 }}><Analytics /></div>
+      ) : view === "deleted" ? (
+        <div style={{ flex: 1, minHeight: 0 }}><Deleted /></div>
       ) : (
         <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
       <aside style={{ width: 220, borderRight: "1px solid var(--border)", padding: 12, background: "var(--bg-subtle)" }}>
