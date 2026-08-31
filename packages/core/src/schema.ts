@@ -168,6 +168,20 @@ export const SCHEMA_SQL = [
     rejected_by TEXT,
     created_at INTEGER NOT NULL
   )`,
+  // Recurring scheduled issues (issue #321): a template configured with a
+  // cadence that the scheduler materializes into a new issue on each due date.
+  // Deleting a recurrence row never touches already-created issues — it only
+  // stops future materialization.
+  `CREATE TABLE IF NOT EXISTS recurrences (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER,
+    template_id TEXT NOT NULL,
+    cadence TEXT NOT NULL,
+    next_run_at INTEGER NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
 ];
 
 /**
@@ -250,5 +264,17 @@ export const MIGRATION_SQL = [
     reason TEXT,
     rejected_by TEXT,
     created_at INTEGER NOT NULL
+  )`,
+  // Recurring scheduled issues (issue #321). SCHEMA_SQL covers fresh DBs; this
+  // backfills DBs created before the table existed (idempotent).
+  `CREATE TABLE IF NOT EXISTS recurrences (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER,
+    template_id TEXT NOT NULL,
+    cadence TEXT NOT NULL,
+    next_run_at INTEGER NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
   )`,
 ];

@@ -212,3 +212,26 @@ export const ChatEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("channel.created"), channel: ChannelSchema }),
 ]);
 export type ChatEventDto = z.infer<typeof ChatEventSchema>;
+// ---------- Recurring scheduled issues (issue #321) ----------
+export const RecurrenceSchema = z.object({
+  id: z.number(),
+  project_id: z.number().nullable(),
+  template_id: z.string(),
+  cadence: z.enum(["daily", "weekly", "monthly"]),
+  next_run_at: z.number(),
+  enabled: z.number(),
+  created_at: z.number(),
+  updated_at: z.number(),
+});
+export const CreateRecurrenceInput = z.object({
+  projectId: z.number().optional(),
+  templateId: z.string().min(1),
+  cadence: z.enum(["daily", "weekly", "monthly"]),
+  nextRunAt: z.number().optional(),
+});
+export const UpdateRecurrenceInput = z.object({
+  cadence: z.enum(["daily", "weekly", "monthly"]).optional(),
+  nextRunAt: z.number().optional(),
+  enabled: z.number().int().min(0).max(1).optional(),
+});
+export type RecurrenceDto = z.infer<typeof RecurrenceSchema>;

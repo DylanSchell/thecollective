@@ -43,7 +43,7 @@ function normalizeEndpointKey(baseUrl: string): string {
   return noProto.split("/")[0].toLowerCase();
 }
 import type { Db, Role } from "@collective/core";
-import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput, UpdateProjectInput, CreateReleaseInput, UpdateReleaseInput } from "@collective/contracts";
+import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput, UpdateProjectInput, CreateReleaseInput, UpdateReleaseInput, CreateRecurrenceInput, UpdateRecurrenceInput } from "@collective/contracts";
 
 /**
  * Build the Collective API as a Hono app over a given Db. Factored out of the
@@ -168,6 +168,16 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // APPROVED review merges within the next tick.
     sweepMergeableReviewItems().catch((e) => console.log("[merge] sweep error: " + ((e as Error).message || e)));
     sweepStrayPrsAcrossRepos().catch((e) => console.log("[pr-sweep] sweep error: " + ((e as Error).message || e)));
+    // Issue #321: recurring scheduled issues — materialize any due recurrence
+    // into a new issue from its template (deterministic, pausable, no dup runs).
+    try {
+      const made = issues.sweepRecurrences(db);
+      if (made.length) {
+        for (const m of made) console.log(`[recurring] created issue #${m.issueId} "${m.title}" (recurrence #${m.recurrenceId})`);
+      }
+    } catch (e) {
+      console.log("[recurring] sweep error: " + ((e as Error).message || e));
+    }
   }, 60_000);
   staleSweep.unref?.();
 
@@ -596,6 +606,42 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       projectId: restored.project_id, issueId: id,
     });
     return c.json({ restored: true, id });
+  });
+
+  // ---------- Recurring scheduled issues (issue #321) ----------
+  // A template can be marked recurring with a cadence (daily/weekly/monthly);
+  // the scheduler sweep materializes a new issue from it on each due date.
+  // These routes manage the recurrence configs — pausing/deleting never touches
+  // already-created issues.
+  app.get("/api/recurrences", (c) => c.json(issues.listRecurrences(db)));
+  app.post("/api/recurrences", zValidator("json", CreateRecurrenceInput), (c) => {
+    const input = c.req.valid("json");
+    const rec = issues.createRecurrence(db, {
+      projectId: input.projectId,
+      templateId: input.templateId,
+      cadence: input.cadence,
+      nextRunAt: input.nextRunAt,
+    }, actorFrom(bearer(c)));
+    return c.json(rec, 201);
+  });
+  app.patch("/api/recurrences/:id", zValidator("json", UpdateRecurrenceInput), (c) => {
+    const patch = c.req.valid("json");
+    const updated = issues.updateRecurrence(db, Number(c.req.param("id")), patch);
+    return updated ? c.json(updated) : c.json({ error: "not found" }, 404);
+  });
+  // Explicit pause/resume helpers (semantically clearer than a bare PATCH).
+  app.post("/api/recurrences/:id/pause", (c) => {
+    const r = issues.pauseRecurrence(db, Number(c.req.param("id")));
+    return r ? c.json(r) : c.json({ error: "not found" }, 404);
+  });
+  app.post("/api/recurrences/:id/resume", (c) => {
+    const r = issues.resumeRecurrence(db, Number(c.req.param("id")));
+    return r ? c.json(r) : c.json({ error: "not found" }, 404);
+  });
+  app.delete("/api/recurrences/:id", (c) => {
+    const res = issues.deleteRecurrence(db, Number(c.req.param("id")));
+    if (!res.ok) return c.json({ error: "not found" }, 404);
+    return c.json({ deleted: true, id: Number(c.req.param("id")) });
   });
 
   // ---------- Architect-feature suggestions (issue #171) ----------
