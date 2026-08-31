@@ -1,5 +1,17 @@
-import { request } from "./http.js";
+import { request, GitHostError } from "./http.js";
 import type { CommitStatus, ForgejoIssue, GitCommit, GitHostConfig, GitRepo, GitHostProvider, IssueCreateOptions, IssueEditOptions, OpenPrOptions, PullRequest } from "./types.js";
+
+/** Base64-decode a UTF-8 string (Forgejo's contents API returns base64 content). */
+function decodeBase64(b64: string): string {
+  if (typeof Buffer !== "undefined") return Buffer.from(b64, "base64").toString("utf8");
+  // Bun/edge fallback.
+  return decodeURIComponent(Array.from(atob(b64)).map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2)).join(""));
+}
+
+/** Encode each path segment so subdirectories stay as slashes. */
+function encodePath(p: string): string {
+  return p.split("/").map(encodeURIComponent).join("/");
+}
 
 /** Forgejo and Gitea share the same REST API. */
 export class ForgejoProvider implements GitHostProvider {
@@ -132,6 +144,39 @@ export class ForgejoProvider implements GitHostProvider {
       date: c.commit?.author?.date ? Date.parse(c.commit.author.date) : (c.created_at ? Date.parse(c.created_at) : Date.now()),
       url: c.html_url,
     }));
+  }
+
+  /** Read a file from the default branch via the contents API (base64). */
+  async getFileContent(owner: string, repo: string, path: string): Promise<string | null> {
+    try {
+      const data = await request(this.repoPath(owner, repo) + "/contents/" + encodePath(path), this.cfg.token);
+      if (data && typeof data.content === "string" && data.encoding === "base64") {
+        return decodeBase64(data.content);
+      }
+      return null;
+    } catch (e) {
+      if (e instanceof GitHostError && /^404/.test(e.message)) return null;
+      throw e;
+    }
+  }
+
+  /** List tracked file paths on the default branch via the recursive git tree API. */
+  async listRepoFiles(owner: string, repo: string, opts: { limit?: number } = {}): Promise<string[]> {
+    const limit = opts.limit ?? 500;
+    for (const ref of ["main", "master"]) {
+      try {
+        const data = await request(this.repoPath(owner, repo) + "/git/trees/" + encodeURIComponent(ref) + "?recursive=true", this.cfg.token);
+        if (!data || !Array.isArray(data.tree)) return [];
+        return (data.tree as Array<{ type?: string; path?: string }>)
+          .filter((e) => e.type === "blob" && typeof e.path === "string")
+          .map((e) => e.path!)
+          .slice(0, limit);
+      } catch (e) {
+        if (!(e instanceof GitHostError && /^404/.test(e.message))) throw e;
+        // ref not found → try the next default-branch name
+      }
+    }
+    return [];
   }
 
   async closePr(owner: string, repo: string, prNumber: number): Promise<PullRequest> {

@@ -426,6 +426,36 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     return out ? c.json(out) : c.json({ error: "not found" }, 404);
   });
 
+  /**
+   * GET /api/projects/:id/env-config — derive a deployable app's EXPECTED
+   * (required/optional) env vars from its repo and combine them with the
+   * operator's currently-configured values (issue #327). Read-only; the write
+   * path for env_vars is unchanged (updateProject.envVars).
+   */
+  app.get("/api/projects/:id/env-config", async (c) => {
+    const project = projects.getProject(db, Number(c.req.param("id")));
+    if (!project) return c.json({ error: "not found" }, 404);
+    const configured = project.env_vars ?? {};
+    const host = gitHostFromEnv();
+    if (!project.git_repo || !host) {
+      return c.json({ configured, expected: [], source: null, emptyState: "no-repo" });
+    }
+    const [owner, repo] = project.git_repo.split("/", 2);
+    const reader: projects.RepoReader = {
+      readFile: (path) => host.getFileContent(owner, repo, path),
+      listFiles: () => host.listRepoFiles(owner, repo),
+    };
+    try {
+      const loaded = await projects.loadEnvConfig(reader);
+      const expected = projects.sortExpected(projects.classifyEnv(loaded.entries, configured));
+      const emptyState = loaded.entries.length ? "none" : (loaded.scanned ? "scan-empty" : "no-repo");
+      return c.json({ configured, expected, source: loaded.source, emptyState });
+    } catch {
+      // git read failed — degrade to a helpful empty state rather than 500.
+      return c.json({ configured, expected: [], source: null, emptyState: "no-repo" });
+    }
+  });
+
   // ---------- File / git store ----------
   app.post("/api/projects/:id/git-repo", async (c) => {
     const project = projects.getProject(db, Number(c.req.param("id")));

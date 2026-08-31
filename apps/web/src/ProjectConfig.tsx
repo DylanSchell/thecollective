@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { ProjectDto } from "@collective/contracts";
+import { useEffect, useState } from "react";
+import type { EnvConfigDto, ProjectDto } from "@collective/contracts";
 import { api } from "./api.js";
 
 /**
@@ -17,6 +17,18 @@ interface Props {
   onSaved: (updated: ProjectDto) => void;
 }
 
+function Badge({ label, color, bg }: { label: string; color: string; bg: string }) {
+  return <span style={{ background: bg, color, borderRadius: 999, padding: "0 7px", fontSize: 10, fontWeight: 600, letterSpacing: ".02em" }}>{label}</span>;
+}
+
+/** Human label for the env-config source caption (issue #327). */
+function sourceLabel(source: string | null): string {
+  if (source === "env.example.json") return "env.example.json";
+  if (source === "env.example") return ".env.example / .env.sample";
+  if (source === "scan") return "source scan";
+  return "unknown";
+}
+
 export function ProjectConfig({ project, onClose, onSaved }: Props) {
   const [port, setPort] = useState<string>(project.deploy_port != null ? String(project.deploy_port) : "");
   // Rows are key/value pairs; empty keys are dropped on save.
@@ -25,6 +37,14 @@ export function ProjectConfig({ project, onClose, onSaved }: Props) {
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Issue #327 — the expected/required/optional env vars derived from the app repo.
+  const [envCfg, setEnvCfg] = useState<EnvConfigDto | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api.envConfig(project.id).then((d) => { if (alive) setEnvCfg(d); }).catch(() => { if (alive) setEnvCfg(null); });
+    return () => { alive = false; };
+  }, [project.id]);
 
   const setRow = (i: number, patch: Partial<{ key: string; value: string }>) =>
     setRows((rs) => rs.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
@@ -72,6 +92,55 @@ export function ProjectConfig({ project, onClose, onSaved }: Props) {
           <label style={{ fontSize: 12, color: "var(--text-muted)" }}>Environment variables (passed to <code>docker run -e</code>)</label>
           <button onClick={() => setRows((rs) => [...rs, { key: "", value: "" }])} style={{ fontSize: 12, color: "#4f46e5", background: "none", border: "1px solid #c7d2fe", borderRadius: 6, padding: "2px 8px", cursor: "pointer" }}>+ Add variable</button>
         </div>
+
+        {envCfg && envCfg.expected.length > 0 && (
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 4 }}>
+              Expected variables · declared in {sourceLabel(envCfg.source)} ·{" "}
+              <span style={{ color: "var(--text-faint)" }}>required-but-unset ones are flagged below.</span>
+            </div>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+              <thead>
+                <tr style={{ textAlign: "left", color: "var(--text-secondary)" }}>
+                  <th style={{ padding: "4px 6px" }}>Key</th>
+                  <th style={{ padding: "4px 6px" }}>Req</th>
+                  <th style={{ padding: "4px 6px" }}>Description</th>
+                  <th style={{ padding: "4px 6px" }}>Default</th>
+                  <th style={{ padding: "4px 6px" }}>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {envCfg.expected.map((e) => (
+                  <tr key={e.key} style={{ borderTop: "1px solid var(--border-soft)", verticalAlign: "top" }}>
+                    <td style={{ padding: "4px 6px", fontWeight: 600 }}>{e.key}</td>
+                    <td style={{ padding: "4px 6px" }}>
+                      {e.required
+                        ? <Badge color="#dc2626" bg="#fee2e2" label="required" />
+                        : <Badge color="#4b5563" bg="#e5e7eb" label="optional" />}
+                    </td>
+                    <td style={{ padding: "4px 6px", color: "var(--text-secondary)" }}>{e.description || "—"}</td>
+                    <td style={{ padding: "4px 6px" }}>{e.default || "—"}</td>
+                    <td style={{ padding: "4px 6px" }}>
+                      {e.missing
+                        ? <Badge color="#b45309" bg="#fef3c7" label="missing" />
+                        : e.configured
+                          ? <span style={{ color: "var(--text-muted)" }}>set</span>
+                          : <span style={{ color: "var(--text-faint)" }}>unset</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {envCfg && envCfg.expected.length === 0 && (
+          <p style={{ color: "var(--text-faint)", fontSize: 12, margin: "0 0 12px" }}>
+            {envCfg.emptyState === "no-repo"
+              ? "No expected variables could be derived (no git repo configured)."
+              : "No environment variables are declared in this app's repo. To show expected variables here, add an env.example.json or .env.example to its repo root (see the Collective docs)."}
+          </p>
+        )}
+
         {rows.length === 0 ? (
           <p style={{ color: "var(--text-faint)", fontSize: 13, margin: "4px 0 12px" }}>No environment variables set. Add one to inject it into the container.</p>
         ) : (

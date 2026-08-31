@@ -83,6 +83,21 @@ export const DeleteIssueResultSchema = z.object({
   error: z.string().optional(),
 });
 export type DeleteIssueResult = z.infer<typeof DeleteIssueResultSchema>;
+export const EnvConfigSchema = z.object({
+  configured: z.record(z.string(), z.string()),
+  expected: z.array(z.object({
+    key: z.string(),
+    required: z.boolean(),
+    description: z.string(),
+    default: z.string(),
+    source: z.string(),
+    configured: z.boolean(),
+    missing: z.boolean(),
+  })),
+  source: z.string().nullable(),
+  emptyState: z.enum(["none", "scan-empty", "no-repo"]),
+});
+
 export const CreateProjectInput = z.object({
   name: z.string().min(1), description: z.string().optional(),
   ownerId: z.number().optional(), ideaId: z.number().optional(),
@@ -105,6 +120,7 @@ export type ChannelDto = z.infer<typeof ChannelSchema>;
 export type MessageDto = z.infer<typeof MessageSchema>;
 export type IdeaDto = z.infer<typeof IdeaSchema>;
 export type ProjectDto = z.infer<typeof ProjectSchema>;
+export type EnvConfigDto = z.infer<typeof EnvConfigSchema>;
 export type IssueDto = z.infer<typeof IssueSchema>;
 
 // ---------- Releases (Spec 06) ----------
