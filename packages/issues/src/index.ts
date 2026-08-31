@@ -602,6 +602,25 @@ export {
   type Cadence,
 } from "./recurrence.js";
 
+// Saved named board views (architect feature #344): a pure view-spec
+// serializer + a per-project CRUD store. Additive metadata only — saving or
+// applying a view never mutates issues, labels, templates, or board state.
+export {
+  buildView,
+  parseView,
+  type ViewSpec,
+} from "./view.js";
+export {
+  listViews,
+  getView,
+  createView,
+  renameView,
+  deleteView,
+  type SavedView,
+  type CreateViewInput,
+  type ViewResult,
+} from "./views.js";
+
 export interface BoardColumn { status: IssueStatus; title: string; issues: Issue[]; }
 export interface Board {
   projectId: number | null;

@@ -43,7 +43,7 @@ function normalizeEndpointKey(baseUrl: string): string {
   return noProto.split("/")[0].toLowerCase();
 }
 import type { Db, Role } from "@collective/core";
-import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput, UpdateProjectInput, CreateReleaseInput, UpdateReleaseInput, CreateRecurrenceInput, UpdateRecurrenceInput } from "@collective/contracts";
+import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput, UpdateProjectInput, CreateReleaseInput, UpdateReleaseInput, CreateRecurrenceInput, UpdateRecurrenceInput, CreateViewInput, UpdateViewInput } from "@collective/contracts";
 
 /**
  * Build the Collective API as a Hono app over a given Db. Factored out of the
@@ -681,6 +681,37 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   });
   app.delete("/api/recurrences/:id", (c) => {
     const res = issues.deleteRecurrence(db, Number(c.req.param("id")));
+    if (!res.ok) return c.json({ error: "not found" }, 404);
+    return c.json({ deleted: true, id: Number(c.req.param("id")) });
+  });
+
+  // ---------- Saved named board views (issue #344) ----------
+  // A persisted filter preset. Views are additive metadata only — saving,
+  // applying, renaming, or deleting a view never mutates issues, labels,
+  // templates, or any other board state; they only encode filter state.
+  app.get("/api/views", (c) => {
+    const projectId = c.req.query("projectId");
+    return c.json(issues.listViews(db, projectId != null ? Number(projectId) : undefined));
+  });
+  app.post("/api/views", zValidator("json", CreateViewInput), (c) => {
+    const input = c.req.valid("json");
+    const res = issues.createView(db, {
+      projectId: input.projectId,
+      name: input.name,
+      viewSpec: input.viewSpec,
+    });
+    if (!res.ok) return c.json({ error: res.error, code: res.code }, res.code === "duplicate_name" ? 409 : 400);
+    return c.json(res.view, 201);
+  });
+  app.patch("/api/views/:id", zValidator("json", UpdateViewInput), (c) => {
+    const patch = c.req.valid("json");
+    if (patch.name == null) return c.json({ error: "name is required" }, 400);
+    const res = issues.renameView(db, Number(c.req.param("id")), patch.name);
+    if (!res.ok) return c.json({ error: res.error, code: res.code }, res.code === "duplicate_name" ? 409 : 400);
+    return c.json(res.view);
+  });
+  app.delete("/api/views/:id", (c) => {
+    const res = issues.deleteView(db, Number(c.req.param("id")));
     if (!res.ok) return c.json({ error: "not found" }, 404);
     return c.json({ deleted: true, id: Number(c.req.param("id")) });
   });

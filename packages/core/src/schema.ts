@@ -183,6 +183,18 @@ export const SCHEMA_SQL = [
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
+  // Saved named board views (issue #344): a persisted filter preset. Stores the
+  // serialized view spec (buildView output) so the operator can save / apply /
+  // rename / delete a board filter combination by name. Additive metadata only —
+  // never mutates issues or any other board state.
+  `CREATE TABLE IF NOT EXISTS views (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER,
+    name TEXT NOT NULL,
+    view_spec TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
 ];
 
 /**
@@ -276,6 +288,16 @@ export const MIGRATION_SQL = [
     cadence TEXT NOT NULL,
     next_run_at INTEGER NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  // Saved named board views (issue #344). SCHEMA_SQL covers fresh DBs; this
+  // backfills DBs created before the table existed (idempotent).
+  `CREATE TABLE IF NOT EXISTS views (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER,
+    name TEXT NOT NULL,
+    view_spec TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,

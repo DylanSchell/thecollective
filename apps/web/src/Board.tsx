@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import type { IssueDto, ProjectDto, RecurrenceDto } from "@collective/contracts";
+import type { IssueDto, ProjectDto, RecurrenceDto, ViewDto } from "@collective/contracts";
 import { api, type BoardDto, type BoardQuery } from "./api.js";
 import { TraceModal, type TraceSession } from "./TraceModal.js";
 // Issue #243: keyboard shortcuts — pure keymap + help-table builder, unit-tested
@@ -18,6 +18,11 @@ import { nextOccurrence, cadenceLabel, type Cadence } from "@collective/issues/s
 // Issue #302: shared color-coded label catalog (stable key -> name + color),
 // used to render colored chips and the multi-select board label filter.
 import { LABEL_CATALOG, labelColor, labelMeta, matchesAllLabels, sanitizeLabels } from "@collective/issues/src/labels.js";
+// Saved named board views (issue #344): pure view-spec serializer shared by the
+// board. buildView turns the current filter set into a stable, URL-encodable
+// spec; parseView restores it. Imported as a subpath so only this tiny module
+// (no DB backend) lands in the web bundle.
+import { buildView, parseView, type ViewSpec } from "@collective/issues/src/view.js";
 
 const PRIORITY_COLORS: Record<string, string> = { low: "#64748b", medium: "#d97706", high: "#dc2626", urgent: "#7f1d1d" };
 const COLUMNS: { status: string; title: string }[] = [
@@ -172,6 +177,11 @@ export function Board() {
   const [recurringTemplate, setRecurringTemplate] = useState("feature");
   const [recurringCadence, setRecurringCadence] = useState<Cadence>("weekly");
   const [recurringProject, setRecurringProject] = useState<number | "">("");
+  // Saved named board views (issue #344): a filter combination persisted as a
+  // named, per-project preset. Additive metadata — saving/applying/renaming/
+  // deleting a view never mutates issues or board state.
+  const [savedViews, setSavedViews] = useState<ViewDto[]>([]);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const loadRecurrences = useCallback(() => {
     api.recurrences().then(setRecurrences).catch(console.error);
   }, []);
@@ -458,6 +468,90 @@ export function Board() {
     api.deleteRecurrence(id).then(loadRecurrences).catch((e) => flash("Failed to delete: " + ((e as Error).message ?? e)));
   }, [loadRecurrences, flash]);
 
+  // Saved named board views (issue #344). The board is global (all projects),
+  // so views are saved/loaded with no project scope here; the store supports
+  // per-project scoping for callers that need it.
+  const loadViews = useCallback(() => {
+    api.views().then(setSavedViews).catch(console.error);
+  }, []);
+  useEffect(() => { loadViews(); }, [loadViews]);
+
+  // Capture the CURRENT filter set into a ViewSpec (lanes shown, priority,
+  // assignee, labels, search). Only lanes are serialized when some are hidden,
+  // so the default (all shown) stays a neutral spec.
+  const currentViewSpec = useCallback((): ViewSpec => ({
+    lanes: hiddenStatuses.size > 0
+      ? COLUMNS.filter((c) => !hiddenStatuses.has(c.status)).map((c) => c.status)
+      : undefined,
+    priority: filters.priority,
+    assigneeId: filters.assigneeId,
+    labels: selectedLabels.length > 0 ? selectedLabels : undefined,
+    search: query.trim() ? query : undefined,
+  }), [hiddenStatuses, filters, selectedLabels, query]);
+
+  // Persist the current filter set as a named view.
+  const saveCurrentView = useCallback(() => {
+    const name = window.prompt("Name this saved view:");
+    if (!name || !name.trim()) return;
+    const trimmed = name.trim();
+    api.createView({ name: trimmed, viewSpec: buildView(currentViewSpec()) })
+      .then(() => { loadViews(); flash("Saved view \"" + trimmed + "\""); })
+      .catch((e) => flash("Failed to save view: " + ((e as Error).message ?? e)));
+  }, [currentViewSpec, loadViews, flash]);
+
+  // Restore every filter dimension from a saved view in one action, and reflect
+  // the filter state in the query string so the view is shareable/bookmarkable.
+  const applyView = useCallback((v: ViewDto) => {
+    let spec: ViewSpec;
+    try { spec = parseView(v.view_spec); } catch { flash("Could not parse view \"" + v.name + "\""); return; }
+    setFilters({ priority: spec.priority, assigneeId: spec.assigneeId });
+    setSelectedLabels(spec.labels ?? []);
+    setQuery(spec.search ?? "");
+    // Empty/omitted lanes means ALL lanes shown (the default board).
+    const shown = spec.lanes ?? [];
+    setHiddenStatuses(new Set(COLUMNS.filter((c) => shown.length > 0 && !shown.includes(c.status)).map((c) => c.status)));
+    // Reflect the view in the URL query string so it can be shared/bookmarked.
+    // The spec is already URL-encodable (values percent-encoded); URLSearchParams
+    // handles the query-string encoding, and get() decodes it back on load.
+    const url = new URL(window.location.href);
+    url.searchParams.set("view", v.view_spec);
+    window.history.replaceState(null, "", url.toString());
+    setViewMenuOpen(false);
+  }, [flash]);
+
+  const renameView = useCallback((v: ViewDto) => {
+    const name = window.prompt("Rename view:", v.name);
+    if (!name || !name.trim() || name.trim() === v.name) return;
+    api.renameView(v.id, name.trim()).then(loadViews)
+      .catch((e) => flash("Failed to rename: " + ((e as Error).message ?? e)));
+  }, [loadViews, flash]);
+
+  const deleteView = useCallback((v: ViewDto) => {
+    if (!confirm("Delete view \"" + v.name + "\"? Issues are not affected.")) return;
+    api.deleteView(v.id).then(() => { loadViews(); flash("Deleted view \"" + v.name + "\""); })
+      .catch((e) => flash("Failed to delete: " + ((e as Error).message ?? e)));
+  }, [loadViews, flash]);
+
+  // URL sharing (issue #344): opening a board URL with a valid ?view= spec
+  // restores every filter dimension. An invalid/missing spec falls back to the
+  // default board with no error.
+  useEffect(() => {
+    // URLSearchParams.get already decodes the query string, so the spec string
+    // is the raw buildView output (values percent-encoded, & as separators).
+    const v = new URLSearchParams(window.location.search).get("view");
+    if (!v) return;
+    try {
+      const spec = parseView(v);
+      setFilters({ priority: spec.priority, assigneeId: spec.assigneeId });
+      setSelectedLabels(spec.labels ?? []);
+      setQuery(spec.search ?? "");
+      const shown = spec.lanes ?? [];
+      setHiddenStatuses(new Set(COLUMNS.filter((c) => shown.length > 0 && !shown.includes(c.status)).map((c) => c.status)));
+    } catch {
+      // invalid/missing spec -> default board, no error.
+    }
+  }, []);
+
   // Issue #102: persist an item's labels through the PATCH issues/:id route.
   // Optimistically updates the open detail popup, and reverts with a notice if
   // the server rejects it.
@@ -684,6 +778,32 @@ export function Board() {
           <button onClick={() => { setFilters({}); setQuery(""); setHiddenStatuses(new Set()); setSelectedLabels([]); }} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>Clear filters</button>
         )}
         <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
+          {/* Issue #344: saved named board views. "Save view" persists the
+              current filter combination as a named preset; the "Views ▾"
+              dropdown lists saved views and lets the operator apply (restores
+              every filter dimension in one click), rename, or delete them. A
+              saved view is shareable via the URL query string (the filter
+              state is encoded in ?view=). Additive metadata only — never
+              mutates issues or board state. */}
+          <button onClick={saveCurrentView} title="Save the current filters as a named view"
+            style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>💾 Save view</button>
+          <div style={{ position: "relative", display: "inline-flex" }}>
+            <button onClick={() => setViewMenuOpen((o) => !o)} title="Saved views"
+              style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>Views ▾</button>
+            {viewMenuOpen && (
+              <div style={{ position: "absolute", right: 0, top: "100%", marginTop: 4, minWidth: 220, maxHeight: 320, overflowY: "auto", background: "var(--bg-elevated)", border: "1px solid var(--border-strong)", borderRadius: 8, boxShadow: "0 6px 20px rgba(0,0,0,.2)", zIndex: 50, padding: 4 }}>
+                {savedViews.length === 0 && <div style={{ padding: "8px 10px", fontSize: 12, color: "var(--text-muted)" }}>No saved views yet.</div>}
+                {savedViews.map((v) => (
+                  <div key={v.id} style={{ display: "flex", alignItems: "center", gap: 4, padding: "4px 6px", borderRadius: 6 }}>
+                    <button onClick={() => applyView(v)} title={"Apply \"" + v.name + "\""}
+                      style={{ flex: 1, textAlign: "left", fontSize: 12, padding: "4px 8px", borderRadius: 6, border: "1px solid transparent", background: "transparent", color: "var(--text)", cursor: "pointer" }}>{v.name}</button>
+                    <button onClick={() => renameView(v)} title="Rename" style={{ fontSize: 12, padding: "2px 6px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-sunken)", cursor: "pointer" }}>✏️</button>
+                    <button onClick={() => deleteView(v)} title="Delete" style={{ fontSize: 12, padding: "2px 6px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-sunken)", cursor: "pointer" }}>🗑</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
           {/* Issue #249: export the currently-filtered issue set to CSV or JSON.
               Downloads happen client-side (Blob) from the already-loaded board
               payload; both formats honor the active filters. */}
