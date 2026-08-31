@@ -527,12 +527,22 @@ export function Board() {
   // delete API, removes the card in place on success, and reverts (reloads)
   // with the server's clear message if the delete is refused (e.g. the item has
   // an open PR, is actively claimed, or sits in a not-yet-done release).
+  // Issue #313: after confirming, the operator is prompted for an OPTIONAL
+  // rejection reason, which is sent as ?reason= so recordRejectedIdea persists
+  // WHY the idea was rejected. Blank/cancelled => no reason (stays null).
   const removeIssue = useCallback((id: number, title: string) => {
     if (!window.confirm(`Permanently delete "${title}"? This cannot be undone.`)) return;
+    // Optional rejection reason (architect feature #227): why is this idea being
+    // rejected? Blank is fine — the delete still proceeds with a null reason.
+    const reason = window.prompt(
+      `Optional rejection reason for "${title}" (leave blank to skip):`,
+    );
+    if (reason === null) return;
+    const trimmed = reason.trim();
     setBoard((prev) => (prev
       ? { ...prev, columns: prev.columns.map((c) => ({ ...c, issues: c.issues.filter((i) => i.id !== id) })) }
       : prev));
-    api.deleteIssue(id).catch((e) => {
+    api.deleteIssue(id, trimmed || undefined).catch((e) => {
       flash("Failed to delete: " + ((e as Error).message ?? e));
       load(filters);
     });

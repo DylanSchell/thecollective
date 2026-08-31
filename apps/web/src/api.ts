@@ -164,8 +164,12 @@ export const api = {
   // while the item has an open PR, is actively claimed, or sits in a not-yet-
   // done release, and enforces authorization (operator/manager, or the
   // assignee). Parses the server's error so the board can show a clear message.
-  deleteIssue: async (id: number): Promise<{ deleted: boolean; id: number }> => {
-    const res = await fetch(`${BASE}/issues/${id}`, { method: "DELETE" });
+  // Issue #313: an optional rejection reason is passed as ?reason= so the
+  // server's recordRejectedIdea persists WHY the idea was rejected (architect
+  // feature #227). Omitted => the reason stays null (non-breaking).
+  deleteIssue: async (id: number, reason?: string): Promise<{ deleted: boolean; id: number }> => {
+    const qs = reason ? `?reason=${encodeURIComponent(reason)}` : "";
+    const res = await fetch(`${BASE}/issues/${id}${qs}`, { method: "DELETE" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(((data as { error?: string }).error) ?? `${res.status} ${res.statusText}`);
     return data as { deleted: boolean; id: number };
