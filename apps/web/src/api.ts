@@ -1,4 +1,4 @@
-import type { ActivityDto, ChannelDto, IdeaDto, IssueDto, MessageDto, ProjectActivityDto, ProjectDto, RecurrenceDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto } from "@collective/contracts";
+import type { ActivityDto, ChannelDto, EnvConfigDto, IdeaDto, IssueDto, MessageDto, ProjectActivityDto, ProjectDto, RecurrenceDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto } from "@collective/contracts";
 
 export interface BoardDto {
   projectId: number | null;
@@ -135,6 +135,7 @@ export const api = {
   // environment variables passed to the project's container at docker run.
   updateProject: (id: number, patch: { deployPort?: number | null; envVars?: Record<string, string> }): Promise<ProjectDto> =>
     fetch(`${BASE}/projects/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) }).then((r) => j<ProjectDto>(r)),
+  envConfig: (id: number): Promise<EnvConfigDto> => fetch(`${BASE}/projects/${id}/env-config`).then((r) => j<EnvConfigDto>(r)),
   ideas: (): Promise<IdeaDto[]> => fetch(`${BASE}/ideas`).then((r) => j<IdeaDto[]>(r)),
   issues: (q?: BoardQuery): Promise<IssueDto[]> => {
     const qs = new URLSearchParams();

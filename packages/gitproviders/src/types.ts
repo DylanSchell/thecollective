@@ -127,6 +127,18 @@ export interface GitHostProvider {
    */
   listCommits(owner: string, repo: string, opts?: { limit?: number }): Promise<GitCommit[]>;
   /**
+   * Read a single file's UTF-8 text content from the repo's default branch.
+   * Returns null when the file does not exist (404) or is binary/unreadable.
+   * Used to derive a deployable app's expected env vars from its repo.
+   */
+  getFileContent(owner: string, repo: string, path: string): Promise<string | null>;
+  /**
+   * List tracked file paths on the repo's default branch (recursive). Returns
+   * an empty array when the tree cannot be listed. Used for the source-scan
+   * fallback of env-var derivation.
+   */
+  listRepoFiles(owner: string, repo: string, opts?: { limit?: number }): Promise<string[]>;
+  /**
    * Submit a formal review on a pull request (approval gate). Event is one of
    * "APPROVED" | "REQUEST_CHANGES" | "COMMENT". Returns the created review.
    */
