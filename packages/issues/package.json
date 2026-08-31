@@ -7,7 +7,8 @@
   "types": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./src/templates.js": "./src/templates.ts"
+    "./src/templates.js": "./src/templates.ts",
+    "./src/labels.js": "./src/labels.ts"
   },
   "scripts": { "build": "tsc -p tsconfig.json", "typecheck": "tsc -p tsconfig.json --noEmit" },
   "dependencies": { "@collective/core": "workspace:*" },
