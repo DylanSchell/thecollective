@@ -1,4 +1,4 @@
-import type { ActivityDto, ChannelDto, EnvConfigDto, IdeaDto, IssueDto, MessageDto, ProjectActivityDto, ProjectDto, RecurrenceDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto } from "@collective/contracts";
+import type { ActivityDto, ChannelDto, DeletedIssueDto, EnvConfigDto, IdeaDto, IssueDto, MessageDto, ProjectActivityDto, ProjectDto, RecurrenceDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto } from "@collective/contracts";
 
 export interface BoardDto {
   projectId: number | null;
@@ -175,9 +175,14 @@ export const api = {
     if (!res.ok) throw new Error(((data as { error?: string }).error) ?? `${res.status} ${res.statusText}`);
     return data as { deleted: boolean; id: number };
   },
-  // Issue #202: restore a soft-deleted issue (operator/manager only).
-  restoreIssue: (id: number): Promise<{ restored: boolean; id: number }> =>
-    fetch(`${BASE}/issues/${id}/restore`, { method: "POST" }).then((r) => j<{ restored: boolean; id: number }>(r)),
+  // Issue #202/#338: restore a soft-deleted issue (operator/manager only). An
+  // optional status re-lanes it (default: its prior lane).
+  restoreIssue: (id: number, status?: string): Promise<{ restored: boolean; id: number }> =>
+    fetch(`${BASE}/issues/${id}/restore${status ? `?status=${encodeURIComponent(status)}` : ""}`, { method: "POST" }).then((r) => j<{ restored: boolean; id: number }>(r)),
+  // Issue #338: Deleted view — list soft-deleted issues (newest first), scoped
+  // to a project when projectId is given.
+  deletedIssues: (projectId?: number): Promise<DeletedIssueDto[]> =>
+    fetch(`${BASE}/issues/deleted${projectId != null ? `?projectId=${projectId}` : ""}`).then((r) => j<DeletedIssueDto[]>(r)),
   agents: (): Promise<{ id: number; name: string; email: string | null; role: string; kind: string }[]> => fetch(`${BASE}/agents`).then((r) => j(r)),
   // Live agent-roster health (issue #215): polled on the board live-refresh cadence.
   agentsHealth: (): Promise<AgentHealthDto> => fetch(`${BASE}/agents/health`).then((r) => j<AgentHealthDto>(r)),

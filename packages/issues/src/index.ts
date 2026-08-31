@@ -13,6 +13,7 @@ interface IssueRow {
   spec: string | null; spec_rank: string | null;
   created_at: number; updated_at: number;
   deleted_at: number | null;
+  deleted_by: string | null;
 }
 
 function rowToIssue(row: IssueRow): Issue {
@@ -30,6 +31,7 @@ function rowToIssue(row: IssueRow): Issue {
     pr_repo: row.pr_repo ?? null,
     created_at: row.created_at, updated_at: row.updated_at,
     deleted_at: row.deleted_at ?? null,
+    deleted_by: row.deleted_by ?? null,
   };
 }
 
@@ -108,7 +110,7 @@ export type DeleteIssueResult =
  * never touched — this is a board-issue deletion only. `force` bypasses the
  * guards for authorized operator cleanup.
  */
-export function deleteIssue(db: Db, id: number, opts: { force?: boolean } = {}): DeleteIssueResult {
+export function deleteIssue(db: Db, id: number, opts: { force?: boolean; deletedBy?: string } = {}): DeleteIssueResult {
   const issue = getIssue(db, id);
   if (!issue) return { ok: false, code: "not_found" };
   if (!opts.force) {
@@ -132,9 +134,11 @@ export function deleteIssue(db: Db, id: number, opts: { force?: boolean } = {}):
   db.run("BEGIN");
   try {
     // Soft delete + clear release/PR/claim references atomically (AC6).
+    // deleted_by records who removed it (the operator's identity) so the
+    // Deleted view can attribute the deletion; null when not provided.
     db.run(
-      "UPDATE issues SET deleted_at = ?, release_id = NULL, pr_number = NULL, pr_repo = NULL, claimed_by = NULL, updated_at = ? WHERE id = ?",
-      now, now, id,
+      "UPDATE issues SET deleted_at = ?, deleted_by = ?, release_id = NULL, pr_number = NULL, pr_repo = NULL, claimed_by = NULL, updated_at = ? WHERE id = ?",
+      now, opts.deletedBy ?? null, now, id,
     );
     // Clean up any derived rows referencing the issue so no dangling refs remain.
     db.run("DELETE FROM unassigned_tracker WHERE issue_id = ?", id);
@@ -148,18 +152,83 @@ export function deleteIssue(db: Db, id: number, opts: { force?: boolean } = {}):
 }
 
 /**
- * Restore a soft-deleted issue (issue #202 — operators can undo a mistaken
- * delete). Clears the deleted_at marker so the issue reappears in board/reads;
- * release/PR references were cleared on delete and are NOT restored. Returns
- * the restored issue, or undefined if the id is unknown.
+ * A soft-deleted issue as shown in the Deleted view (issue #338): the issue
+ * row plus the lane it occupied before deletion (its stored status — soft
+ * delete preserves the column) and who deleted it.
  */
-export function restoreIssue(db: Db, id: number): Issue | undefined {
-  db.run("UPDATE issues SET deleted_at = NULL, updated_at = ? WHERE id = ?", Date.now(), id);
-  const issue = getIssueRow(db, id) ? getIssue(db, id) : undefined;
+export interface DeletedIssue extends Issue {
+  /** Lane the issue sat in before it was soft-deleted (== its stored status). */
+  priorLane: IssueStatus;
+  /** When it was soft-deleted (ms epoch). */
+  deletedAt: number;
+}
+
+/**
+ * List the soft-deleted issues for a project (issue #338 — the Deleted view).
+ * Newest deletion first, optionally scoped to a single project. Pure, reads
+ * only the soft-deleted records (deleted_at IS NOT NULL) and computes the
+ * prior lane from the stored status. Unit-tested independently of the UI.
+ */
+export function listDeleted(db: Db, opts?: { projectId?: number }): DeletedIssue[] {
+  const where: string[] = ["deleted_at IS NOT NULL"];
+  const params: unknown[] = [];
+  if (opts?.projectId != null) { where.push("project_id = ?"); params.push(opts.projectId); }
+  const sql = "SELECT * FROM issues WHERE " + where.join(" AND ") + " ORDER BY deleted_at DESC, id DESC";
+  return db.query<IssueRow>(sql, ...params).map((row) => {
+    const issue = rowToIssue(row);
+    return {
+      ...issue,
+      priorLane: issue.status as IssueStatus,
+      deletedAt: issue.deleted_at as number,
+    };
+  });
+}
+
+/**
+ * Restore a soft-deleted issue (issue #202 / #338 — operators can undo a
+ * mistaken delete). Clears the deleted_at marker so the issue reappears in
+ * board/reads, back to its prior lane (the status it held when deleted) or a
+ * chosen lane (`opts.status`), landing at the end of that lane. Release/PR
+ * references were cleared on delete and are NOT restored; the rejected-ideas
+ * capture (a separate table) is never resurrected either. Restoring an already
+ * live issue is a no-op (idempotent). Returns the restored issue, or undefined
+ * if the id is unknown.
+ */
+export function restoreDeleted(db: Db, id: number, opts?: { status?: IssueStatus }): Issue | undefined {
+  const row = getIssueRow(db, id, { includeDeleted: true });
+  if (!row) return undefined;
+  if (row.deleted_at == null) return rowToIssue(row); // idempotent: already live
+  const now = Date.now();
+  const target = opts?.status ?? (row.status as IssueStatus);
+  db.run("BEGIN");
+  try {
+    // Clear the soft-delete marker (and the deleted_by attribution) and restore
+    // to the target lane; land at the end of that lane (manual reorder can
+    // fine-tune). The row keeps its project_id so it is re-linked to its project.
+    const nextPos = db.get<{ m: number | null }>("SELECT MAX(position) AS m FROM issues WHERE status = ? AND id != ?", target, id)?.m ?? 0;
+    db.run(
+      "UPDATE issues SET deleted_at = NULL, deleted_by = NULL, status = ?, position = ?, updated_at = ? WHERE id = ?",
+      target, nextPos + 1, now, id,
+    );
+    db.run("COMMIT");
+  } catch (e) {
+    db.run("ROLLBACK");
+    throw e;
+  }
+  const issue = getIssue(db, id);
   if (issue) {
-    emitBoard({ type: "board.changed", reason: "issue.updated", issueId: id, projectId: issue.project_id ?? undefined, timestamp: Date.now() });
+    emitBoard({ type: "board.changed", reason: "issue.updated", issueId: id, projectId: issue.project_id ?? undefined, timestamp: now });
   }
   return issue;
+}
+
+/**
+ * Restore a soft-deleted issue to its prior lane (back-compat wrapper for
+ * restoreDeleted). Returns the restored issue, or undefined if the id is
+ * unknown.
+ */
+export function restoreIssue(db: Db, id: number): Issue | undefined {
+  return restoreDeleted(db, id);
 }
 
 export function createIssue(

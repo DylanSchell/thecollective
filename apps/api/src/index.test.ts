@@ -371,6 +371,32 @@ describe("harness standard cycle (integration)", () => {
     expect(rows[0].title).toBe("Suggest a new feature or improvement for Aircade");
   });
 
+  it("GET /api/issues/deleted lists soft-deleted issues and POST /:id/restore brings one back (issue #338)", async () => {
+    const { db } = seedDb();
+    db.run("INSERT INTO projects (name, created_at, updated_at) VALUES (?,?,?)", "P", 1, 1);
+    const projId = db.get<{ id: number }>("SELECT id FROM projects WHERE name='P'")!.id;
+    const { app } = createApp(db);
+    const a = await (await req(app, "/api/issues", { body: { title: "a", projectId: projId } })).json();
+    const b = await (await req(app, "/api/issues", { body: { title: "b", projectId: projId } })).json();
+    await req(app, `/api/issues/${a.id}`, { method: "DELETE" });
+    await req(app, `/api/issues/${b.id}`, { method: "DELETE" });
+    // The deleted view lists both, newest first, with prior lane + deleted_by.
+    const deleted = await (await req(app, `/api/issues/deleted?projectId=${projId}`)).json();
+    expect(deleted.map((d: any) => d.id)).toEqual([b.id, a.id]);
+    expect(deleted[0].priorLane).toBe("todo");
+    expect(deleted[0].deleted_by).toBe("operator");
+    // Restore brings it back to its prior lane; it leaves the deleted list.
+    const restored = await req(app, `/api/issues/${a.id}/restore`, { method: "POST" });
+    expect(restored.status).toBe(200);
+    expect((await restored.json()).restored).toBe(true);
+    const after = await (await req(app, `/api/issues/deleted?projectId=${projId}`)).json();
+    expect(after.map((d: any) => d.id)).toEqual([b.id]);
+    expect((await (await req(app, `/api/issues/${a.id}`)).json()).status).toBe("todo");
+    // Restore to a chosen lane via ?status=.
+    await req(app, `/api/issues/${b.id}/restore?status=review`, { method: "POST" });
+    expect((await (await req(app, `/api/issues/${b.id}`)).json()).status).toBe("review");
+  });
+
   it("board surfaces a PR link for review-lane issues with an open PR, none otherwise", async () => {
     const { db, devon } = seedDb();
     const withPr = createIssue(db, { title: "Has open PR", assigneeId: devon });

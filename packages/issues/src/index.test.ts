@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test";
 import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
-import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues, routeMergedIssue, canEditStatus, developerForRank, documentationForRank, enforceRankAssignment, enforceSeniorFallback, isSeniorFallbackHold, assignIssue, deleteIssue, restoreIssue } from "./index.js";
+import { createIssue, getIssue, listIssues, updateIssue, listBoard, reorderIssues, routeMergedIssue, canEditStatus, developerForRank, documentationForRank, enforceRankAssignment, enforceSeniorFallback, isSeniorFallbackHold, assignIssue, deleteIssue, restoreIssue, listDeleted, restoreDeleted } from "./index.js";
 
 function seed(): Db {
   const db = openDb(":memory:");
@@ -441,5 +441,80 @@ describe("issues", () => {
     const restored = restoreIssue(db, i.id);
     expect(restored?.id).toBe(i.id);
     expect(getIssue(db, i.id)?.title).toBe("oops");
+  });
+
+  // Issue #338 — Deleted view: list soft-deleted issues (newest first, per-project)
+  // and restore them to their prior lane, without resurrecting release/PR refs.
+  it("listDeleted returns soft-deleted issues newest-first, scoped per project", () => {
+    const db = seed();
+    const p1 = db.run("INSERT INTO projects (name, created_at, updated_at) VALUES ('p1', 1, 1)").lastInsertRowid as number;
+    const p2 = db.run("INSERT INTO projects (name, created_at, updated_at) VALUES ('p2', 1, 1)").lastInsertRowid as number;
+    const a = createIssue(db, { title: "a", projectId: p1 });
+    const b = createIssue(db, { title: "b", projectId: p1 });
+    const c = createIssue(db, { title: "c", projectId: p2 });
+    // b deleted after a -> newest first across the project.
+    deleteIssue(db, a.id, { deletedBy: "op@thecollective.com" });
+    deleteIssue(db, b.id, { deletedBy: "op@thecollective.com" });
+    deleteIssue(db, c.id);
+    const all = listDeleted(db);
+    expect(all.map((d) => d.id)).toEqual([c.id, b.id, a.id]); // newest first
+    // Per-project scoping.
+    const p1Deleted = listDeleted(db, { projectId: p1 });
+    expect(p1Deleted.map((d) => d.id)).toEqual([b.id, a.id]);
+    expect(p1Deleted.every((d) => d.project_id === p1)).toBe(true);
+    // deleted_by attribution + prior lane (stored status, preserved by soft delete).
+    expect(listDeleted(db, { projectId: p1 })[1].deleted_by).toBe("op@thecollective.com");
+    expect(listDeleted(db, { projectId: p1 })[1].priorLane).toBe("todo");
+    // Live issues are never listed as deleted.
+    expect(listDeleted(db).map((d) => d.id)).not.toContain(createIssue(db, { title: "live" }).id);
+  });
+
+  it("restoreDeleted restores to the prior lane and re-links the project; release/PR refs are not resurrected", () => {
+    const db = seed();
+    const p1 = db.run("INSERT INTO projects (name, created_at, updated_at) VALUES ('p1', 1, 1)").lastInsertRowid as number;
+    const i = createIssue(db, { title: "dup", projectId: p1 });
+    db.run("UPDATE issues SET status='in_progress' WHERE id=?", i.id);
+    db.run("INSERT INTO releases (project_id, name, description, status, created_at) VALUES (?, 'r', '', 'draft', ?)", p1, Date.now());
+    const relId = db.get<{ id: number }>("SELECT id FROM releases ORDER BY id DESC LIMIT 1")!.id;
+    db.run("UPDATE issues SET release_id = ?, pr_number = 7, pr_repo = 'o/r' WHERE id = ?", relId, i.id);
+    deleteIssue(db, i.id, { force: true }); // force clears the release/PR refs on delete
+    // soft delete cleared release/PR refs; the deleted record shows prior lane in_progress.
+    expect(listDeleted(db, { projectId: p1 })[0].priorLane).toBe("in_progress");
+    const restored = restoreDeleted(db, i.id);
+    expect(restored?.id).toBe(i.id);
+    expect(restored?.status).toBe("in_progress"); // prior lane recovered
+    expect(restored?.project_id).toBe(p1); // re-linked to its project
+    expect(getIssue(db, i.id)?.release_id).toBeNull(); // no resurrection of release ref
+    expect(getIssue(db, i.id)?.pr_number).toBeNull(); // no resurrection of PR ref
+    expect(getIssue(db, i.id)?.deleted_at).toBeNull();
+    expect(listDeleted(db, { projectId: p1 })).toHaveLength(0); // no longer listed as deleted
+  });
+
+  it("restoreDeleted restores to a chosen lane (landing at lane end) and is idempotent", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "oops" });
+    deleteIssue(db, i.id);
+    const restored = restoreDeleted(db, i.id, { status: "review" });
+    expect(restored?.status).toBe("review");
+    // idempotent: restoring an already-live issue returns it unchanged, no error.
+    const again = restoreDeleted(db, i.id);
+    expect(again?.id).toBe(i.id);
+    expect(again?.status).toBe("review"); // not reset by the second call
+    expect(listDeleted(db)).toHaveLength(0);
+    // unknown id -> undefined.
+    expect(restoreDeleted(db, 999)).toBeUndefined();
+  });
+
+  it("restoreDeleted never resurrects the rejected-ideas capture", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "suggestion", labels: ["architect-feature"] });
+    deleteIssue(db, i.id, { deletedBy: "op" });
+    // Simulate the rejected-idea capture recorded on delete (issue #227/#310).
+    db.run("INSERT INTO rejected_ideas (project_id, title, description, source_issue_id, reason, created_at) VALUES (NULL, ?, '', ?, NULL, ?)", i.title, i.id, Date.now());
+    expect(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM rejected_ideas WHERE source_issue_id = ?", i.id)!.n).toBe(1);
+    restoreDeleted(db, i.id);
+    // Restore does NOT delete the rejected-idea capture — it is a separate
+    // registry and stays intact so the architect still dedupes against it.
+    expect(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM rejected_ideas WHERE source_issue_id = ?", i.id)!.n).toBe(1);
   });
 });

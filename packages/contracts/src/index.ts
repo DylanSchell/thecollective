@@ -46,6 +46,17 @@ export const IssueSchema = z.object({
   prUrl: z.string().nullable().optional(),
   created_at: z.number(), updated_at: z.number(),
 });
+// Issue #338 — a soft-deleted issue as shown in the Deleted view: the issue
+// row plus its prior lane (status preserved by soft delete) and when/who
+// deleted it.
+export const DeletedIssueSchema = IssueSchema.extend({
+  deleted_at: z.number().nullable(),
+  deleted_by: z.string().nullable(),
+  priorLane: z.enum(["backlog", "todo", "in_progress", "review", "deploy", "done"]),
+  deletedAt: z.number(),
+});
+export type DeletedIssueDto = z.infer<typeof DeletedIssueSchema>;
+
 export const CreateIssueInput = z.object({
   projectId: z.number().optional(), title: z.string().min(1), description: z.string().optional(),
   priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
