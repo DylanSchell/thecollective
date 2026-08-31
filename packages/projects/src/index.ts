@@ -305,8 +305,16 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
         // list_rejected_ideas — the rejected list is right in the prompt, so a
         // rejected topic can never be re-suggested. Deterministic DB read, no git.
         const rejected = i.project_id != null ? listRejectedIdeas(db, i.project_id) : [];
+        // Architect feature #310: surface each rejected idea's DESCRIPTION as well
+        // as its title. Older/edge records carry the generic request title with the
+        // concrete idea only in the description, so a title-only line would not let
+        // the architect dedupe against it. Show both so a rejected topic can never
+        // be re-suggested, even when the title is boilerplate.
         const rejectedText = rejected.length > 0
-          ? rejected.map((r) => "- " + r.title + (r.reason ? " (reason: " + r.reason + ")" : "")).join("\n")
+          ? rejected.map((r) => {
+              const line = r.title + (r.description ? ": " + r.description : "");
+              return "- " + line + (r.reason ? " (reason: " + r.reason + ")" : "");
+            }).join("\n")
           : "(none on record for this project)";
         return {
           kind: "issue", id: i.id, title: i.title,

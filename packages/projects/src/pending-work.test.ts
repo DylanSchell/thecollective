@@ -164,6 +164,22 @@ describe("getPendingWork role-matched queue", () => {
     expect(fs!.hint).toContain("dark mode");
   });
 
+  it("architect-feature hint surfaces each rejected idea's description too, so a generic-title record still dedupes (issue #310)", () => {
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('archi','archi@c.com','architect','agent',1)");
+    db.run("INSERT INTO projects (name, description, status, owner_id, git_repo, created_at, updated_at) VALUES ('aircade','','building',1,'dylan/aircade',1,1)");
+    const projId = db.get<{ id: number }>("SELECT id FROM projects WHERE name='aircade'")!.id;
+    // A legacy/edge record whose title is the boilerplate request and whose concrete
+    // idea lives only in the description — exactly what a deleted architect-feature
+    // suggestion looked like before the #310 fix.
+    db.run("INSERT INTO rejected_ideas (project_id, title, description, created_at) VALUES (?,?,?,1)", projId, "Suggest a new feature or improvement for aircade", "add minesweeper");
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, labels, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)", projId, "Suggest a new feature or improvement for aircade", "", "backlog", "low", '["architect-feature"]', 1, 1);
+    const w = getPendingWork(db, "architect");
+    const fs = w.find((x) => x.kind === "issue" && x.hint.includes("Feature-suggestion request"));
+    expect(fs).toBeDefined();
+    // The concrete idea (from the description) is inline so the architect dedupes against it.
+    expect(fs!.hint).toContain("add minesweeper");
+  });
+
   it("architect scheduler peek no longer lists reviews (review lane is dispatched to a worker)", () => {
     db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-review','','review','high',1,1)");
     const w = getPendingWork(db, "architect");

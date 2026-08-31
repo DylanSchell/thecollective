@@ -545,10 +545,22 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // architect consults this registry (list_rejected_ideas) before suggesting a
     // new feature. Idempotent — re-deleting the same issue never duplicates.
     if (issue) {
+      // Architect feature #310: when the deleted issue is an architect-feature
+      // SUGGESTION whose title is still the generic request template ("Suggest a
+      // new feature or improvement for X"), the concrete idea actually lives in
+      // the description (the architect writes title=..., description=... but may
+      // leave the boilerplate title untouched). Persist the ACTUAL suggestion as
+      // the rejected idea's title so future architect-feature runs can dedupe it,
+      // instead of recording the useless boilerplate request text.
+      const isFeatureRequest = (issue.labels ?? []).includes("architect-feature");
+      const genericTitle = /^Suggest a new feature or improvement for\s+/i.test(issue.title);
+      const desc = (issue.description ?? "").trim();
+      const isBoilerplateDesc = /^The architect should propose a new feature or improvement/i.test(desc);
+      const concreteIdea = isFeatureRequest && genericTitle && desc !== "" && !isBoilerplateDesc;
       projects.recordRejectedIdea(db, {
         projectId: issue.project_id,
-        title: issue.title,
-        description: issue.description,
+        title: concreteIdea ? desc : issue.title,
+        description: concreteIdea ? issue.title : issue.description,
         sourceIssueId: id,
         reason,
         rejectedBy: s?.email ?? "operator",
