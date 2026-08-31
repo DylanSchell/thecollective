@@ -337,6 +337,39 @@ describe("harness standard cycle (integration)", () => {
     expect(db.query<{ n: number }>("SELECT COUNT(*) n FROM rejected_ideas WHERE source_issue_id = ?", issue.id)[0].n).toBe(1);
   });
 
+  it("deleting an architect-feature suggestion with a generic title persists the CONCRETE idea (issue #310)", async () => {
+    const { db } = seedDb();
+    db.run("INSERT INTO projects (name, git_repo, created_at, updated_at) VALUES (?,?,?,?)", "Aircade", "owner/aircade", 1, 1);
+    const projId = db.get<{ id: number }>("SELECT id FROM projects WHERE name='Aircade'")!.id;
+    const { app } = createApp(db, { git: null });
+    // The architect left the generic request title in place and wrote the concrete
+    // idea into the description (update_issue title=... may be omitted). Deleting
+    // the suggestion must persist the ACTUAL idea so future runs dedupe against it.
+    const issue = createIssue(db, { projectId: projId, title: "Suggest a new feature or improvement for Aircade", description: "Add the minesweeper game to Aircade", status: "backlog", labels: ["architect-feature"], priority: "low" });
+    const del = await req(app, `/api/issues/${issue.id}`, { method: "DELETE" });
+    expect(del.status).toBe(200);
+    const rows = db.query<{ title: string; description: string }>("SELECT title, description FROM rejected_ideas");
+    expect(rows).toHaveLength(1);
+    // The concrete suggestion becomes the rejected idea's title, not the boilerplate request.
+    expect(rows[0].title).toBe("Add the minesweeper game to Aircade");
+    expect(rows[0].description).toBe("Suggest a new feature or improvement for Aircade");
+  });
+
+  it("deleting a generic (unfilled) architect-feature request does NOT persist boilerplate as the idea (issue #310)", async () => {
+    const { db } = seedDb();
+    db.run("INSERT INTO projects (name, git_repo, created_at, updated_at) VALUES (?,?,?,?)", "Aircade", "owner/aircade", 1, 1);
+    const projId = db.get<{ id: number }>("SELECT id FROM projects WHERE name='Aircade'")!.id;
+    const { app } = createApp(db, { git: null });
+    const issue = createIssue(db, { projectId: projId, title: "Suggest a new feature or improvement for Aircade", description: "The architect should propose a new feature or improvement for the project \"Aircade\". Before suggesting anything, the architect MUST consult three sources of truth.", status: "backlog", labels: ["architect-feature"], priority: "low" });
+    const del = await req(app, `/api/issues/${issue.id}`, { method: "DELETE" });
+    expect(del.status).toBe(200);
+    const rows = db.query<{ title: string; description: string }>("SELECT title, description FROM rejected_ideas");
+    expect(rows).toHaveLength(1);
+    // No concrete idea to capture — keep the (generic) title as-is; the boilerplate
+    // instruction must NOT be promoted to the rejected idea's title.
+    expect(rows[0].title).toBe("Suggest a new feature or improvement for Aircade");
+  });
+
   it("board surfaces a PR link for review-lane issues with an open PR, none otherwise", async () => {
     const { db, devon } = seedDb();
     const withPr = createIssue(db, { title: "Has open PR", assigneeId: devon });
