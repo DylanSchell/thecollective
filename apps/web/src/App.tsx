@@ -62,6 +62,16 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteRequest, setPaletteRequest] = useState<PaletteRequest | null>(null);
   const paletteSeqRef = useRef(0);
+  // Ref to the "⌘K Commands" top-nav trigger button, so closing the palette
+  // can restore focus to the element that opened it (accessibility requirement).
+  const paletteTriggerRef = useRef<HTMLButtonElement>(null);
+  // Close the palette AND return focus to the trigger button on every close
+  // path (Escape, running a command, outside-click). Without this, the modal
+  // unmounts and focus falls to <body>, losing the keyboard user's place.
+  const closePalette = useCallback(() => {
+    setPaletteOpen(false);
+    paletteTriggerRef.current?.focus();
+  }, []);
   // Saved named views + releases, so the palette can list "Apply view X" and
   // "Open release X" commands (both dispatch through existing routes/APIs).
   const [views, setViews] = useState<ViewDto[]>([]);
@@ -289,7 +299,7 @@ export function App() {
             global shortcut is disabled there (complementary, not a replacement). */}
         {/* Issue #360: command palette trigger in the top nav. Ctrl/Cmd-K also
             opens it from anywhere; this is the discoverable mouse entry point. */}
-        <button onClick={() => setPaletteOpen(true)} title="Open the command palette (Ctrl/Cmd-K)" style={{ ...tabStyle(false), borderStyle: "dashed" }}>⌘K Commands</button>
+        <button ref={paletteTriggerRef} onClick={() => setPaletteOpen(true)} title="Open the command palette (Ctrl/Cmd-K)" style={{ ...tabStyle(false), borderStyle: "dashed" }}>⌘K Commands</button>
         <GlobalSearch disabledShortcut={view === "board"} onNavigate={navigate} />
         <button onClick={() => setIdeaModalOpen(true)} title="Seed an idea for the team to consider" style={{ ...tabStyle(false), background: "var(--accent)", color: "#fff", borderColor: "var(--accent)", fontWeight: 600 }}>Seed an idea</button>
         <button
@@ -418,11 +428,12 @@ export function App() {
       )}
       {/* Issue #360: the command palette modal. onRun executes the highlighted
           command (which navigates/dispatches through existing routes/APIs);
-          onClose returns focus to the trigger and hides the palette. */}
+          onClose (closePalette) hides the palette AND restores focus to the
+          trigger button so the keyboard user's place is preserved. */}
       <CommandPalette
         open={paletteOpen}
         commands={paletteCommands}
-        onClose={() => setPaletteOpen(false)}
+        onClose={closePalette}
         onRun={(cmd) => cmd.run()}
       />
       {ideaModalOpen && (

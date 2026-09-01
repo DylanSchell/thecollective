@@ -8,7 +8,9 @@ import { runHighlighted, searchCommands, stepHighlight, type Command } from "./c
 // global search and the board's focused-card shortcuts.
 //
 // Accessible: ARIA listbox/option semantics, a focus trap that keeps Tab inside
-// the dialog, Esc to dismiss, and focus returned to the trigger on close.
+// the dialog, and Esc to dismiss. Focus is returned to the trigger on close by
+// the parent (App.tsx) — it passes an `onClose` that restores focus to the
+// "⌘K Commands" button after the modal unmounts.
 const DEBOUNCE_MS = 150;
 
 // Focus trap: keep Tab/Shift+Tab cycling within the dialog's focusable elements.
