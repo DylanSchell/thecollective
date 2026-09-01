@@ -294,7 +294,18 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
       // for duplicates, then writing the concrete suggestion into the issue via
       // update_issue (title + description). The item stays in the backlog; only
       // the human operator may move it to todo.
-      const featureSuggestions = listIssues(db, { status: "backlog", label: "architect-feature" }).map((i): WorkItem => {
+      //
+      // Loop guard (archi re-feeding completed work): the architect's completion
+      // signal is the SPEC it writes for the suggestion (title + description +
+      // spec + spec_rank). Once an architect-feature issue has a spec, it is no
+      // longer the architect's TODO — it is a spec_rank-tagged implementation
+      // ticket awaiting a human to move it to todo. Exclude spec'd items so the
+      // queue drains after the architect finishes each one; otherwise the same
+      // finished tickets are re-presented every cycle and archi re-runs the
+      // identical read burst forever without ever producing anything.
+      const featureSuggestions = listIssues(db, { status: "backlog", label: "architect-feature" })
+        .filter((i) => (i.spec == null || i.spec.trim() === ""))
+        .map((i): WorkItem => {
         // The git repo for the suggestion's project, so the architect can inspect
         // the project's git log (list_git_log) for already-built features before
         // suggesting anything — this is the whole point of the git-log duplicate
