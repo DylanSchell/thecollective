@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import type { ChannelDto, ChatEventDto, IdeaDto, MessageDto, ProjectDto } from "@collective/contracts";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import type { ChannelDto, ChatEventDto, IdeaDto, MessageDto, ProjectDto, ReleaseDto, ViewDto } from "@collective/contracts";
 import { api, type BoardDto } from "./api.js";
 import { Dashboard } from "./Dashboard.js";
-import { Board } from "./Board.js";
+import { Board, type PaletteRequest } from "./Board.js";
 import { Settings } from "./Settings.js";
 import { Releases } from "./Releases.js";
 import { Changelog } from "./Changelog.js";
@@ -13,6 +13,10 @@ import { ThemeToggle } from "./ThemeToggle.js";
 import { useTheme } from "./useTheme.js";
 import { GlobalSearch } from "./GlobalSearch.js";
 import { Deleted } from "./Deleted.js";
+// Issue #360: command palette (Ctrl/Cmd-K) — a pure command registry + matcher
+// (commandPalette.ts) and the modal React component (CommandPalette.tsx).
+import { CommandPalette } from "./CommandPalette.js";
+import { buildCommands, isPaletteOpenKey } from "./commandPalette.js";
 
 // Public intake route (issue #63). The SPA fallback serves index.html for these
 // paths, so we read the pathname to render the feature-request form standalone.
@@ -51,6 +55,17 @@ export function App() {
   const [archFeatureBusy, setArchFeatureBusy] = useState(false);
   const [archFeatureNotice, setArchFeatureNotice] = useState<string | null>(null);
   const [board, setBoard] = useState<BoardDto | null>(null);
+  // Issue #360: command palette state. `paletteOpen` drives the modal; the
+  // palette's "New issue"/"New recurring"/"Apply view"/"Open project" commands
+  // navigate to the board and ask it (via `paletteRequest`) to act. `seq` is
+  // monotonic so the board effect fires even for a repeat of the same kind.
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteRequest, setPaletteRequest] = useState<PaletteRequest | null>(null);
+  const paletteSeqRef = useRef(0);
+  // Saved named views + releases, so the palette can list "Apply view X" and
+  // "Open release X" commands (both dispatch through existing routes/APIs).
+  const [views, setViews] = useState<ViewDto[]>([]);
+  const [releases, setReleases] = useState<ReleaseDto[]>([]);
   const [view, setView] = useState<View>(() => viewFromPath(window.location.pathname));
   const [path, setPath] = useState<string>(window.location.pathname);
   const navigate = (to: string) => { window.history.pushState({}, "", to); setPath(to); setView(viewFromPath(to)); };
@@ -101,6 +116,24 @@ export function App() {
   useEffect(() => { api.projects().then(setProjects).catch(console.error); }, []);
   useEffect(() => { api.ideas().then(setIdeas).catch(console.error); }, []);
   useEffect(() => { api.board().then(setBoard).catch(console.error); }, []);
+  // Issue #360: the command palette lists saved named views and releases, so
+  // it can build "Apply view X" and "Open release X" commands.
+  useEffect(() => { api.views().then(setViews).catch(console.error); }, []);
+  useEffect(() => { api.releases().then(setReleases).catch(console.error); }, []);
+
+  // Issue #360: Ctrl/Cmd-K opens the command palette from any page. This is a
+  // global launcher (complementary to global search and the board shortcuts) —
+  // it works regardless of which page is showing. preventDefault stops the
+  // browser's own Ctrl+K default. The palette's own keydown handler closes it.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isPaletteOpenKey(e)) return;
+      e.preventDefault();
+      setPaletteOpen(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     if (active == null) return;
@@ -202,6 +235,30 @@ export function App() {
       .finally(() => setArchFeatureBusy(false));
   }, [archFeatureBusy]);
 
+  // Issue #360: ask the board to perform a palette action. The palette's
+  // commands dispatch through the existing routes/APIs — "New issue", "New
+  // recurring" and "Apply view"/"Open project" all navigate to /board and
+  // hand the action to the board via paletteRequest (no new write endpoints).
+  const sendPaletteRequest = useCallback((req: Omit<PaletteRequest, "seq">) => {
+    paletteSeqRef.current += 1;
+    setPaletteRequest({ ...req, seq: paletteSeqRef.current });
+    navigate("/board");
+  }, [navigate]);
+
+  // Build the palette's command list from the current context (projects, saved
+  // views, releases) — re-created whenever any of them changes.
+  const paletteCommands = useMemo(() => buildCommands({
+    navigate,
+    projects,
+    // ViewDto uses snake_case project_id; the registry expects camelCase.
+    views: views.map((v) => ({ id: v.id, name: v.name, projectId: v.project_id })),
+    releases: releases.map((r) => ({ id: r.id, name: r.name })),
+    openNewIssue: (templateId) => sendPaletteRequest({ kind: "newIssue", templateId }),
+    openNewRecurring: () => sendPaletteRequest({ kind: "recurring" }),
+    openProject: (projectId) => sendPaletteRequest({ kind: "project", projectId }),
+    applyView: (viewId) => sendPaletteRequest({ kind: "view", viewId }),
+  }), [navigate, projects, views, releases, sendPaletteRequest]);
+
   const activeChannel = channels.find((c) => c.id === active);
 
   // Public feature-request route: render the intake form standalone (no app shell).
@@ -230,6 +287,9 @@ export function App() {
         {/* Issue #278: cross-project global search — searches across every project.
             On the board view its own "/" focuses the per-project search, so the
             global shortcut is disabled there (complementary, not a replacement). */}
+        {/* Issue #360: command palette trigger in the top nav. Ctrl/Cmd-K also
+            opens it from anywhere; this is the discoverable mouse entry point. */}
+        <button onClick={() => setPaletteOpen(true)} title="Open the command palette (Ctrl/Cmd-K)" style={{ ...tabStyle(false), borderStyle: "dashed" }}>⌘K Commands</button>
         <GlobalSearch disabledShortcut={view === "board"} onNavigate={navigate} />
         <button onClick={() => setIdeaModalOpen(true)} title="Seed an idea for the team to consider" style={{ ...tabStyle(false), background: "var(--accent)", color: "#fff", borderColor: "var(--accent)", fontWeight: 600 }}>Seed an idea</button>
         <button
@@ -259,7 +319,7 @@ export function App() {
       {view === "dashboard" ? (
         <div style={{ flex: 1, minHeight: 0 }}><Dashboard /></div>
       ) : view === "board" ? (
-        <div style={{ flex: 1, minHeight: 0 }}><Board /></div>
+        <div style={{ flex: 1, minHeight: 0 }}><Board paletteOpen={paletteOpen} paletteRequest={paletteRequest} /></div>
       ) : view === "settings" ? (
         <div style={{ flex: 1, minHeight: 0 }}><Settings /></div>
       ) : view === "releases" ? (
@@ -356,6 +416,15 @@ export function App() {
       </aside>
         </div>
       )}
+      {/* Issue #360: the command palette modal. onRun executes the highlighted
+          command (which navigates/dispatches through existing routes/APIs);
+          onClose returns focus to the trigger and hides the palette. */}
+      <CommandPalette
+        open={paletteOpen}
+        commands={paletteCommands}
+        onClose={() => setPaletteOpen(false)}
+        onRun={(cmd) => cmd.run()}
+      />
       {ideaModalOpen && (
         <div
           onClick={() => setIdeaModalOpen(false)}
