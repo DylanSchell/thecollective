@@ -180,6 +180,21 @@ describe("getPendingWork role-matched queue", () => {
     expect(fs!.hint).toContain("add minesweeper");
   });
 
+  it("architect-feature items that ALREADY have a spec are excluded from the queue (loop guard — archi must not re-process completed suggestions)", () => {
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('archi','archi@c.com','architect','agent',1)");
+    db.run("INSERT INTO projects (name, description, status, owner_id, git_repo, created_at, updated_at) VALUES ('aircade','','building',1,'dylan/aircade',1,1)");
+    const projId = db.get<{ id: number }>("SELECT id FROM projects WHERE name='aircade'")!.id;
+    // A suggestion the architect has NOT yet completed (no spec) → must be queued.
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, spec, labels, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)", projId, "feature-suggestion-a", "", "backlog", "low", null, '["architect-feature"]', 1, 1);
+    // A suggestion the architect HAS completed (has a spec + spec_rank) → must NOT be queued.
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, spec, spec_rank, labels, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)", projId, "feature-suggestion-b", "", "backlog", "low", "the spec", "junior", '["architect-feature"]', 1, 1);
+    const w = getPendingWork(db, "architect");
+    const suggestions = w.filter((x) => x.kind === "issue" && x.hint.includes("Feature-suggestion request"));
+    // Only the not-yet-spec'd suggestion is queued; the completed one is dropped so
+    // the queue drains and archi does not loop on already-finished work.
+    expect(suggestions.map((x) => x.id)).toEqual([db.get<{ id: number }>("SELECT id FROM issues WHERE title='feature-suggestion-a'")!.id]);
+  });
+
   it("architect scheduler peek no longer lists reviews (review lane is dispatched to a worker)", () => {
     db.run("INSERT INTO issues (project_id, title, description, status, priority, created_at, updated_at) VALUES (1,'issue-review','','review','high',1,1)");
     const w = getPendingWork(db, "architect");
@@ -188,6 +203,15 @@ describe("getPendingWork role-matched queue", () => {
     // coordination peek is the spec-task pool only.
     expect(w.every((x) => x.kind !== "review")).toBe(true);
     expect(w.every((x) => x.kind === "issue" && x.hint.includes("NO SPEC"))).toBe(true);
+  });
+
+  it("architect peak is EXCLUDING spec'd architect-feature items (issue #320 regression)", () => {
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('archi','archi@c.com','architect','agent',1)");
+    db.run("INSERT INTO projects (name, description, status, owner_id, git_repo, created_at, updated_at) VALUES ('aircade','','building',1,'dylan/aircade',1,1)");
+    const projId = db.get<{ id: number }>("SELECT id FROM projects WHERE name='aircade'")!.id;
+    db.run("INSERT INTO issues (project_id, title, description, status, priority, spec, spec_rank, labels, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)", projId, "done-suggestion", "", "backlog", "low", "spec text", "senior", '["architect-feature"]', 1, 1);
+    const w = getPendingWork(db, "architect");
+    expect(w.filter((x) => x.kind === "issue" && x.hint.includes("Feature-suggestion request"))).toHaveLength(0);
   });
 
   it("architect peek returns exactly ONE spec task per cycle — the highest-priority spec-less todo", () => {
