@@ -119,7 +119,20 @@ const isTypingTarget = (target: EventTarget | null): boolean => {
   return target.isContentEditable;
 };
 
-export function Board() {
+// Issue #360: the command palette (in App) asks the board to perform actions
+// it owns — open the new-issue form (optionally pre-filled from a template),
+// open the recurring-templates modal, apply a saved named view, or filter to a
+// project. The App increments `seq` each time it wants the board to act; the
+// board watches for the change and performs the action.
+export interface PaletteRequest {
+  seq: number;
+  kind: "newIssue" | "recurring" | "view" | "project";
+  templateId?: string;
+  viewId?: number;
+  projectId?: number;
+}
+
+export function Board({ paletteOpen, paletteRequest }: { paletteOpen?: boolean; paletteRequest?: PaletteRequest | null }) {
   const [board, setBoard] = useState<BoardDto | null>(null);
   const [all, setAll] = useState<BoardDto | null>(null); // unfiltered, for label/assignee options
   const [users, setUsers] = useState<User[]>([]);
@@ -137,6 +150,10 @@ export function Board() {
   // server, so they re-apply to freshly polled data for free and need no
   // API/contract change.
   const [query, setQuery] = useState("");
+  // Issue #360: client-side project filter — the command palette's "Open
+  // project X" command jumps to the board filtered to that project. Purely a
+  // local view filter (like search/labels); it never mutates issues.
+  const [projectFilter, setProjectFilter] = useState<number | null>(null);
   const [hiddenStatuses, setHiddenStatuses] = useState<Set<string>>(new Set());
   const [dragId, setDragId] = useState<number | null>(null);
   const [overStatus, setOverStatus] = useState<string | null>(null);
@@ -267,6 +284,9 @@ export function Board() {
         .map((c) => ({
           ...c,
           issues: c.issues.filter((i) => {
+            // Issue #360: project filter — keep only issues of the target
+            // project (from the command palette's "Open project X").
+            if (projectFilter != null && i.project_id !== projectFilter) return false;
             // Issue #302: multi-select label filter — keep only issues carrying
             // ALL selected labels (AND), composed with search + hidden lanes.
             if (hasLabelFilter && !matchesAllLabels(i.labels, selectedLabels)) return false;
@@ -277,7 +297,7 @@ export function Board() {
           }),
         })),
     };
-  }, [board, query, hiddenStatuses, selectedLabels]);
+  }, [board, query, hiddenStatuses, selectedLabels, projectFilter]);
 
   // Issue #174: show/hide a column by status-lane. Hiding a whole column does
   // not disturb the relative order of the cards in the other lanes, so in-lane
@@ -304,6 +324,11 @@ export function Board() {
   // selection; g+[lane] jumps the selection to a lane.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Issue #360: while the command palette is open (Ctrl/Cmd-K), the board's
+      // own shortcuts are suspended so they never collide with the palette's
+      // up/down/Enter/Esc handling. The palette is complementary, not a
+      // replacement — once it closes, the board shortcuts work exactly as before.
+      if (paletteOpen) return;
       // Esc always works — even while typing in a field — to close the topmost
       // overlay (help, new-issue, detail) and return focus to the board, or to
       // clear the selection when nothing is open.
@@ -386,7 +411,7 @@ export function Board() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [visibleIssues, selectedId, detailIssue, createOpen, showHelp, pendingG]);
+  }, [visibleIssues, selectedId, detailIssue, createOpen, showHelp, pendingG, paletteOpen]);
 
   // Issue #243: keep the selected card in view as the selection moves (j/k/g).
   useEffect(() => {
@@ -531,6 +556,32 @@ export function Board() {
     api.deleteView(v.id).then(() => { loadViews(); flash("Deleted view \"" + v.name + "\""); })
       .catch((e) => flash("Failed to delete: " + ((e as Error).message ?? e)));
   }, [loadViews, flash]);
+
+  // Issue #360: act on a command-palette request when its seq changes. This is
+  // what lets the palette (in App) drive board-owned actions from any page:
+  // open the new-issue form (optionally pre-filled from a template), open the
+  // recurring-templates modal, apply a saved named view, or filter to a project.
+  // A ref guards against the effect re-running (its deps include `flash`, which
+  // is recreated each render) so an action is only ever performed once per seq.
+  const lastPaletteSeqRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!paletteRequest) return;
+    if (lastPaletteSeqRef.current === paletteRequest.seq) return;
+    lastPaletteSeqRef.current = paletteRequest.seq;
+    const req = paletteRequest;
+    if (req.kind === "newIssue") {
+      if (req.templateId) applySelectedTemplate(req.templateId);
+      setCreateOpen(true);
+    } else if (req.kind === "recurring") {
+      setRecurringOpen(true);
+    } else if (req.kind === "view") {
+      const v = savedViews.find((sv) => sv.id === req.viewId);
+      if (v) applyView(v);
+      else flash("View not found");
+    } else if (req.kind === "project") {
+      setProjectFilter(req.projectId ?? null);
+    }
+  }, [paletteRequest, savedViews, applySelectedTemplate, applyView, flash]);
 
   // URL sharing (issue #344): opening a board URL with a valid ?view= spec
   // restores every filter dimension. An invalid/missing spec falls back to the
@@ -775,7 +826,13 @@ export function Board() {
           })}
         </span>
         {hasActiveFilters && (
-          <button onClick={() => { setFilters({}); setQuery(""); setHiddenStatuses(new Set()); setSelectedLabels([]); }} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>Clear filters</button>
+          <button onClick={() => { setFilters({}); setQuery(""); setHiddenStatuses(new Set()); setSelectedLabels([]); setProjectFilter(null); }} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>Clear filters</button>
+        )}
+        {projectFilter != null && (
+          <span style={{ fontSize: 12, display: "flex", gap: 6, alignItems: "center" }}>
+            Project: <strong style={{ fontWeight: 600 }}>{projectById.get(projectFilter) ?? "#" + projectFilter}</strong>
+            <button onClick={() => setProjectFilter(null)} title="Clear project filter" style={{ fontSize: 12, padding: "2px 8px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-sunken)", cursor: "pointer" }}>✕</button>
+          </span>
         )}
         <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
           {/* Issue #344: saved named board views. "Save view" persists the
