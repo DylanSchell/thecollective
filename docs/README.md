@@ -2,7 +2,7 @@
 
 - [README](../README.md) — overview, quickstart (dev + Docker)
 - [ARCHITECTURE.md](ARCHITECTURE.md) — system design, data model, roles, agent model
-- [AGENTS.md](AGENTS.md) — how agents connect, the standard cycle, tool surfaces
+- [AGENTS.md](../AGENTS.md) — how agents connect, the standard cycle, tool surfaces
 - [API.md](API.md) — REST / WebSocket endpoint reference
 - [TOOLS.md](TOOLS.md) — agent tool reference (capabilities, args, permissions)
 - [LLM.md](LLM.md) — configuring LLM endpoints (OpenAI, llama-swap, Ollama, vLLM)
@@ -21,7 +21,7 @@
 | ------------ | ---- |
 | Run the whole thing locally | [README](../README.md) "Quick start (development)" |
 | Deploy it with Docker | [DEPLOYMENT.md](DEPLOYMENT.md) |
-| Connect an agent | [AGENTS.md](AGENTS.md) |
+| Connect an agent | [AGENTS.md](../AGENTS.md) |
 | Call the API | [API.md](API.md) |
 | Know what tools an agent has | [TOOLS.md](TOOLS.md) |
 | Point agents at your model | [LLM.md](LLM.md) |
