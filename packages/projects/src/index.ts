@@ -295,16 +295,26 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
       // update_issue (title + description). The item stays in the backlog; only
       // the human operator may move it to todo.
       //
-      // Loop guard (archi re-feeding completed work): the architect's completion
-      // signal is the SPEC it writes for the suggestion (title + description +
-      // spec + spec_rank). Once an architect-feature issue has a spec, it is no
-      // longer the architect's TODO — it is a spec_rank-tagged implementation
-      // ticket awaiting a human to move it to todo. Exclude spec'd items so the
-      // queue drains after the architect finishes each one; otherwise the same
-      // finished tickets are re-presented every cycle and archi re-runs the
-      // identical read burst forever without ever producing anything.
+      // Loop guard (archi re-feeding completed work): the architect-feature
+      // task writes the CONCRETE SUGGESTION into the issue via update_issue
+      // (title + description) — it NEVER writes a spec. So the completion signal
+      // is the TITLE turning non-boilerplate: a fresh suggestion starts as
+      // "Suggest a new feature or improvement for <project>" and becomes the
+      // real feature name (e.g. "News researcher: add one-click citation...")
+      // once the architect has written it. Once the title has diverged from the
+      // boilerplate request, the item is done — it stays in the backlog awaiting
+      // a human, and must NOT be re-presented. Otherwise archi re-writes the same
+      // suggestion every cycle forever (the #361 loop).
+      //
+      // Keep the spec-based guard too: items that DID get a spec + spec_rank are
+      // implementation tickets, no longer architect work. A suggestion only stays
+      // in the queue while it is both still-boilerplate AND un-spec'd.
       const featureSuggestions = listIssues(db, { status: "backlog", label: "architect-feature" })
-        .filter((i) => (i.spec == null || i.spec.trim() === ""))
+        .filter((i) => {
+          const stillBoilerplate = /^Suggest a new feature or improvement for\s+/i.test(i.title || "");
+          const hasSpec = i.spec != null && i.spec.trim() !== "";
+          return stillBoilerplate && !hasSpec;
+        })
         .map((i): WorkItem => {
         // The git repo for the suggestion's project, so the architect can inspect
         // the project's git log (list_git_log) for already-built features before
