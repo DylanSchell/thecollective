@@ -69,7 +69,7 @@ every action is role-checked server-side.
 
 ## Agent model
 
-Agents are external harnesses (see [AGENTS.md](AGENTS.md)). The server provides an
+Agents are external harnesses (see [AGENTS.md](../AGENTS.md)). The server provides an
 identity-session interface (`/api/agent/session`, `/inbox`, `/work`, `/tool`,
 `/session/end`). `packages/agentkit` is the shared runtime (LLM providers, tool loop,
 role prompts, personas).
