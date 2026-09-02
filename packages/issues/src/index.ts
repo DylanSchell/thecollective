@@ -1,6 +1,7 @@
 import type { Db, Issue, IssuePriority, IssueStatus, ActivityActor } from "@collective/core";
 import { logActivity, SYSTEM_ACTOR } from "@collective/core";
 import { emitBoard } from "./board-events.js";
+import type { ImportParseResult, ImportIssueResult, ImportIssuesOutput } from "./import.js";
 
 interface IssueRow {
   id: number; project_id: number | null; title: string; description: string;
@@ -255,6 +256,45 @@ export function createIssue(
     projectId: issue.project_id, issueId: issue.id,
   });
   return issue;
+}
+
+/**
+ * Create issues from an already-parsed import (architect feature #367). Every
+ * valid row is created via the existing createIssue path, so templates, the
+ * activity feed and soft-delete semantics are unchanged — imported rows are
+ * brand-new issues and never carry the source id, timestamps, PR or release
+ * references. Invalid rows are skipped (never abort the batch) and reported
+ * per-row. Nothing is mutated when the parse result is empty.
+ */
+export function importIssues(db: Db, parsed: ImportParseResult, actor?: ActivityActor): ImportIssuesOutput {
+  const results: ImportIssueResult[] = [];
+  for (const row of parsed.rows) {
+    if (!row.issue) {
+      results.push({ rowIndex: row.rowIndex, title: row.title, ok: false, error: row.errors.join("; ") || "invalid row" });
+      continue;
+    }
+    try {
+      const issue = createIssue(db, {
+        projectId: row.issue.projectId,
+        title: row.issue.title,
+        description: row.issue.description,
+        priority: row.issue.priority,
+        status: row.issue.status,
+        assigneeId: row.issue.assigneeId,
+        labels: row.issue.labels,
+        dueDate: row.issue.dueDate ?? undefined,
+      }, actor);
+      results.push({ rowIndex: row.rowIndex, title: row.issue.title, ok: true, issueId: issue.id });
+    } catch (e) {
+      results.push({ rowIndex: row.rowIndex, title: row.issue.title, ok: false, error: (e as Error).message });
+    }
+  }
+  return {
+    total: parsed.rows.length,
+    created: results.filter((r) => r.ok).length,
+    invalid: results.filter((r) => !r.ok).length,
+    results,
+  };
 }
 
 export interface IssueUpdate {
@@ -601,6 +641,25 @@ export {
   CADENCES,
   type Cadence,
 } from "./recurrence.js";
+
+// Guarded import of issues from CSV/JSON (architect feature #367): a pure
+// parser/validator (parseImport) plus importIssues, which creates each valid
+// parsed row via the existing createIssue path so templates/soft-delete/
+// activity-feed semantics are unchanged. Additive — export, board, templates
+// and issue flows are untouched.
+export {
+  parseImport,
+  IMPORT_STATUSES,
+  IMPORT_PRIORITIES,
+  IMPORT_RANKS,
+  type ImportFormat,
+  type ImportContext,
+  type ImportIssueSpec,
+  type ImportRowResult,
+  type ImportParseResult,
+  type ImportIssueResult,
+  type ImportIssuesOutput,
+} from "./import.js";
 
 // Saved named board views (architect feature #344): a pure view-spec
 // serializer + a per-project CRUD store. Additive metadata only — saving or

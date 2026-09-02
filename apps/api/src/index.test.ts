@@ -1868,3 +1868,48 @@ describe("GET /api/projects/:id/env-config (issue #327)", () => {
     expect(body.emptyState).toBe("no-repo");
   });
 });
+
+describe("guarded import of issues from CSV/JSON (issue #367)", () => {
+  it("imports valid rows and skips invalid rows via POST /api/issues/import", async () => {
+    const { db, devon } = seedDb();
+    const proj = createProject(db, { name: "The Collective", description: "d", deployable: false });
+    const csv = "title,priority,status,assignee,labels,project\nWrite docs,medium,todo,Devon,feature,The Collective\n,high,todo,,,The Collective\nFix bug,low,review,,bug,The Collective\n";
+    const { app } = createApp(db);
+    const res = await req(app, "/api/issues/import", { body: { format: "csv", content: csv, projectId: proj.id } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { total: number; created: number; invalid: number; results: { ok: boolean; issueId?: number; error?: string }[] };
+    expect(body.total).toBe(3);
+    expect(body.created).toBe(2);
+    expect(body.invalid).toBe(1);
+    expect(body.results[0].ok).toBe(true);
+    expect(body.results[0].issueId).toBeGreaterThan(0);
+    expect(body.results[1].ok).toBe(false);
+    expect(body.results[2].ok).toBe(true);
+  });
+
+  it("accepts a JSON snapshot and reports per-row outcomes", async () => {
+    const { db, devon } = seedDb();
+    const proj = createProject(db, { name: "P", description: "d", deployable: false });
+    const json = JSON.stringify([
+      { title: "One", priority: "high", status: "todo" },
+      { title: "Two", priority: "nope", status: "todo" },
+    ]);
+    const { app } = createApp(db);
+    const res = await req(app, "/api/issues/import", { body: { format: "json", content: json, projectId: proj.id } });
+    const body = (await res.json()) as { created: number; invalid: number; results: { ok: boolean; error?: string }[] };
+    expect(res.status).toBe(200);
+    expect(body.created).toBe(1);
+    expect(body.invalid).toBe(1);
+    expect(body.results[1].error).toMatch(/invalid priority/);
+  });
+
+  it("rejects an empty / invalid file with 400 and creates nothing", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const res = await req(app, "/api/issues/import", { body: { format: "csv", content: "" } });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string; created: number };
+    expect(body.error).toMatch(/empty|invalid/);
+    expect(body.created).toBe(0);
+  });
+});

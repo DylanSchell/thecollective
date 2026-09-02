@@ -1,4 +1,4 @@
-import type { ActivityDto, ChannelDto, DeletedIssueDto, EnvConfigDto, IdeaDto, IssueDto, MessageDto, ProjectActivityDto, ProjectDto, RecurrenceDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto, ViewDto } from "@collective/contracts";
+import type { ActivityDto, ChannelDto, DeletedIssueDto, EnvConfigDto, IdeaDto, ImportIssuesResult, IssueDto, MessageDto, ProjectActivityDto, ProjectDto, RecurrenceDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto, ViewDto } from "@collective/contracts";
 
 export interface BoardDto {
   projectId: number | null;
@@ -157,6 +157,12 @@ export const api = {
   // POSTs here (the same create route the agent intake uses).
   createIssue: (body: { title: string; description?: string; priority?: IssueDto["priority"]; projectId?: number }): Promise<IssueDto> =>
     fetch(`${BASE}/issues`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => j<IssueDto>(r)),
+  // Guarded import of issues from CSV/JSON (issue #367): the server parses and
+  // validates the document (pure parseImport), then creates each valid row via
+  // the normal create path, reporting per-issue outcomes. Invalid/empty rows
+  // are skipped, never aborting the batch.
+  importIssues: (body: { format: "csv" | "json"; content: string; projectId?: number }): Promise<ImportIssuesResult> =>
+    fetch(`${BASE}/issues/import`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => j<ImportIssuesResult>(r)),
   updateIssue: (id: number, patch: IssuePatch): Promise<IssueDto> =>
     fetch(`${BASE}/issues/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) }).then((r) => j<IssueDto>(r)),
   reorderIssues: (status: string, orderedIds: number[]): Promise<{ reordered: number }> =>

@@ -43,7 +43,7 @@ function normalizeEndpointKey(baseUrl: string): string {
   return noProto.split("/")[0].toLowerCase();
 }
 import type { Db, Role } from "@collective/core";
-import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput, UpdateProjectInput, CreateReleaseInput, UpdateReleaseInput, CreateRecurrenceInput, UpdateRecurrenceInput, CreateViewInput, UpdateViewInput } from "@collective/contracts";
+import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput, UpdateProjectInput, CreateReleaseInput, UpdateReleaseInput, CreateRecurrenceInput, UpdateRecurrenceInput, CreateViewInput, UpdateViewInput, ImportIssuesInput } from "@collective/contracts";
 
 /**
  * Build the Collective API as a Hono app over a given Db. Factored out of the
@@ -535,6 +535,29 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     return i ? c.json(i) : c.json({ error: "not found" }, 404);
   });
   app.post("/api/issues", zValidator("json", CreateIssueInput), (c) => c.json(issues.createIssue(db, c.req.valid("json"), actorFrom(bearer(c))), 201));
+  // Guarded import of issues from CSV/JSON (issue #367): the operator uploads a
+  // previously-exported (or spreadsheet-shaped) document; the server parses and
+  // validates it via the pure parseImport, then creates each valid row through
+  // the normal createIssue path. Invalid/empty rows are skipped and reported
+  // per-row — the batch never aborts. Nothing is created from an empty file.
+  app.post("/api/issues/import", zValidator("json", ImportIssuesInput), (c) => {
+    const { format, content, projectId } = c.req.valid("json");
+    let parsed;
+    try {
+      parsed = issues.parseImport(content, format, {
+        targetProjectId: projectId,
+        projectIdByName: (name) => projects.listProjects(db).find((p) => p.name.toLowerCase() === name.toLowerCase())?.id ?? null,
+        assigneeIdByName: (name) => listUsers(db).find((u) => u.name.toLowerCase() === name.toLowerCase())?.id ?? null,
+      });
+    } catch (e) {
+      return c.json({ error: (e as Error).message, total: 0, created: 0, invalid: 0, results: [] }, 400);
+    }
+    if (parsed.rows.length === 0) {
+      return c.json({ error: "empty or invalid import file", total: 0, created: 0, invalid: 0, results: [] }, 400);
+    }
+    const out = issues.importIssues(db, parsed, actorFrom(bearer(c)));
+    return c.json(out);
+  });
   app.post("/api/issues/reorder", zValidator("json", ReorderIssuesInput), (c) => {
     const { status, orderedIds } = c.req.valid("json");
     const n = issues.reorderIssues(db, status as any, orderedIds);
