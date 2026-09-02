@@ -10,7 +10,8 @@
     "./src/templates.js": "./src/templates.ts",
     "./src/labels.js": "./src/labels.ts",
     "./src/recurrence.js": "./src/recurrence.ts",
-    "./src/view.js": "./src/view.ts"
+    "./src/view.js": "./src/view.ts",
+    "./src/import.js": "./src/import.ts"
   },
   "scripts": { "build": "tsc -p tsconfig.json", "typecheck": "tsc -p tsconfig.json --noEmit" },
   "dependencies": { "@collective/core": "workspace:*" },

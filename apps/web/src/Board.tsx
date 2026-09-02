@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import type { IssueDto, ProjectDto, RecurrenceDto, ViewDto } from "@collective/contracts";
+import type { ImportIssuesResult, IssueDto, ProjectDto, RecurrenceDto, ViewDto } from "@collective/contracts";
 import { api, type BoardDto, type BoardQuery } from "./api.js";
 import { TraceModal, type TraceSession } from "./TraceModal.js";
 // Issue #243: keyboard shortcuts — pure keymap + help-table builder, unit-tested
@@ -23,6 +23,11 @@ import { LABEL_CATALOG, labelColor, labelMeta, matchesAllLabels, sanitizeLabels 
 // spec; parseView restores it. Imported as a subpath so only this tiny module
 // (no DB backend) lands in the web bundle.
 import { buildView, parseView, type ViewSpec } from "@collective/issues/src/view.js";
+// Guarded import of issues from CSV/JSON (issue #367): the pure parser/validator
+// (parseImport) lives in @collective/issues; this thin web wrapper detects the
+// file format and produces the preview the operator reviews before confirming.
+import { parseImportFile } from "./import.js";
+import type { ImportParseResult } from "@collective/issues/src/import.js";
 
 const PRIORITY_COLORS: Record<string, string> = { low: "#64748b", medium: "#d97706", high: "#dc2626", urgent: "#7f1d1d" };
 const COLUMNS: { status: string; title: string }[] = [
@@ -187,6 +192,15 @@ export function Board({ paletteOpen, paletteRequest }: { paletteOpen?: boolean; 
   const [createPriority, setCreatePriority] = useState<IssueDto["priority"]>("medium");
   const [createProjectId, setCreateProjectId] = useState<number | "">("");
   const [createBusy, setCreateBusy] = useState(false);
+
+  // Guarded import of issues from CSV/JSON (issue #367): modal state for the
+  // file picker, the parsed preview (per-row validation), and the import result.
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFile, setImportFile] = useState<{ name: string; content: string } | null>(null);
+  const [importTarget, setImportTarget] = useState<number | "">("");
+  const [importPreview, setImportPreview] = useState<ImportParseResult | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importResult, setImportResult] = useState<ImportIssuesResult | null>(null);
 
   // Recurring scheduled issues (issue #321): management modal state.
   const [recurringOpen, setRecurringOpen] = useState(false);
@@ -453,6 +467,49 @@ export function Board({ paletteOpen, paletteRequest }: { paletteOpen?: boolean; 
     }
     flash("Exported " + visibleIssues.length + " issue" + (visibleIssues.length === 1 ? "" : "s"));
   }, [visibleIssues, exportContext, flash]);
+
+  // Guarded import (issue #367): read the selected file, parse/validate it via
+  // the pure parseImport, and show the per-row preview. Nothing is created yet
+  // — the operator reviews and confirms. Resolvers let the preview validate
+  // assignee/project names against what the board already knows (the server
+  // resolves authoritatively on import).
+  const importCtx = useMemo(() => ({
+    targetProjectId: importTarget === "" ? undefined : Number(importTarget),
+    projectIdByName: (name: string) => projects.find((p) => p.name.toLowerCase() === name.toLowerCase())?.id ?? null,
+    assigneeIdByName: (name: string) => users.find((u) => u.name.toLowerCase() === name.toLowerCase())?.id ?? null,
+  }), [importTarget, projects, users]);
+
+  const onImportFile = useCallback((file: File) => {
+    file.text()
+      .then((content) => {
+        setImportFile({ name: file.name, content });
+        setImportResult(null);
+        try {
+          const { result } = parseImportFile(content, file.name, importCtx);
+          setImportPreview(result);
+        } catch (e) {
+          setImportPreview(null);
+          flash("Import error: " + ((e as Error).message ?? e));
+        }
+      })
+      .catch(() => flash("Could not read file"));
+  }, [importCtx, flash]);
+
+  // Confirm: POST the raw content to the server, which re-parses and creates
+  // each valid row via the normal create path, then reload the board so the
+  // new cards appear.
+  const submitImport = useCallback(() => {
+    if (!importFile || !importPreview || importPreview.validCount === 0 || importBusy) return;
+    setImportBusy(true);
+    api.importIssues({
+      format: importPreview.format,
+      content: importFile.content,
+      projectId: importTarget === "" ? undefined : Number(importTarget),
+    })
+      .then((res) => { setImportResult(res); load(filters); })
+      .catch((e) => flash("Import failed: " + ((e as Error).message ?? e)))
+      .finally(() => setImportBusy(false));
+  }, [importFile, importPreview, importTarget, importBusy, load, filters, flash]);
 
   // Create a new issue from the keyboard-opened form, then reload the board so
   // the new card appears immediately.
@@ -870,6 +927,11 @@ export function Board({ paletteOpen, paletteRequest }: { paletteOpen?: boolean; 
           <button onClick={() => exportVisible("json")} disabled={!board}
             title="Download the visible issues as a JSON file"
             style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: board ? "pointer" : "default", opacity: board ? 1 : 0.5 }}>⤓ JSON</button>
+          {/* Issue #367: import issues from CSV/JSON — the reverse of export.
+              Opens a guarded modal: pick a file, review the per-row preview,
+              then confirm to create the issues via the normal create path. */}
+          <button onClick={() => { setImportOpen(true); setImportResult(null); }} title="Import issues from a CSV/JSON file"
+            style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>⤒ Import</button>
           {/* Issue #243: discoverable entry point to the shortcut help overlay. */}
           <button onClick={() => setShowHelp(true)} title="Keyboard shortcuts"
             style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", cursor: "pointer" }}>⌨ Shortcuts</button>
@@ -1297,6 +1359,86 @@ export function Board({ paletteOpen, paletteRequest }: { paletteOpen?: boolean; 
                 })}
               </div>
             )}
+          </div>
+        </div>
+      )}
+      {/* Issue #367: guarded import of issues from CSV/JSON. The operator picks a
+          file (or pastes content), reviews the per-row preview (valid + invalid),
+          and confirms to create the issues. Nothing is created until confirm. */}
+      {importOpen && (
+        <div onClick={() => setImportOpen(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1100, padding: 16 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 640, background: "var(--bg-panel)", border: "1px solid var(--border-strong)", borderRadius: 12, maxHeight: "86vh", overflowY: "auto", padding: 18, boxShadow: "0 20px 50px rgba(0,0,0,0.4)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <h2 style={{ fontSize: 17, margin: 0 }}>Import issues</h2>
+              <button onClick={() => setImportOpen(false)} title="Close" style={{ border: "none", background: "none", cursor: "pointer", fontSize: 18, color: "var(--text-secondary)" }}>✕</button>
+            </div>
+            <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 0 }}>Load a previously-exported (or spreadsheet-shaped) CSV/JSON file into this board. Each row is validated before creation; invalid rows are skipped and reported. Imported issues are fresh — they never carry over the source id, timestamps, PR or release.</p>
+
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
+              <input type="file" accept=".csv,.json,.txt" onChange={(e) => { const f = e.target.files?.[0]; if (f) onImportFile(f); }} style={{ flex: 1, minWidth: 220, fontSize: 12 }} />
+              <select value={importTarget} onChange={(e) => setImportTarget(e.target.value === "" ? "" : Number(e.target.value))} title="Target project" style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", color: "var(--text)" }}>
+                <option value="">No project</option>
+                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </div>
+
+            {importFile && (
+              <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 10 }}>
+                <strong style={{ color: "var(--text)" }}>{importFile.name}</strong> · format {importPreview?.format ?? "?"}
+              </div>
+            )}
+
+            {importPreview && importPreview.rows.length > 0 ? (
+              <>
+                <div style={{ fontSize: 13, marginBottom: 8, fontWeight: 600 }}>
+                  <span style={{ color: "var(--ok)" }}>{importPreview.validCount} valid</span>
+                  {" · "}
+                  <span style={{ color: importPreview.invalidCount > 0 ? "var(--danger-text)" : "var(--text-muted)" }}>{importPreview.invalidCount} invalid</span>
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 260, overflowY: "auto", marginBottom: 12 }}>
+                  {importPreview.rows.map((row) => (
+                    <div key={row.rowIndex} style={{ padding: "6px 10px", border: "1px solid var(--border-strong)", borderRadius: 8, background: "var(--bg-elevated)" }}>
+                      <div style={{ fontSize: 13, display: "flex", gap: 8, alignItems: "center" }}>
+                        <span style={{ color: "var(--text-muted)", fontSize: 11 }}>#{row.rowIndex}</span>
+                        <span style={{ fontWeight: row.issue ? 600 : 400, color: row.issue ? "var(--text)" : "var(--danger-text)" }}>{row.title || "(no title)"}</span>
+                        {row.issue && (
+                          <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                            {row.issue.status} · {row.issue.priority}{row.issue.labels.length ? " · " + row.issue.labels.join(", ") : ""}
+                          </span>
+                        )}
+                      </div>
+                      {row.errors.map((err, i) => <div key={i} style={{ fontSize: 11, color: "var(--danger-text)" }}>✕ {err}</div>)}
+                      {row.warnings.map((w, i) => <div key={i} style={{ fontSize: 11, color: "var(--warn)" }}>⚠ {w}</div>)}
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : importPreview ? (
+              <p style={{ fontSize: 13, color: "var(--text-muted)" }}>No rows found — the file is empty or has no recognized columns.</p>
+            ) : null}
+
+            {importResult && (
+              <div style={{ fontSize: 13, padding: "10px 12px", borderRadius: 8, border: "1px solid var(--border-strong)", background: "var(--bg-elevated)", marginBottom: 12 }}>
+                <strong>Imported {importResult.created} issue{importResult.created === 1 ? "" : "s"}</strong>
+                {importResult.invalid > 0 && <span style={{ color: "var(--danger-text)" }}> · {importResult.invalid} skipped</span>}
+                {importResult.results.filter((r) => r.ok).length > 0 && (
+                  <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 12 }}>
+                    {importResult.results.filter((r) => r.ok).map((r) => <li key={r.rowIndex}>#{r.issueId} · {r.title}</li>)}
+                  </ul>
+                )}
+                {importResult.results.filter((r) => !r.ok).length > 0 && (
+                  <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 12, color: "var(--danger-text)" }}>
+                    {importResult.results.filter((r) => !r.ok).map((r) => <li key={r.rowIndex}>#{r.rowIndex} · {r.title} — {r.error}</li>)}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            <button
+              onClick={submitImport}
+              disabled={!importFile || !importPreview || importPreview.validCount === 0 || importBusy}
+              style={{ width: "100%", padding: 10, borderRadius: 6, border: "none", background: importFile && importPreview && importPreview.validCount > 0 && !importBusy ? "var(--accent)" : "var(--border-strong)", color: "#fff", fontWeight: 600, cursor: importFile && importPreview && importPreview.validCount > 0 && !importBusy ? "pointer" : "default", fontSize: 14 }}
+            >{importBusy ? "Importing…" : importPreview && importPreview.validCount > 0 ? `Import ${importPreview.validCount} issue${importPreview.validCount === 1 ? "" : "s"}` : "Import"}</button>
           </div>
         </div>
       )}

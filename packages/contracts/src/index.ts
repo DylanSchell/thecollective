@@ -76,6 +76,29 @@ export const ReorderIssuesInput = z.object({
   status: z.enum(["backlog", "todo", "in_progress", "review", "deploy", "done"]),
   orderedIds: z.array(z.number()).min(1),
 });
+// Guarded import of issues from CSV/JSON (architect feature #367). The client
+// sends the raw document text + its format; the server parses/validates it via
+// the pure parseImport, then creates each valid row. projectId is the
+// operator-chosen target project every imported issue lands in.
+export const ImportIssuesInput = z.object({
+  format: z.enum(["csv", "json"]),
+  content: z.string(),
+  projectId: z.number().optional(),
+});
+export const ImportIssueResultSchema = z.object({
+  rowIndex: z.number(),
+  title: z.string(),
+  ok: z.boolean(),
+  issueId: z.number().optional(),
+  error: z.string().optional(),
+});
+export const ImportIssuesResultSchema = z.object({
+  total: z.number(),
+  created: z.number(),
+  invalid: z.number(),
+  results: z.array(ImportIssueResultSchema),
+});
+export type ImportIssuesResult = z.infer<typeof ImportIssuesResultSchema>;
 // Issue #202: deleting a board item from any lane. The server refuses (ok:false)
 // with a guard code when the issue has an open PR, is actively claimed, or sits
 // in a not-yet-done release; not_found for a missing/already-deleted id. force
