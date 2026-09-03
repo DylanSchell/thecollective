@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectSession, removeSession, writeSession } from "./session.js";
 import { endpointEnvOverrides, type ResolvedConfigLike } from "./endpoint.js";
-import { buildLlamaSwapModelsJson, buildSettingsJson, normalizeEndpointUrl, resolveLlamaSwapBaseUrl, REASONING_BUDGET_TOKENS } from "./models-config.js";
+import { buildLlamaSwapModelsJson, buildSettingsJson, DEFAULT_REQUEST_TIMEOUT_MS, normalizeEndpointUrl, resolveLlamaSwapBaseUrl, REASONING_BUDGET_TOKENS } from "./models-config.js";
 import { tracePlan, latestSessionFile, htmlPathFor, type TracePlan } from "./trace.js";
 import {
   matchProject, boardIssues, scopedIssues, workSummary,
@@ -370,8 +370,13 @@ if (process.env.PI_STACK_CONFIG === "1" && (!effProvider || effProvider.toLowerC
   const piConfigDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
   mkdirSync(piConfigDir, { recursive: true });
   writeFileSync(join(piConfigDir, "models.json"), buildLlamaSwapModelsJson(baseUrl));
-  writeFileSync(join(piConfigDir, "settings.json"), buildSettingsJson());
-  console.log("pi provider config:", normalizeEndpointUrl(baseUrl), "| reasoning budget:", REASONING_BUDGET_TOKENS, "tokens/turn");
+  // Per-request LLM timeout: the role/global/env/builtin-resolved value from
+  // /api/agent/config (falls back to the 30-min built-in if that fetch failed).
+  // pi aborts any single provider request past this — a dead endpoint surfaces
+  // as an error the agent can handle, never a silent hang.
+  const requestTimeoutMs = config?.request_timeout_ms ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  writeFileSync(join(piConfigDir, "settings.json"), buildSettingsJson(requestTimeoutMs));
+  console.log("pi provider config:", normalizeEndpointUrl(baseUrl), "| reasoning budget:", REASONING_BUDGET_TOKENS, "tokens/turn | request timeout:", Math.round(requestTimeoutMs / 60_000), "min");
 }
 if (piArgs.some((x) => x.startsWith("--provider") || x.startsWith("--model"))) {
   console.log("pi provider:", effProvider ?? "(pi default)", "| model:", effModel ?? "(pi default)", "| builtin tools:", coordinationOnly ? "off (coordination role)" : "on");

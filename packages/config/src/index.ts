@@ -29,12 +29,22 @@ export const BUILTIN_PROVIDER = "llama-swap";
 export const BUILTIN_MODEL = "deepseek-v4-flash-0731";
 export const BUILTIN_BASE_URL = "http://host.docker.internal:8080";
 
+// Built-in per-request LLM timeout (Spec 03 / operator directive): a single
+// /chat/completions request may take at most this long before the provider
+// aborts it — a hung endpoint (e.g. a llama-swap restart mid-call) must surface
+// as an error the agent can handle instead of wedging the run until the API's
+// no-tokens watchdog kills the worker. 30 minutes is generous for slow local
+// models; per-role rows (agent_config.request_timeout_ms) override it. Env
+// override: LLM_REQUEST_TIMEOUT_MS (milliseconds).
+export const DEFAULT_REQUEST_TIMEOUT_MS = 30 * 60_000;
+
 export interface AgentConfigRow {
   role: string;
   provider: string | null;
   model: string | null;
   base_url: string | null;
   api_key: string | null;
+  request_timeout_ms: number | null;
   enabled: number;
   updated_at: number;
 }
@@ -48,12 +58,14 @@ export interface EffectiveAgentConfig {
   model: string;
   base_url: string;
   api_key: string | null;
+  request_timeout_ms: number;
   enabled: boolean;
   source: {
     provider: FieldSource;
     model: FieldSource;
     base_url: FieldSource;
     api_key: FieldSource;
+    request_timeout_ms: FieldSource;
     enabled: EnabledSource;
   };
 }
@@ -63,6 +75,7 @@ export interface EnvConfig {
   model?: string;
   base_url?: string;
   api_key?: string;
+  request_timeout_ms?: number;
 }
 
 // ---------- Store ----------
@@ -84,6 +97,7 @@ export interface AgentConfigPatch {
   model?: string | null;
   base_url?: string | null;
   api_key?: string | null;
+  request_timeout_ms?: number | null;
   enabled?: number;
 }
 
@@ -96,50 +110,43 @@ function normalizeApiKey(key: string | null | undefined): string | null {
 /**
  * Upsert a single row (role or `'*'` global). Returns the stored row.
  *
- * API key semantics: `undefined` leaves the stored key untouched ("keep"); a
- * `null`/empty string clears it to NULL ("no key"); a non-empty string sets it.
+ * Three-state semantics for api_key and request_timeout_ms, independently:
+ * `undefined` leaves the stored value untouched ("keep"); `null` clears it to
+ * NULL ("no key" / "inherit timeout"); a non-empty value sets it.
  */
 export function upsertAgentConfig(db: Db, cfg: AgentConfigPatch): AgentConfigRow {
   const now = Date.now();
   const apiKey = cfg.api_key === undefined ? undefined : normalizeApiKey(cfg.api_key);
-  if (apiKey === undefined) {
-    // Keep existing key: insert NULL for a new row, but never overwrite on conflict.
-    db.run(
-      `INSERT INTO agent_config (role, provider, model, base_url, api_key, enabled, updated_at)
-       VALUES (?, ?, ?, ?, NULL, ?, ?)
-       ON CONFLICT(role) DO UPDATE SET
-         provider = excluded.provider,
-         model = excluded.model,
-         base_url = excluded.base_url,
-         enabled = excluded.enabled,
-         updated_at = excluded.updated_at`,
-      cfg.role,
-      cfg.provider ?? null,
-      cfg.model ?? null,
-      cfg.base_url ?? null,
-      cfg.enabled ?? 1,
-      now,
-    );
-  } else {
-    db.run(
-      `INSERT INTO agent_config (role, provider, model, base_url, api_key, enabled, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(role) DO UPDATE SET
-         provider = excluded.provider,
-         model = excluded.model,
-         base_url = excluded.base_url,
-         api_key = excluded.api_key,
-         enabled = excluded.enabled,
-         updated_at = excluded.updated_at`,
-      cfg.role,
-      cfg.provider ?? null,
-      cfg.model ?? null,
-      cfg.base_url ?? null,
-      apiKey,
-      cfg.enabled ?? 1,
-      now,
-    );
-  }
+  const requestTimeoutMs = cfg.request_timeout_ms === undefined ? undefined : (cfg.request_timeout_ms ?? null);
+
+  // Always-written columns.
+  const setCols = ["provider", "model", "base_url", "enabled", "updated_at"];
+  // Conditionally-written columns: kept (not in conflict-SET) when undefined.
+  const optCols: { col: string; value: string | number | null }[] = [];
+  if (apiKey !== undefined) optCols.push({ col: "api_key", value: apiKey });
+  if (requestTimeoutMs !== undefined) optCols.push({ col: "request_timeout_ms", value: requestTimeoutMs });
+
+  const insertCols = ["role", ...setCols, ...optCols.map((o) => o.col)];
+  const insertVals = insertCols.map((_, i) => "?" + (i + 1)).join(", ");
+  const conflictSet = [...setCols, ...optCols.map((o) => o.col)]
+    .map((c) => `${c} = excluded.${c}`)
+    .join(", ");
+
+  const params: (string | number | null)[] = [
+    cfg.role,
+    cfg.provider ?? null,
+    cfg.model ?? null,
+    cfg.base_url ?? null,
+    cfg.enabled ?? 1,
+    now,
+    ...optCols.map((o) => o.value),
+  ];
+  db.run(
+    `INSERT INTO agent_config (${insertCols.join(", ")})
+     VALUES (${insertVals})
+     ON CONFLICT(role) DO UPDATE SET ${conflictSet}`,
+    ...params,
+  );
   return getAgentConfigRow(db, cfg.role)!;
 }
 
@@ -182,11 +189,14 @@ export function seedJuniorConfig(db: Db, env: NodeJS.ProcessEnv = process.env): 
 }
 
 export function envConfig(env: NodeJS.ProcessEnv = process.env): EnvConfig {
+  const timeoutRaw = env.LLM_REQUEST_TIMEOUT_MS;
+  const requestTimeoutMs = timeoutRaw && Number.isFinite(Number(timeoutRaw)) ? Number(timeoutRaw) : undefined;
   return {
     provider: env.PI_PROVIDER || undefined,
     model: env.LLM_MODEL || undefined,
     base_url: env.LLM_BASE_URL || undefined,
     api_key: env.LLM_API_KEY || env.OPENAI_API_KEY || undefined,
+    request_timeout_ms: requestTimeoutMs,
   };
 }
 
@@ -225,6 +235,14 @@ export function resolveAgentConfig(
     envCfg.api_key ?? null,
     null,
   );
+  // Per-request timeout resolves role -> global -> env -> built-in (30 min).
+  // A stored NULL (or env-less) row inherits; 0 means "no timeout".
+  const requestTimeoutMs = pick(
+    roleRow?.request_timeout_ms ?? null,
+    globalRow?.request_timeout_ms ?? null,
+    envCfg.request_timeout_ms,
+    DEFAULT_REQUEST_TIMEOUT_MS,
+  );
 
   let enabled: boolean;
   let enabledSource: EnabledSource;
@@ -245,8 +263,16 @@ export function resolveAgentConfig(
     model: model.value,
     base_url: baseUrl.value,
     api_key: apiKey.value,
+    request_timeout_ms: requestTimeoutMs.value,
     enabled,
-    source: { provider: provider.source, model: model.source, base_url: baseUrl.source, api_key: apiKey.source, enabled: enabledSource },
+    source: {
+      provider: provider.source,
+      model: model.source,
+      base_url: baseUrl.source,
+      api_key: apiKey.source,
+      request_timeout_ms: requestTimeoutMs.source,
+      enabled: enabledSource,
+    },
   };
 }
 

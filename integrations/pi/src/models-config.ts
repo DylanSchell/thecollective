@@ -108,13 +108,25 @@ export function buildLlamaSwapModelsJson(baseUrl: string): string {
   return JSON.stringify({ providers: provider }, null, 2);
 }
 
+/** Per-request LLM timeout baked into pi's settings.json when nothing else
+ * resolves (the /api/agent/config fallback already defaults to 30 min; this is
+ * only used when that fetch failed and no env override exists). */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 30 * 60_000;
+
 /** pi's settings.json: default reasoning level "low" (thinkingBudgets.low=4096)
- * so every agent run gets the budget without a --thinking flag. */
-export function buildSettingsJson(): string {
+ * so every agent run gets the budget without a --thinking flag, plus a
+ * per-provider-request timeout so a hung endpoint (e.g. a llama-swap restart
+ * mid-call) surfaces as an error instead of wedging the run. */
+export function buildSettingsJson(requestTimeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS): string {
   return JSON.stringify(
     {
       defaultThinkingLevel: "low",
       thinkingBudgets: { minimal: 1024, low: 4096, medium: 10240, high: 32768 },
+      retry: {
+        provider: {
+          timeoutMs: requestTimeoutMs,
+        },
+      },
     },
     null,
     2,
