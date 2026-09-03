@@ -1292,11 +1292,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   });
 
   // Issue details for a scoped worker (the orchestrator claimed a specific item).
-  app.get("/api/agent/issue/:id", (c) => {
+  app.get("/api/agent/issue/:id", async (c) => {
     const s = bearer(c);
     if (!s) return c.json({ error: "unauthorized" }, 401);
-    const row = db.get<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; project_id: number | null; git_repo: string | null; project_status: string | null; project_deployable: number | null; pr_number: number | null; ci_error: string | null }>(
-      "SELECT i.id, i.title, i.description, i.status, i.priority, p.name AS project, p.id AS project_id, p.git_repo, p.status AS project_status, p.deployable AS project_deployable, i.pr_number, i.ci_error FROM issues i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = ?",
+    const row = db.get<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; project_id: number | null; git_repo: string | null; project_status: string | null; project_deployable: number | null; pr_number: number | null; pr_repo: string | null; ci_error: string | null }>(
+      "SELECT i.id, i.title, i.description, i.status, i.priority, p.name AS project, p.id AS project_id, p.git_repo, p.status AS project_status, p.deployable AS project_deployable, i.pr_number, i.pr_repo, i.ci_error FROM issues i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = ?",
       Number(c.req.param("id")),
     );
     if (!row) return c.json({ error: "not found" }, 404);
@@ -1313,6 +1313,29 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         .filter((i) => i.status !== "backlog")
         .map((i) => ({ id: i.id, title: i.title, status: i.status, priority: i.priority }))
       : [];
+    // Rework feedback: when the claimed issue carries an open PR back-link,
+    // surface the PR's latest formal review (verdict + written feedback) so the
+    // rework worker sees EXACTLY why changes were requested. The rework prompt
+    // used to point at a "Review feedback" section in the issue description that
+    // is only appended when a review lands while the issue is in the review lane
+    // — a rework whose verdict never appended (or whose description was later
+    // rewritten) left the worker blind, and it looped hunting channels for the
+    // feedback (observed on Aircade #394 / PR #91). Fetching from the git host
+    // is authoritative regardless of description state. Best-effort: no git or
+    // unreachable host degrades to null (the worker falls back to the PR/desc).
+    let latestReview: { state: string; body: string; user: string; submittedAt: string } | null = null;
+    if (row.pr_number != null && row.pr_repo && gitWorkspace) {
+      try {
+        const [o3, r3] = row.pr_repo.split("/", 2);
+        const reviews = o3 && r3
+          ? await gitWorkspace.getPrReviews({ owner: o3, repo: r3, prNumber: row.pr_number })
+          : [];
+        const latest = reviews[0]; // provider returns newest first
+        if (latest) {
+          latestReview = { state: latest.state, body: latest.body ?? "", user: latest.user ?? "", submittedAt: latest.submittedAt ?? "" };
+        }
+      } catch { /* git host unreachable — the worker falls back to the description/PR */ }
+    }
     return c.json({
       id: row.id, title: row.title, description: row.description, status: row.status, priority: row.priority,
       project: row.project,
@@ -1321,6 +1344,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       projectDeployable: row.project_deployable === 1,
       prNumber: row.pr_number, ciError: row.ci_error,
       openIssues,
+      latestReview,
     });
   });
 

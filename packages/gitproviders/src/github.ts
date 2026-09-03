@@ -1,5 +1,5 @@
 import { request, GitHostError } from "./http.js";
-import type { CommitStatus, GitCommit, GitHostConfig, GitRepo, GitHostProvider, OpenPrOptions, PullRequest } from "./types.js";
+import type { CommitStatus, GitCommit, GitHostConfig, GitRepo, GitHostProvider, OpenPrOptions, PrReview, PullRequest } from "./types.js";
 
 const BASE = "https://api.github.com";
 
@@ -185,6 +185,19 @@ export class GitHubProvider implements GitHostProvider {
       : data.state === "pending" ? "pending"
       : "unknown";
     return { state, statuses };
+  }
+
+  /** List formal reviews on a pull request, newest first (verdict + feedback). */
+  async getPrReviews(owner: string, repo: string, prNumber: number): Promise<PrReview[]> {
+    const data = await request(`${BASE}/repos/${owner}/${repo}/pulls/${prNumber}/reviews`, this.cfg.token);
+    return (Array.isArray(data) ? data : []).map((r: any) => ({
+      id: r.id ?? 0,
+      state: r.state ?? "COMMENT",
+      body: r.body ?? "",
+      user: r.user?.login ?? r.user?.username ?? "",
+      submittedAt: r.submitted_at ?? "",
+      commitId: r.commit_id ?? undefined,
+    })).sort((a: PrReview, b: PrReview) => (a.submittedAt < b.submittedAt ? 1 : a.submittedAt > b.submittedAt ? -1 : 0));
   }
 
   async reviewPr(owner: string, repo: string, prNumber: number, event: "APPROVED" | "REQUEST_CHANGES" | "COMMENT", body?: string): Promise<{ id: number; state: string; user: string }> {

@@ -1,5 +1,5 @@
 import { request, GitHostError } from "./http.js";
-import type { CommitStatus, ForgejoIssue, GitCommit, GitHostConfig, GitRepo, GitHostProvider, IssueCreateOptions, IssueEditOptions, OpenPrOptions, PullRequest } from "./types.js";
+import type { CommitStatus, ForgejoIssue, GitCommit, GitHostConfig, GitRepo, GitHostProvider, IssueCreateOptions, IssueEditOptions, OpenPrOptions, PrReview, PullRequest } from "./types.js";
 
 /** Base64-decode a UTF-8 string (Forgejo's contents API returns base64 content). */
 function decodeBase64(b64: string): string {
@@ -212,24 +212,36 @@ export class ForgejoProvider implements GitHostProvider {
     let reviewState: CommitStatus["reviewState"] = "none";
     const approvedBy: string[] = [];
     try {
-      const reviews = await request(this.repoPath(owner, repo) + "/pulls/" + prNumber + "/reviews", this.cfg.token);
+      const reviews = await this.getPrReviews(owner, repo, prNumber);
       const latest = new Map<string, any>();
-      for (const rv of Array.isArray(reviews) ? reviews : []) {
-        const user = rv.user?.login ?? rv.user?.username;
-        if (!user) continue;
+      for (const rv of reviews) {
+        if (!rv.user) continue;
         // A review on an OLDER head is stale: the approval gate must reflect the
         // CURRENT code. After a rework push the stale APPROVED must not count —
         // the new head needs a fresh review (the reviewer re-verifies, then the
         // merge gate re-checks). Forgejo reviews carry the commit they target.
-        if (rv.commit_id && rv.commit_id !== sha) continue;
-        latest.set(user, rv); // keep the newest review per reviewer
+        if (rv.commitId && rv.commitId !== sha) continue;
+        latest.set(rv.user, rv); // keep the newest review per reviewer
       }
       for (const rv of latest.values()) {
-        if (rv.state === "APPROVED") { reviewState = "approved"; approvedBy.push(rv.user?.login ?? rv.user?.username); }
+        if (rv.state === "APPROVED") { reviewState = "approved"; approvedBy.push(rv.user); }
         else if (rv.state === "REQUEST_CHANGES" && reviewState !== "approved") reviewState = "changes_requested";
       }
     } catch { /* review API may be unavailable; report none */ }
     return { state, statuses, reviewState, approvedBy };
+  }
+
+  /** List formal reviews on a pull request, newest first (verdict + feedback). */
+  async getPrReviews(owner: string, repo: string, prNumber: number): Promise<PrReview[]> {
+    const data = await request(this.repoPath(owner, repo) + "/pulls/" + prNumber + "/reviews", this.cfg.token);
+    return (Array.isArray(data) ? data : []).map((r: any) => ({
+      id: r.id ?? 0,
+      state: r.state ?? "COMMENT",
+      body: r.body ?? "",
+      user: r.user?.login ?? r.user?.username ?? "",
+      submittedAt: r.submitted_at ?? "",
+      commitId: r.commit_id ?? undefined,
+    })).sort((a: PrReview, b: PrReview) => (a.submittedAt < b.submittedAt ? 1 : a.submittedAt > b.submittedAt ? -1 : 0));
   }
 
   async reviewPr(owner: string, repo: string, prNumber: number, event: "APPROVED" | "REQUEST_CHANGES" | "COMMENT", body?: string): Promise<{ id: number; state: string; user: string }> {

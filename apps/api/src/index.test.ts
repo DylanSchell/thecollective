@@ -1433,6 +1433,29 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     expect(body.prNumber).toBe(92);
   });
 
+  it("/api/agent/issue surfaces the PR's latest formal review (rework feedback)", async () => {
+    const { db, devon } = seedDb();
+    const issue = createIssue(db, { title: "difficulty", assigneeId: devon });
+    db.run("UPDATE issues SET status='in_progress', pr_number=91, pr_repo='thecollective/aircade' WHERE id=?", issue.id);
+    const fakeGit = {
+      getPrReviews: async () => [
+        { id: 2, state: "APPROVED", body: "looks good now", user: "archi", submittedAt: "2026-09-03T12:00:00Z" },
+        { id: 1, state: "REQUEST_CHANGES", body: "the difficulty multiplier must flow through the play route before scoring", user: "archi", submittedAt: "2026-09-03T10:00:00Z" },
+      ],
+    };
+    const { app } = createApp(db, { git: fakeGit as any });
+    const sess = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    const body = await (await req(app, "/api/agent/issue/" + issue.id, { token: sess.token })).json();
+    expect(body.latestReview).not.toBeNull();
+    // newest first — the APPROVED after the rework push is what the worker sees
+    expect(body.latestReview.state).toBe("APPROVED");
+    expect(body.latestReview.user).toBe("archi");
+    // no git host → degrades to null (workers keep the description/PR fallback)
+    const { app: app2 } = createApp(db, { git: null });
+    const body2 = await (await req(app2, "/api/agent/issue/" + issue.id, { token: sess.token })).json();
+    expect(body2.latestReview).toBeNull();
+  });
+
   it("reconciliation routes a review item whose PR is already merged (missed routing window)", async () => {
     const { db, devon } = seedDb();
     db.run("INSERT INTO projects (name, git_repo, deployable, created_at, updated_at) VALUES ('The Collective','dylan/thecollective',1,?,?)", Date.now(), Date.now());
