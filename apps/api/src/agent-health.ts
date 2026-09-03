@@ -38,6 +38,9 @@ export interface AgentHealthInput {
   lastEndedAt: number | null;
   /** The in_progress issue currently claimed by this agent (current task). */
   taskIssueId: number | null;
+  /** Issue #485: true when this agent was killed (operator kill / force-delete)
+   *  within the kill cooldown — a distinct terminal indicator on the roster. */
+  terminated: boolean;
 }
 
 export interface HealthThresholds {

@@ -43,7 +43,7 @@ export function Agents() {
     if (reason === null) return;
     setKilling(a.name);
     setKillMsg(null);
-    api.killAgent(a.email ?? a.name, reason.trim() || undefined)
+    api.killAgent(a.id, reason.trim() || undefined)
       .then(() => setKillMsg(`Killed ${a.name} — session ended, not respawned until the kill cooldown elapses.`))
       .catch((e) => setKillMsg(`Failed to kill ${a.name}: ${((e as Error).message ?? e)}`))
       .finally(() => setKilling(null));
@@ -125,8 +125,12 @@ export function Agents() {
                 <td style={{ padding: "8px", color: "var(--text-secondary)" }}>{a.role}</td>
                 <td style={{ padding: "8px" }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                    <span style={statusDotStyle(a.status)} />
-                    <span style={{ fontWeight: 600 }}>{STATUS_LABELS[a.status]}</span>
+                    {a.terminated ? (
+                      <span style={{ width: 10, height: 10, borderRadius: 10, background: "#dc2626", flexShrink: 0 }} />
+                    ) : (
+                      <span style={statusDotStyle(a.status)} />
+                    )}
+                    <span style={{ fontWeight: 600 }}>{a.terminated ? "terminated" : STATUS_LABELS[a.status]}</span>
                   </span>
                 </td>
                 <td style={{ padding: "8px", color: "var(--text-secondary)" }}>{ago(a.activeLastSeen)}</td>

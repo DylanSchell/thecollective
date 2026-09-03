@@ -41,13 +41,13 @@ Create a pure helper module (`apps/api/src/agent-kill.ts`) exporting:
 - `DEFAULT_KILL_COOLDOWN_MS` (15 min) — overridable via `KILL_COOLDOWN_MS`.
 
 ### API
-- `POST /api/agents/kill` with body `{ identity, reason? }` → ends the identity's live session(s): drops the in-memory session (so a worker's next tool call is rejected with 401) AND ends the persisted active rows, then records the kill tombstone. Authorization mirrors the delete route: the human operator (sessionless) or a manager may kill; an execution role may only kill its own session. Returns `{ killed, identity, liveSessionsEnded, persistedSessionsEnded }`. 404 for an unknown identity.
+- `POST /api/agents/:id/kill` (by roster id) with body `{ reason? }` → ends the identity's live session(s): drops the in-memory session (so a worker's next tool call is rejected with 401) AND ends the persisted active rows, then records the kill tombstone. Authorization mirrors the delete route: the human operator (sessionless) or a manager may kill; an execution role may only kill its own session. Returns `{ killed, id, identity, liveSessionsEnded, persistedSessionsEnded }`. Idempotent; 404 for an unknown agent id.
 - `GET /api/dispatch/pending` → each per-identity row gains a `killed` boolean (from `recentlyKilled`), so the dispatcher skips freshly-killed identities and terminates their running worker container.
-- Delete route (`DELETE /api/issues/:id`) → when deleting an in_progress + claimed issue (authorized operator/manager), automatically run the kill path on the claimed identity (end its sessions + record a kill tombstone) instead of returning the old 409 "unassign or close it first". The open-PR and not-yet-done-release guards stay.
+- Delete route (`DELETE /api/issues/:id`) → the NORMAL delete of an in_progress + claimed issue STAYS GUARDED (409 "unassign or close it first", #202). A guarded **force-delete** (`?force=1`, the UI's "Delete (kills agent session)") routes through the kill path on the claimed identity (end its sessions + record a kill tombstone) before soft-deleting and releasing the claim. The open-PR and not-yet-done-release guards stay for both.
 
 ### Web UI
-- Live agent roster (`apps/web/src/Agents.tsx`): a **Kill** action per agent row for agents with a live (busy/idle) session. Confirms, then POSTs to `/api/agents/kill`; on success the row flips to offline/cooldown on the next poll and a status line reports the kill.
-- Board delete of a live/claimed item is now allowed by the server (auto-kill path); the existing confirm + reason prompt remains.
+- Live agent roster (`apps/web/src/Agents.tsx`): a **Kill** action per agent row for agents with a live (busy/idle) session. Confirms, then POSTs to `/api/agents/:id/kill`; on success the row shows a distinct **terminated** indicator and a status line reports the kill.
+- Board delete of a live/claimed item offers the guarded **"Delete (kills agent session)"** force path (explicit confirmation) that POSTs `?force=1`; non-claimed items keep the normal delete.
 
 ### Dispatcher
 - `selectEligible` skips identities with `killed: true` (so the operator's kill is not immediately undone).

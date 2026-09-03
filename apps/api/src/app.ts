@@ -606,23 +606,24 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // short note explaining why the idea was rejected, which is persisted so the
     // architect does not re-suggest the idea later. Absent => reason null.
     const reason = c.req.query("reason") ? String(c.req.query("reason")).trim() || null : null;
-    // Issue #485: deleting an IN-PROGRESS ticket must also kill the attached
-    // agent/session — release the claim and stop the worker so it can no longer
-    // call tools and is not respawned mid-task. This replaces the old #202
-    // refusal ("unassign or close it first"): the operator's delete now carries
-    // the same kill path as the roster Kill action, so deleting a claimed
-    // in-progress ticket is a one-step emergency stop. The open-PR and
-    // not-yet-done-release guards stay (those are different concerns).
-    if (!force && issue?.status === "in_progress" && issue.claimed_by) {
+    // Issue #485: force-delete of an IN-PROGRESS + claimed ticket routes through
+    // the same kill path as the roster Kill action — terminate the attached
+    // agent's session(s) and record a kill tombstone so the worker can no longer
+    // call tools and is not respawned mid-task, releasing the claim before the
+    // soft delete clears it. The NORMAL (non-force) delete of an in_progress +
+    // claimed issue stays GUARDED (#202 "unassign or close it first") — only an
+    // explicit force-delete (the UI's guarded "Delete (kills agent session)")
+    // bypasses it. The open-PR and not-yet-done-release guards stay for both.
+    if (force && issue?.status === "in_progress" && issue.claimed_by) {
       const claimed = issue.claimed_by;
       const now = Date.now();
       for (const [token, sess] of [...SESSIONS]) {
         if (sess.email === claimed || sess.name === claimed) SESSIONS.delete(token);
       }
       endIdentitySessions(db, claimed, now);
-      recordKill(db, claimed, now, "deleted in-progress ticket #" + id);
+      recordKill(db, claimed, now, "force-deleted in-progress ticket #" + id);
       pruneStaleKills(db, now);
-      console.log("[kill] ended " + claimed + " session while deleting in-progress ticket #" + id);
+      console.log("[kill] ended " + claimed + " session while force-deleting in-progress ticket #" + id);
     }
     const out = issues.deleteIssue(db, id, { force, deletedBy: s?.email ?? "operator" });
     if (!out.ok) {
@@ -1925,6 +1926,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         const task = db.get<{ id: number }>(
           "SELECT id FROM issues WHERE status='in_progress' AND claimed_by = ? ORDER BY id DESC LIMIT 1", u.email,
         );
+        // Issue #485: a freshly-killed agent shows a distinct terminal indicator.
+        const terminated = recentlyKilled(db, u.email, now, killCooldownMs);
         return {
           id: user.id, name: user.name, email: user.email, role,
           endpoint,
@@ -1933,6 +1936,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           lastActivityAt: lastActionAt.get(u.email) ?? persisted?.last_activity_at ?? null,
           lastEndedAt: ended?.ended_at ?? null,
           taskIssueId: task?.id ?? null,
+          terminated,
         };
       })
       .filter((x): x is AgentHealthInput => x !== null);
@@ -1945,9 +1949,23 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // immediately respawn the identity mid-task. Authorization mirrors the delete
   // route: the human operator (sessionless) or a manager may kill; an execution
   // role may only kill its own session (it is ending itself).
-  app.post("/api/agents/kill", zValidator("json", z.object({ identity: z.string().min(1), reason: z.string().optional() })), (c) => {
+  // Issue #485: kill a running agent from the UI (live roster / agent
+  // dashboard). Ends the identity's live session(s) — dropping the in-memory
+  // session so a worker's NEXT tool call is rejected with 401 and it can no
+  // longer work — AND records a kill tombstone so the dispatcher does not
+  // immediately respawn the identity mid-task. Authorization mirrors the delete
+  // route: the human operator (sessionless) or a manager may kill; an execution
+  // role may only kill its own session (it is ending itself). Idempotent: killing
+  // an already-terminated agent returns the current state (200), not an error.
+  app.post("/api/agents/:id/kill", zValidator("json", z.object({ reason: z.string().optional() })), (c) => {
     const s = bearer(c);
-    const { identity, reason } = c.req.valid("json");
+    const id = Number(c.req.param("id"));
+    const { reason } = c.req.valid("json");
+    const user = db.get<{ id: number; name: string; email: string | null; role: string }>(
+      "SELECT id, name, email, role FROM users WHERE id = ?", id,
+    );
+    if (!user) return c.json({ error: "unknown agent id: " + id }, 404);
+    const identity = user.email ?? user.name;
     // Authorization: operator (sessionless) / manager always. An execution role
     // (developer/junior) may only kill its OWN session (the worker ending itself
     // — not a cross-identity kill). Everything else is refused.
@@ -1956,10 +1974,6 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     if (s && !isManager && !isSelf) {
       return c.json({ error: "forbidden: only an operator/manager can kill an agent" }, 403);
     }
-    const user = db.get<{ id: number; name: string; email: string | null; role: string }>(
-      "SELECT id, name, email, role FROM users WHERE email = ? OR name = ?", identity, identity,
-    );
-    if (!user) return c.json({ error: "unknown identity: " + identity }, 404);
     const now = Date.now();
     // 1. Drop the in-memory live session(s) so the worker's next tool call 401s.
     let liveEnded = 0;
@@ -1972,10 +1986,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // 2. End the persisted active session rows (survives an API restart).
     const persisted = endIdentitySessions(db, identity, now);
     // 3. Record the kill tombstone so the dispatcher holds off respawning.
-    recordKill(db, identity, now, reason ?? "operator kill");
+    recordKill(db, identity, now, reason ?? "operator_kill");
     pruneStaleKills(db, now);
     console.log("[kill] " + identity + " (" + (liveEnded + persisted.ended) + " session(s) ended)" + (reason ? " — " + reason : ""));
-    return c.json({ killed: true, identity, liveSessionsEnded: liveEnded, persistedSessionsEnded: persisted.ended });
+    return c.json({ killed: true, id, identity, liveSessionsEnded: liveEnded, persistedSessionsEnded: persisted.ended });
   });
   // Team analytics (issue #223): historical metrics — cycle time, throughput,
   // and agent workload — computed from the issue/activity store. Read-only and

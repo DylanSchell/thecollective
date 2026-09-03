@@ -11,7 +11,7 @@ export interface AgentHealthEntry {
   id: number; name: string; email: string | null; role: string;
   endpoint: string | null; activeLastSeen: number | null; activeEndpoint: string | null;
   lastActivityAt: number | null; lastEndedAt: number | null; taskIssueId: number | null;
-  status: AgentHealthStatus; endpointActive: number;
+  status: AgentHealthStatus; endpointActive: number; terminated: boolean;
 }
 export interface AgentHealthDto {
   agents: AgentHealthEntry[];
@@ -174,8 +174,14 @@ export const api = {
   // Issue #313: an optional rejection reason is passed as ?reason= so the
   // server's recordRejectedIdea persists WHY the idea was rejected (architect
   // feature #227). Omitted => the reason stays null (non-breaking).
-  deleteIssue: async (id: number, reason?: string): Promise<{ deleted: boolean; id: number }> => {
-    const qs = reason ? `?reason=${encodeURIComponent(reason)}` : "";
+  // Issue #485: `force` is the guarded force-delete path used for an
+  // in_progress + claimed ticket — the server routes it through the agent-kill
+  // path (terminates the attached session, releases the claim) before deleting.
+  deleteIssue: async (id: number, reason?: string, force = false): Promise<{ deleted: boolean; id: number }> => {
+    const params: string[] = [];
+    if (reason) params.push(`reason=${encodeURIComponent(reason)}`);
+    if (force) params.push(`force=1`);
+    const qs = params.length ? `?${params.join("&")}` : "";
     const res = await fetch(`${BASE}/issues/${id}${qs}`, { method: "DELETE" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(((data as { error?: string }).error) ?? `${res.status} ${res.statusText}`);
@@ -192,19 +198,19 @@ export const api = {
   agents: (): Promise<{ id: number; name: string; email: string | null; role: string; kind: string }[]> => fetch(`${BASE}/agents`).then((r) => j(r)),
   // Live agent-roster health (issue #215): polled on the board live-refresh cadence.
   agentsHealth: (): Promise<AgentHealthDto> => fetch(`${BASE}/agents/health`).then((r) => j<AgentHealthDto>(r)),
-  // Issue #485: kill a running agent from the live roster — ends its session(s)
-  // AND records a kill tombstone so the dispatcher does not immediately
-  // respawn it mid-task. Parses the server's error message so the roster can
-  // surface a clear reason when the kill is refused.
-  killAgent: async (identity: string, reason?: string): Promise<{ killed: boolean; identity: string; liveSessionsEnded: number; persistedSessionsEnded: number }> => {
-    const res = await fetch(`${BASE}/agents/kill`, {
+  // Issue #485: kill a running agent from the live roster (by roster id) — ends
+  // its session(s) AND records a kill tombstone so the dispatcher does not
+  // immediately respawn it mid-task. Parses the server's error message so the
+  // roster can surface a clear reason when the kill is refused.
+  killAgent: async (id: number, reason?: string): Promise<{ killed: boolean; id: number; identity: string; liveSessionsEnded: number; persistedSessionsEnded: number }> => {
+    const res = await fetch(`${BASE}/agents/${id}/kill`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ identity, reason }),
+      body: JSON.stringify({ reason }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(((data as { error?: string }).error) ?? `${res.status} ${res.statusText}`);
-    return data as { killed: boolean; identity: string; liveSessionsEnded: number; persistedSessionsEnded: number };
+    return data as { killed: boolean; id: number; identity: string; liveSessionsEnded: number; persistedSessionsEnded: number };
   },
   // Team analytics (issue #223): historical cycle-time / throughput / workload
   // metrics over a rolling window (`days`), polled on the board live-refresh cadence.

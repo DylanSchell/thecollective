@@ -319,6 +319,54 @@ describe("harness standard cycle (integration)", () => {
     expect(archiForbidden.status).toBe(403);
   });
 
+  it("force-delete of a claimed in-progress ticket kills the agent session + records a kill tombstone (issue #485)", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const claimed = await (await req(app, "/api/issues", { body: { title: "runaway work" } })).json();
+    db.run("UPDATE issues SET status='in_progress', claimed_by='devon@thecollective.com', updated_at=? WHERE id=?", Date.now(), claimed.id);
+    // Normal (non-force) delete stays GUARDED — 409, as before.
+    const guarded = await req(app, `/api/issues/${claimed.id}`, { method: "DELETE" });
+    expect(guarded.status).toBe(409);
+    expect((await guarded.json()).error).toContain("in progress and claimed");
+    // Force-delete routes through the kill path: ends devon's active session
+    // rows, records a kill tombstone, then soft-deletes + releases the claim.
+    db.run("INSERT INTO sessions (identity, role, status, started_at, last_seen_at) VALUES (?, 'developer', 'active', ?, ?)", "devon@thecollective.com", Date.now(), Date.now());
+    const forced = await req(app, `/api/issues/${claimed.id}?force=1`, { method: "DELETE" });
+    expect(forced.status).toBe(200);
+    expect((await forced.json()).deleted).toBe(true);
+    // The claim is released (soft delete clears claimed_by) and the issue is gone.
+    const row = db.get<{ claimed_by: string | null }>("SELECT claimed_by FROM issues WHERE id=?", claimed.id);
+    expect(row!.claimed_by).toBeNull();
+    // The devon session was ended + a kill tombstone recorded (so the dispatcher
+    // does not immediately respawn devon).
+    const sess = db.get<{ status: string }>("SELECT status FROM sessions WHERE identity='devon@thecollective.com' ORDER BY id DESC LIMIT 1");
+    expect(sess!.status).toBe("ended");
+    const killed = db.get<{ identity: string }>("SELECT identity FROM agent_kills WHERE identity='devon@thecollective.com'");
+    expect(killed!.identity).toBe("devon@thecollective.com");
+  });
+
+  it("POST /api/agents/:id/kill ends the agent session and marks it terminated (issue #485)", async () => {
+    const { db, devon } = seedDb();
+    const { app } = createApp(db);
+    // Start a live session for devon (the connect gate stamps an active row).
+    const sess = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
+    const liveRow = db.get<{ status: string }>("SELECT status FROM sessions WHERE identity='devon@thecollective.com' ORDER BY id DESC LIMIT 1");
+    expect(liveRow!.status).toBe("active");
+    // Kill by roster id (the user id).
+    const kill = await req(app, `/api/agents/${devon}/kill`, { body: { reason: "operator_kill" } });
+    expect(kill.status).toBe(200);
+    expect((await kill.json()).killed).toBe(true);
+    // The persisted session row is ended + a tombstone recorded.
+    const after = db.get<{ status: string }>("SELECT status FROM sessions WHERE identity='devon@thecollective.com' ORDER BY id DESC LIMIT 1");
+    expect(after!.status).toBe("ended");
+    expect(db.get<{ identity: string }>("SELECT identity FROM agent_kills WHERE identity='devon@thecollective.com'")!.identity).toBe("devon@thecollective.com");
+    // The killed session's token can no longer call tools (401).
+    const tool = await req(app, "/api/agent/tool", { method: "POST", token: sess.token, body: { name: "list_issues", args: {} } });
+    expect(tool.status).toBe(401);
+    // Unknown agent id -> 404.
+    expect((await req(app, "/api/agents/99999/kill", { method: "POST", body: { reason: "x" } })).status).toBe(404);
+  });
+
   it("DELETE records a rejected-idea row (title+description+reason), idempotent on re-delete (issue #227)", async () => {
     const { db } = seedDb();
     const { app } = createApp(db);
