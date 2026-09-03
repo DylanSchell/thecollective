@@ -597,12 +597,14 @@ describe("harness standard cycle (integration)", () => {
     expect(missing.status).toBe(404);
   });
 
-  it("agent issue payload carries project context + a compact open-issue summary (no done items)", async () => {
+  it("agent issue payload carries project context + a compact open-issue summary (no done/backlog items)", async () => {
     const { db } = seedDb();
     const projId = db.run("INSERT INTO projects (name, git_repo, deployable, created_at, updated_at) VALUES (?,?,?,?,?)", "Aircade", "thecollective/aircade", 1, Date.now(), Date.now()).lastInsertRowid;
     const open = createIssue(db, { title: "Open work", projectId: projId });
     const done = createIssue(db, { title: "Shipped work", projectId: projId });
+    const backlog = createIssue(db, { title: "Staged idea", projectId: projId });
     db.run("UPDATE issues SET status='done' WHERE id=?", done.id);
+    db.run("UPDATE issues SET status='backlog' WHERE id=?", backlog.id);
     db.run("UPDATE issues SET status='done' WHERE project_id IS NULL"); // the seed issue
     const { app } = createApp(db, { git: null });
     const s = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
@@ -613,7 +615,9 @@ describe("harness standard cycle (integration)", () => {
     const ids = issue.openIssues.map((i: any) => i.id);
     expect(ids).toContain(open.id);
     expect(ids).not.toContain(done.id);
+    expect(ids).not.toContain(backlog.id);
     expect(issue.openIssues.every((i: any) => i.status !== "done")).toBe(true);
+    expect(issue.openIssues.every((i: any) => i.status !== "backlog")).toBe(true);
     // issues without a project get an empty open-issue picture, no crash
     const noProj = await (await req(app, "/api/agent/issue/" + (await (await req(app, "/api/issues")).json())[0].id, { token: s.token })).json();
     expect(Array.isArray(noProj.openIssues)).toBe(true);
