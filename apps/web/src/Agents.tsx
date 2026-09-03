@@ -2,6 +2,10 @@ import { useEffect, useState } from "react";
 import { api, type AgentHealthDto } from "./api.js";
 import { STATUS_LABELS, statusDotStyle, statusSummary } from "./agentStatus.js";
 
+// Issue #485: an agent is killable while it has a live (busy/idle) session —
+// the operator can end it and stop the worker from being respawned mid-task.
+const KILLABLE: ReadonlySet<string> = new Set(["busy", "idle"]);
+
 /**
  * Live agent-roster health view (issue #215).
  *
@@ -14,6 +18,8 @@ import { STATUS_LABELS, statusDotStyle, statusSummary } from "./agentStatus.js";
 export function Agents() {
   const [health, setHealth] = useState<AgentHealthDto | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [killing, setKilling] = useState<string | null>(null);
+  const [killMsg, setKillMsg] = useState<string | null>(null);
 
   useEffect(() => {
     const load = () => {
@@ -26,6 +32,22 @@ export function Agents() {
     const id = setInterval(load, 5000);
     return () => clearInterval(id);
   }, []);
+
+  // Issue #485: kill a running agent. Confirms, then calls the kill endpoint
+  // (ends the session + records a kill tombstone so it is not respawned). The
+  // roster re-polls on the live-refresh cadence, so the row flips to offline/
+  // cooldown on the next tick.
+  const killAgent = (a: AgentHealthDto["agents"][number]) => {
+    if (!window.confirm(`Kill agent "${a.name}" (${a.email ?? a.role})? This ends its session and stops it from being respawned mid-task.`)) return;
+    const reason = window.prompt(`Optional reason for killing "${a.name}" (leave blank to skip):`);
+    if (reason === null) return;
+    setKilling(a.name);
+    setKillMsg(null);
+    api.killAgent(a.id, reason.trim() || undefined)
+      .then(() => setKillMsg(`Killed ${a.name} — session ended, not respawned until the kill cooldown elapses.`))
+      .catch((e) => setKillMsg(`Failed to kill ${a.name}: ${((e as Error).message ?? e)}`))
+      .finally(() => setKilling(null));
+  };
 
   const ago = (t: number | null) => {
     if (t == null) return "—";
@@ -93,6 +115,7 @@ export function Agents() {
               <th style={{ padding: "6px 8px" }}>Last heartbeat</th>
               <th style={{ padding: "6px 8px" }}>Current task</th>
               <th style={{ padding: "6px 8px" }}>Endpoint</th>
+              <th style={{ padding: "6px 8px" }}>Action</th>
             </tr>
           </thead>
           <tbody>
@@ -102,8 +125,12 @@ export function Agents() {
                 <td style={{ padding: "8px", color: "var(--text-secondary)" }}>{a.role}</td>
                 <td style={{ padding: "8px" }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                    <span style={statusDotStyle(a.status)} />
-                    <span style={{ fontWeight: 600 }}>{STATUS_LABELS[a.status]}</span>
+                    {a.terminated ? (
+                      <span style={{ width: 10, height: 10, borderRadius: 10, background: "#dc2626", flexShrink: 0 }} />
+                    ) : (
+                      <span style={statusDotStyle(a.status)} />
+                    )}
+                    <span style={{ fontWeight: 600 }}>{a.terminated ? "terminated" : STATUS_LABELS[a.status]}</span>
                   </span>
                 </td>
                 <td style={{ padding: "8px", color: "var(--text-secondary)" }}>{ago(a.activeLastSeen)}</td>
@@ -120,11 +147,26 @@ export function Agents() {
                     <span style={{ color: "var(--text-faint)" }}>—</span>
                   )}
                 </td>
+                <td style={{ padding: "8px" }}>
+                  {KILLABLE.has(a.status) ? (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); killAgent(a); }}
+                      disabled={killing === a.name}
+                      title={`End ${a.name}'s session and stop it from being respawned`}
+                      style={{ fontSize: 12, padding: "3px 10px", borderRadius: 6, border: "1px solid var(--danger-border)", background: "transparent", color: "var(--danger-text)", cursor: killing === a.name ? "wait" : "pointer" }}
+                    >
+                      {killing === a.name ? "Killing…" : "Kill"}
+                    </button>
+                  ) : (
+                    <span style={{ color: "var(--text-faint)", fontSize: 12 }}>—</span>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
+      {killMsg && <div style={{ marginTop: 12, fontSize: 13, padding: "8px 12px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg-subtle)" }}>{killMsg}</div>}
     </div>
   );
 }

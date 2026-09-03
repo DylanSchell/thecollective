@@ -19,6 +19,7 @@ import { roleSystemPrompt } from "@collective/agentkit";
 import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, setSessionActivity, endSessionsForIdentity, setSessionTrace, getSessionTrace, type ActivityActor } from "@collective/core";
 import { AGENT_USERS } from "./agent-users.js";
 import { buildAgentHealth, type AgentHealthInput } from "./agent-health.js";
+import { endIdentitySessions, recordKill, recentlyKilled, pruneStaleKills, DEFAULT_KILL_COOLDOWN_MS } from "./agent-kill.js";
 import { buildAnalytics, type AgentMetric, type AnalyticsWindow, type IssueMetric, type ActivityMetric } from "./analytics.js";
 
 /** Roles driven by the scheduler tick, not the dispatcher. */
@@ -84,6 +85,9 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // on purpose — llama.cpp can legitimately reprocess a large session for up
   // to ~30 minutes before producing its first token.
   const workerStallMs = Number(process.env.WORKER_STALL_MS || 30 * 60 * 1000);
+  // Kill cooldown (issue #485): how long a freshly-killed identity is held off
+  // from being respawned by the dispatcher, so the operator's kill sticks.
+  const killCooldownMs = Number(process.env.KILL_COOLDOWN_MS || DEFAULT_KILL_COOLDOWN_MS);
   // Per-role tool surface (structural): a role whose workflow has no use for a
   // tool must not even see it. The architect is deterministically scoped to ONE
   // item per cycle (spec or review) — its project context rides in the prompt
@@ -602,6 +606,25 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // short note explaining why the idea was rejected, which is persisted so the
     // architect does not re-suggest the idea later. Absent => reason null.
     const reason = c.req.query("reason") ? String(c.req.query("reason")).trim() || null : null;
+    // Issue #485: force-delete of an IN-PROGRESS + claimed ticket routes through
+    // the same kill path as the roster Kill action — terminate the attached
+    // agent's session(s) and record a kill tombstone so the worker can no longer
+    // call tools and is not respawned mid-task, releasing the claim before the
+    // soft delete clears it. The NORMAL (non-force) delete of an in_progress +
+    // claimed issue stays GUARDED (#202 "unassign or close it first") — only an
+    // explicit force-delete (the UI's guarded "Delete (kills agent session)")
+    // bypasses it. The open-PR and not-yet-done-release guards stay for both.
+    if (force && issue?.status === "in_progress" && issue.claimed_by) {
+      const claimed = issue.claimed_by;
+      const now = Date.now();
+      for (const [token, sess] of [...SESSIONS]) {
+        if (sess.email === claimed || sess.name === claimed) SESSIONS.delete(token);
+      }
+      endIdentitySessions(db, claimed, now);
+      recordKill(db, claimed, now, "force-deleted in-progress ticket #" + id);
+      pruneStaleKills(db, now);
+      console.log("[kill] ended " + claimed + " session while force-deleting in-progress ticket #" + id);
+    }
     const out = issues.deleteIssue(db, id, { force, deletedBy: s?.email ?? "operator" });
     if (!out.ok) {
       if (out.code === "not_found") return c.json({ error: "not found" }, 404);
@@ -1772,7 +1795,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         // relaunches. last_seen is deliberately NOT used — heartbeats stay fresh
         // while the LLM is stuck, so liveness is a poor token signal.
         const stalled = identityBusy && persisted?.last_activity_at != null && Date.now() - persisted.last_activity_at > workerStallMs;
-        return { identity: u.email, role: u.role, endpoint: resolved.base_url, endpointBusy: busy, identityBusy, stalled, ...(await dispatchableWork(u.email, u.role)) };
+        // Issue #485: freshly-killed identity (operator kill / deleted ticket) —
+        // held off from relaunching for the kill cooldown so the operator's
+        // action sticks instead of being undone by an immediate respawn.
+        const killed = recentlyKilled(db, u.email, Date.now(), killCooldownMs);
+        return { identity: u.email, role: u.role, endpoint: resolved.base_url, endpointBusy: busy, identityBusy, stalled, killed, ...(await dispatchableWork(u.email, u.role)) };
       }));
     // Review backlog: while a PR-backed review item sits in the review column the
     // dispatcher must hold off launching new execution work, so the manager +
@@ -1899,6 +1926,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         const task = db.get<{ id: number }>(
           "SELECT id FROM issues WHERE status='in_progress' AND claimed_by = ? ORDER BY id DESC LIMIT 1", u.email,
         );
+        // Issue #485: a freshly-killed agent shows a distinct terminal indicator.
+        const terminated = recentlyKilled(db, u.email, now, killCooldownMs);
         return {
           id: user.id, name: user.name, email: user.email, role,
           endpoint,
@@ -1907,10 +1936,60 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
           lastActivityAt: lastActionAt.get(u.email) ?? persisted?.last_activity_at ?? null,
           lastEndedAt: ended?.ended_at ?? null,
           taskIssueId: task?.id ?? null,
+          terminated,
         };
       })
       .filter((x): x is AgentHealthInput => x !== null);
     return c.json(buildAgentHealth(roster, { now, offlineAfterMs, idleAfterMs, cooldownMs, maxPerEndpoint: maxActivePerEndpoint }));
+  });
+  // Issue #485: kill a running agent from the UI (live roster / agent
+  // dashboard). Ends the identity's live session(s) — dropping the in-memory
+  // session so a worker's NEXT tool call is rejected with 401 and it can no
+  // longer work — AND records a kill tombstone so the dispatcher does not
+  // immediately respawn the identity mid-task. Authorization mirrors the delete
+  // route: the human operator (sessionless) or a manager may kill; an execution
+  // role may only kill its own session (it is ending itself).
+  // Issue #485: kill a running agent from the UI (live roster / agent
+  // dashboard). Ends the identity's live session(s) — dropping the in-memory
+  // session so a worker's NEXT tool call is rejected with 401 and it can no
+  // longer work — AND records a kill tombstone so the dispatcher does not
+  // immediately respawn the identity mid-task. Authorization mirrors the delete
+  // route: the human operator (sessionless) or a manager may kill; an execution
+  // role may only kill its own session (it is ending itself). Idempotent: killing
+  // an already-terminated agent returns the current state (200), not an error.
+  app.post("/api/agents/:id/kill", zValidator("json", z.object({ reason: z.string().optional() })), (c) => {
+    const s = bearer(c);
+    const id = Number(c.req.param("id"));
+    const { reason } = c.req.valid("json");
+    const user = db.get<{ id: number; name: string; email: string | null; role: string }>(
+      "SELECT id, name, email, role FROM users WHERE id = ?", id,
+    );
+    if (!user) return c.json({ error: "unknown agent id: " + id }, 404);
+    const identity = user.email ?? user.name;
+    // Authorization: operator (sessionless) / manager always. An execution role
+    // (developer/junior) may only kill its OWN session (the worker ending itself
+    // — not a cross-identity kill). Everything else is refused.
+    const isManager = s?.role === "manager";
+    const isSelf = s != null && (s.email === identity || s.name === identity);
+    if (s && !isManager && !isSelf) {
+      return c.json({ error: "forbidden: only an operator/manager can kill an agent" }, 403);
+    }
+    const now = Date.now();
+    // 1. Drop the in-memory live session(s) so the worker's next tool call 401s.
+    let liveEnded = 0;
+    for (const [token, sess] of [...SESSIONS]) {
+      if (sess.email === identity || sess.name === identity) {
+        SESSIONS.delete(token);
+        liveEnded++;
+      }
+    }
+    // 2. End the persisted active session rows (survives an API restart).
+    const persisted = endIdentitySessions(db, identity, now);
+    // 3. Record the kill tombstone so the dispatcher holds off respawning.
+    recordKill(db, identity, now, reason ?? "operator_kill");
+    pruneStaleKills(db, now);
+    console.log("[kill] " + identity + " (" + (liveEnded + persisted.ended) + " session(s) ended)" + (reason ? " — " + reason : ""));
+    return c.json({ killed: true, id, identity, liveSessionsEnded: liveEnded, persistedSessionsEnded: persisted.ended });
   });
   // Team analytics (issue #223): historical metrics — cycle time, throughput,
   // and agent workload — computed from the issue/activity store. Read-only and

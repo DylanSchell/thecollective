@@ -149,6 +149,7 @@ the spec of record.
 | [`0100-add-command-palette-ctrl-cmd-k-quick-actions-navigation`](specs/0100-add-command-palette-ctrl-cmd-k-quick-actions-navigation.md) | #360 | add a command palette (Ctrl/Cmd-K) for quick actions and navigation |
 | [`0101-stop-archi-re-feeding-completed-architect-feature`](specs/0101-stop-archi-re-feeding-completed-architect-feature.md) | #363 | stop archi re-feeding completed architect-feature suggestions (#361 loop) |
 | [`0102-add-import-issues-csv-json`](specs/0102-add-import-issues-csv-json.md) | #367 | add import issues from CSV/JSON |
+| [`0103-ui-kill-running-agent-delete-in-progress-ticket`](specs/0103-ui-kill-running-agent-delete-in-progress-ticket.md) | #485 | UI to kill a running agent + delete an in-progress ticket (kills its session) |
 
 ### What the accepted specs, taken together, say
 

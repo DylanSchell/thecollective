@@ -771,8 +771,15 @@ export function Board({ paletteOpen, paletteRequest }: { paletteOpen?: boolean; 
   // Issue #313: after confirming, the operator is prompted for an OPTIONAL
   // rejection reason, which is sent as ?reason= so recordRejectedIdea persists
   // WHY the idea was rejected. Blank/cancelled => no reason (stays null).
-  const removeIssue = useCallback((id: number, title: string) => {
-    if (!window.confirm(`Permanently delete "${title}"? This cannot be undone.`)) return;
+  // Issue #485: deleting a live in_progress + claimed ticket is a guarded
+  // force-delete — it terminates the attached agent's session (releases the
+  // claim) so the worker stops. The confirmation copy makes that explicit.
+  const removeIssue = useCallback((id: number, title: string, force = false) => {
+    const verb = force ? "Force-delete" : "Permanently delete";
+    const consequence = force
+      ? "\n\nThis will ALSO terminate the running agent's session and release its claim — the agent stops and is not respawned mid-task."
+      : "";
+    if (!window.confirm(`${verb} "${title}"? This cannot be undone.${consequence}`)) return;
     // Optional rejection reason (architect feature #227): why is this idea being
     // rejected? Blank is fine — the delete still proceeds with a null reason.
     const reason = window.prompt(
@@ -783,7 +790,7 @@ export function Board({ paletteOpen, paletteRequest }: { paletteOpen?: boolean; 
     setBoard((prev) => (prev
       ? { ...prev, columns: prev.columns.map((c) => ({ ...c, issues: c.issues.filter((i) => i.id !== id) })) }
       : prev));
-    api.deleteIssue(id, trimmed || undefined).catch((e) => {
+    api.deleteIssue(id, trimmed || undefined, force).catch((e) => {
       flash("Failed to delete: " + ((e as Error).message ?? e));
       load(filters);
     });
@@ -1015,8 +1022,8 @@ export function Board({ paletteOpen, paletteRequest }: { paletteOpen?: boolean; 
                             with a confirmation step; the server enforces the
                             open-PR / active-claim / release guards. */}
                         <button
-                            title="Delete this item"
-                            onClick={(e) => { e.stopPropagation(); removeIssue(i.id, i.title); }}
+                            title={i.status === "in_progress" && i.claimed_by ? "Force-delete this item (kills the agent's session)" : "Delete this item"}
+                            onClick={(e) => { e.stopPropagation(); removeIssue(i.id, i.title, i.status === "in_progress" && !!i.claimed_by); }}
                             style={{ background: "none", border: "none", cursor: "pointer", color: "var(--border-strong)", fontSize: 14, padding: "0 2px", lineHeight: 1 }}
                           >
                             🗑

@@ -6,7 +6,7 @@ const MIN = 60_000;
 const agent = (p: Partial<AgentHealthInput> = {}): AgentHealthInput => ({
   id: 1, name: "Devon", email: "devon@thecollective.com", role: "developer",
   endpoint: "localhost:8080", activeLastSeen: null, activeEndpoint: null,
-  lastActivityAt: null, lastEndedAt: null, taskIssueId: null,
+  lastActivityAt: null, lastEndedAt: null, taskIssueId: null, terminated: false,
   ...p,
 });
 
