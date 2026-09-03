@@ -144,7 +144,7 @@ const workSummaryText = workSummary(workspaceProject, work);
 // (ISSUE_ID passed by the dispatcher). Implement exactly that issue — no LLM pick.
 const scopedIssueId = process.env.ISSUE_ID ? Number(process.env.ISSUE_ID) : null;
 const scopedIssue = scopedIssueId
-  ? await authed<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; projectRepo: string | null; projectStatus: string | null; projectDeployable: boolean; prNumber: number | null; ciError: string | null; openIssues: { id: number; title: string; status: string; priority: string }[] }>(
+  ? await authed<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; projectRepo: string | null; projectStatus: string | null; projectDeployable: boolean; prNumber: number | null; ciError: string | null; openIssues: { id: number; title: string; status: string; priority: string }[]; latestReview: { state: string; body: string; user: string; submittedAt: string } | null }>(
       session.token, "/api/agent/issue/" + scopedIssueId,
     ).catch(() => null)
   : null;
@@ -174,6 +174,18 @@ const reworkPr = scopedIssue && !reviewPr ? scopedIssue.prNumber : null;
 // Forgejo auto-create a phantom PR that never registers a board back-link;
 // observed in the #90 rework loop: 18h stuck because the PR head never moved).
 const reworkPrBranch = process.env.REWORK_PR_BRANCH || null;
+// Rework feedback from the git host (authoritative, unlike the description note
+// that only exists when a review landed while the issue sat in the review lane):
+// the latest formal review on the open PR — verdict + written feedback — so the
+// rework worker knows exactly why REQUEST_CHANGES was issued instead of hunting
+// channels or reverse-engineering the fix from the code.
+const latestReview = scopedIssue?.latestReview ?? null;
+const reworkFeedbackText = latestReview && reworkPr
+  ? "Latest formal review on open PR #" + reworkPr + " — " + latestReview.state +
+    (latestReview.user ? " by " + latestReview.user : "") +
+    (latestReview.submittedAt ? " (" + latestReview.submittedAt.slice(0, 10) + ")" : "") + ":\n" +
+    (latestReview.body || "See the PR review comments for the specific lines.")
+  : "";
 // Role-aware instructions: coordination roles act ONLY through the Collective tools (file/track
 // issues, reply in threads, move an issue) — they never edit source. Execution roles keep the
 // implement-issue framing (edit files, commit, push, open a PR).
@@ -229,8 +241,10 @@ const instruction = reviewPr && scopedIssue
         "a message in #management explaining exactly why, then end your cycle — the orchestrator will move it " +
         "forward."
       : reworkPr
-      ? "Implement the REWORK for this issue: its open pull request #" + reworkPr + " had changes requested by review " +
-        "(see the 'Review feedback' section in the issue description for exactly what must change). " +
+      ? "Implement the REWORK for this issue: its open pull request #" + reworkPr + " had changes requested by review. " +
+        (reworkFeedbackText
+          ? "The feedback below is the latest formal review on that PR — change the code to address it:\n" + reworkFeedbackText + "\n"
+          : "(See the 'Review feedback' section in the issue description for exactly what must change.) ") +
         (scopedIssue && scopedIssue.ciError
           ? "The previous build FAILED CI — the merge gate refuses a failing build, so fix the code so the build passes. CI failure (deterministic, recorded by the merge sweep):\n" + scopedIssue.ciError + "\n"
           : "") +

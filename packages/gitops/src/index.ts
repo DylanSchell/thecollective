@@ -280,6 +280,14 @@ export class GitWorkspace {
     return this.provider.getPr(owner, repo, input.prNumber);
   }
 
+  /** Formal reviews on a PR, newest first (verdict + written feedback). The
+   *  rework worker reads these to see exactly why REQUEST_CHANGES was issued. */
+  async getPrReviews(input: { owner?: string; repo?: string; prNumber: number }): Promise<import("@collective/gitproviders").PrReview[]> {
+    const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
+    if (!owner || !repo) throw new Error("could not determine repo owner/name");
+    return this.provider.getPrReviews(owner, repo, input.prNumber);
+  }
+
   async mergePr(input: { owner?: string; repo?: string; prNumber: number }): Promise<import("@collective/gitproviders").PullRequest> {
     const { owner, repo } = await this.resolveOwnerRepo(input.owner, input.repo);
     if (!owner || !repo) throw new Error("could not determine repo owner/name");

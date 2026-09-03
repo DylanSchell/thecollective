@@ -51,6 +51,21 @@ export interface CommitStatus {
   approvedBy?: string[];
 }
 
+/** A formal pull-request review (verdict + written feedback). */
+export interface PrReview {
+  id: number;
+  /** APPROVED | REQUEST_CHANGES | COMMENT */
+  state: string;
+  /** The reviewer's written feedback (why changes were / were not requested). */
+  body: string;
+  /** Reviewer username/login. */
+  user: string;
+  /** ISO timestamp of the review submission. */
+  submittedAt: string;
+  /** Commit the review targeted (stale when != the PR head sha). */
+  commitId?: string;
+}
+
 /** Canonical Forgejo/Gitea issue shape consumed by the Spec-07 mirror. */
 export interface ForgejoIssue {
   /** Issue index (number) within the repo. */
@@ -115,6 +130,12 @@ export interface GitHostProvider {
   getPr(owner: string, repo: string, prNumber: number): Promise<PullRequest>;
   /** Combined CI status for the head commit of a pull request. */
   getPrStatus(owner: string, repo: string, prNumber: number): Promise<CommitStatus>;
+  /**
+   * List formal reviews on a pull request, newest first. Each carries the
+   * verdict (APPROVED / REQUEST_CHANGES) and the reviewer's written feedback.
+   * A rework worker reads this to see exactly why changes were requested.
+   */
+  getPrReviews(owner: string, repo: string, prNumber: number): Promise<PrReview[]>;
   /** Merge an open pull request (returns the merged PR). */
   mergePr(owner: string, repo: string, prNumber: number): Promise<PullRequest>;
   /** Close an open pull request without merging (e.g. a stray/phantom PR). */
