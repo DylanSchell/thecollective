@@ -76,4 +76,11 @@ describe("buildSettingsJson", () => {
     expect(settings.defaultThinkingLevel).toBe("low");
     expect(settings.thinkingBudgets.low).toBe(4096);
   });
+
+  it("carries a per-request provider timeout (default 30 min, overridable)", () => {
+    const def = JSON.parse(buildSettingsJson());
+    expect(def.retry.provider.timeoutMs).toBe(30 * 60_000);
+    const custom = JSON.parse(buildSettingsJson(15 * 60_000));
+    expect(custom.retry.provider.timeoutMs).toBe(15 * 60_000);
+  });
 });

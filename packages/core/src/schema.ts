@@ -105,6 +105,7 @@ export const SCHEMA_SQL = [
     model TEXT,
     base_url TEXT,
     api_key TEXT,
+    request_timeout_ms INTEGER,
     enabled INTEGER NOT NULL DEFAULT 1,
     updated_at INTEGER NOT NULL
   )`,
@@ -239,6 +240,7 @@ export const MIGRATION_SQL = [
   `ALTER TABLE activity ADD COLUMN project_id INTEGER`,
   `ALTER TABLE activity ADD COLUMN issue_id INTEGER`,
   `ALTER TABLE agent_config ADD COLUMN api_key TEXT`,
+  `ALTER TABLE agent_config ADD COLUMN request_timeout_ms INTEGER`,
   `CREATE TABLE IF NOT EXISTS issues_mirror (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     owner TEXT NOT NULL,
