@@ -1410,6 +1410,38 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // repo of the FIRST dispatchable item (from its project) so the dispatcher can
   // launch the worker into the right workspace. Falls back to a static per-identity
   // repo map in the dispatcher when no item has a project repo.
+  // Reviewer reservation (deterministic, no LLM): after a REQUEST_CHANGES
+  // verdict the issue returns to in_progress with reviewed_sha = the PR head
+  // as-of-verdict; when the dev pushes fixes, the re-entry sweep moves it back
+  // to review KEEPING reviewed_sha. Forgejo's merge gate is sticky per
+  // changes-requester: only an APPROVED from the SAME reviewer who requested
+  // the changes clears the block — a different architect's approval does not
+  // (observed on #485 / PR #288: vitruvius approved the reworked head, but
+  // Forgejo kept refusing with "There are requested changes" from archi, so
+  // the merge sweep 405-looped and the ticket froze in review). The re-review
+  // must therefore go back to that exact reviewer. Derive them from the git
+  // host: the REQUEST_CHANGES review whose commit_id == reviewed_sha. Returns
+  // null when any architect may review (fresh review, CI-red/conflict rework
+  // with no REQUEST_CHANGES on the baseline, or the git host is unreachable —
+  // fail open; Forgejo's own gate remains the backstop).
+  async function requiredReviewerFor(issue: { pr_number: number | null; pr_repo: string | null; reviewed_sha: string | null }): Promise<string | null> {
+    if (!gitWorkspace || !issue.pr_number || !issue.pr_repo || !issue.reviewed_sha) return null;
+    try {
+      const [o, r] = issue.pr_repo.split("/", 2);
+      if (!o || !r) return null;
+      const reviews = await gitWorkspace.getPrReviews({ owner: o, repo: r, prNumber: issue.pr_number });
+      const baseline = reviews.find((rv) => rv.state === "REQUEST_CHANGES" && rv.commitId && rv.commitId === issue.reviewed_sha);
+      const rc = baseline ?? reviews.find((rv) => rv.state === "REQUEST_CHANGES"); // fallback: newest REQUEST_CHANGES overall
+      if (!rc || !rc.user) return null;
+      const login = rc.user.toLowerCase();
+      const match = AGENT_USERS.find((a) => a.role === "architect" &&
+        (a.email.toLowerCase().startsWith(login + "@") || a.name.toLowerCase() === login));
+      return match?.email ?? null;
+    } catch {
+      return null; // git unreachable — fail open
+    }
+  }
+
   async function dispatchableWork(identityEmail: string, role: string): Promise<{ work: number; repo: string | null; issueId: number | null; reviewPr: number | null; reworkPr: number | null; reworkPrBranch: string | null }> {
     const user = db.get<{ id: number }>("SELECT id FROM users WHERE email = ?", identityEmail);
     if (!user) return { work: 0, repo: null, issueId: null, reviewPr: null, reworkPr: null, reworkPrBranch: null };
@@ -1427,22 +1459,30 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       // approved PR must never be re-reviewed — a fresh review could flip it to
       // REQUEST_CHANGES for no reason).
       case "architect": {
-        const review = db.get<{ id: number; git_repo: string | null; pr_number: number | null; pr_repo: string | null }>(
-          "SELECT i.id, COALESCE(p.git_repo, i.pr_repo) AS git_repo, i.pr_number, i.pr_repo FROM issues i JOIN projects p ON p.id = i.project_id " +
-            "WHERE i.status='review' AND i.pr_number IS NOT NULL AND i.pr_repo IS NOT NULL AND i.claimed_by IS NULL ORDER BY i.created_at ASC LIMIT 1",
+        const reviewRows = db.query<{ id: number; git_repo: string | null; pr_number: number | null; pr_repo: string | null; reviewed_sha: string | null }>(
+          "SELECT i.id, COALESCE(p.git_repo, i.pr_repo) AS git_repo, i.pr_number, i.pr_repo, i.reviewed_sha FROM issues i JOIN projects p ON p.id = i.project_id " +
+            "WHERE i.status='review' AND i.pr_number IS NOT NULL AND i.pr_repo IS NOT NULL AND i.claimed_by IS NULL ORDER BY i.created_at ASC",
         );
-        // Skip an already-approved PR (the merge sweep handles it) and look for
+        // Skip an already-approved PR (the merge sweep owns it) and look for
         // the next review candidate — a review must only be dispatched for a PR
-        // that has not yet received a formal approval.
+        // that has not yet received a formal approval. A rework-re-entered item
+        // (reviewed_sha baseline set) is reserved for the architect who
+        // requested the changes (see requiredReviewerFor): other architects
+        // skip it and take the next fresh item, so the changes-requester's
+        // APPROVED — the only one Forgejo's merge gate accepts — always lands.
         let dispatchable: { id: number; git_repo: string | null; pr_number: number | null } | null = null;
-        if (review) {
+        for (const review of reviewRows) {
           const [o2, r2] = (review.pr_repo ?? "").split("/", 2);
           try {
             const st = o2 && r2 ? await gitWorkspace?.getPrStatus({ owner: o2, repo: r2, prNumber: review.pr_number! }) : undefined;
-            if (!st || st.reviewState !== "approved") dispatchable = review;
-          } catch {
-            dispatchable = review; // can't verify — let the review worker look
+            if (st && st.reviewState === "approved") continue; // merge sweep handles it
+          } catch { /* can't verify — treat as reviewable, let the review worker look */ }
+          if (review.reviewed_sha) {
+            const required = await requiredReviewerFor(review);
+            if (required && required !== identityEmail) continue; // reserved for another architect
           }
+          dispatchable = review;
+          break;
         }
         return {
           work: dispatchable ? 1 : 0,
@@ -1817,23 +1857,34 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // worker. Atomically moves the candidate todo -> in_progress and records who
   // claimed it (or refreshes the claim on a continued in_progress item). Returns
   // 409 if the issue is no longer claimable.
-  app.post("/api/dispatch/claim", zValidator("json", z.object({ identity: z.string().min(1), issueId: z.number() })), (c) => {
+  app.post("/api/dispatch/claim", zValidator("json", z.object({ identity: z.string().min(1), issueId: z.number() })), async (c) => {
     const { identity, issueId } = c.req.valid("json");
     const user = db.get<{ id: number; email: string | null; role: string }>("SELECT id, email, role FROM users WHERE email = ? OR name = ?", identity, identity);
     if (!user) return c.json({ error: "unknown identity: " + identity }, 404);
-    const issue = db.get<{ id: number; assignee_id: number | null; status: string; claimed_by: string | null; spec: string | null; spec_rank: string | null }>(
-      "SELECT id, assignee_id, status, claimed_by, spec, spec_rank FROM issues WHERE id = ?", issueId,
+    const issue = db.get<{ id: number; assignee_id: number | null; status: string; claimed_by: string | null; spec: string | null; spec_rank: string | null; pr_number: number | null; pr_repo: string | null; reviewed_sha: string | null }>(
+      "SELECT id, assignee_id, status, claimed_by, spec, spec_rank, pr_number, pr_repo, reviewed_sha FROM issues WHERE id = ?", issueId,
     );
     if (!issue) return c.json({ error: "issue not found" }, 404);
     // Review lane: the architect's by ROLE, not by assignment — the issue stays
     // assigned to the implementing dev (ownership for rework dispatch) when it
     // moves to review, so an assignee-match check would deadlock the review
-    // worker. Any architect review worker may claim the oldest unreviewed PR;
-    // only one review run per item (claimed_by IS NULL), released by
+    // worker. Only one review run per item (claimed_by IS NULL), released by
     // recoverStuckClaims if the review worker dies.
     if (issue.status === "review") {
       if (user.role !== "architect") return c.json({ error: "only the architect claims review items" }, 403);
       if (issue.claimed_by != null) return c.json({ error: "review item already claimed" }, 409);
+      // Re-review reservation (issue #485 class): a rework-re-entered item
+      // (reviewed_sha baseline) may only be claimed by the architect who
+      // requested the changes — Forgejo's merge gate stays blocked on their
+      // REQUEST_CHANGES until THEY approve, so a different architect's APPROVED
+      // would strand the PR in review (the merge sweep 405-loops). Fail-open on
+      // git errors (null = any architect).
+      if (issue.reviewed_sha) {
+        const required = await requiredReviewerFor(issue);
+        if (required && user.email !== required) {
+          return c.json({ error: "review item reserved for " + required + " (the architect who requested the changes must approve the reworked PR)" }, 403);
+        }
+      }
       const now = Date.now();
       db.run("UPDATE issues SET claimed_by=?, claimed_at=?, updated_at=? WHERE id=? AND claimed_by IS NULL", identity, now, now, issueId);
       console.log("[dispatch] review claimed issue " + issueId + " for " + identity);
