@@ -256,7 +256,7 @@ while (true) {
       lastIdentity = job.identity;
       const running = await runningWorkers();
       const runningEndpoints = await endpointsOfRunning(running);
-      const maxPerEndpoint = Array.isArray(res) ? 2 : res.maxPerEndpoint ?? 2;
+      const maxPerEndpoint = Array.isArray(res) ? 1 : res.maxPerEndpoint ?? 1;
       const gate = endpointCapacity(job, runningEndpoints, maxPerEndpoint);
       if (!gate.ok) {
         console.log("[dispatcher] not launching " + job.identity + " (" + (job.endpoint ?? "?") + "): " +

@@ -268,7 +268,7 @@ describe("harness standard cycle (integration)", () => {
 
   it("DELETE /api/issues/:id removes an unguarded issue from any lane and refuses guarded ones", async () => {
     const { db, devon } = seedDb();
-    const { app } = createApp(db);
+    const { app } = createApp(db, { git: null, maxActivePerEndpoint: 4 });
     const dup = await (await req(app, "/api/issues", { body: { title: "duplicate todo" } })).json();
     const claimed = await (await req(app, "/api/issues", { body: { title: "claimed work" } })).json();
     const withPr = await (await req(app, "/api/issues", { body: { title: "open pr work" } })).json();
@@ -300,7 +300,7 @@ describe("harness standard cycle (integration)", () => {
     expect((await req(app, "/api/issues/99999", { method: "DELETE" })).status).toBe(404);
 
     // AC4 — an execution role may delete only an issue it is the assignee of.
-    const { app: app2 } = createApp(db);
+    const { app: app2 } = createApp(db, { git: null, maxActivePerEndpoint: 4 });
     const sessionRes = await req(app2, "/api/agent/session", { body: { identity: "devon@thecollective.com" } });
     const session = await sessionRes.json();
     const forbidden = await req(app2, `/api/issues/${claimed.id}`, { method: "DELETE", token: session.token });
@@ -674,7 +674,7 @@ describe("harness standard cycle (integration)", () => {
   it("hides list_issues from the architect's tool manifest and refuses it at dispatch", async () => {
     const { db } = seedDb();
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "Archi", "archi@thecollective.com", "architect", "agent", Date.now());
-    const { app } = createApp(db, { git: null });
+    const { app } = createApp(db, { git: null, maxActivePerEndpoint: 4 });
     const archi = await (await req(app, "/api/agent/session", { body: { identity: "archi@thecollective.com" } })).json();
     const names = archi.tools.map((t: any) => t.name);
     expect(names).toContain("get_issue");
@@ -691,7 +691,7 @@ describe("harness standard cycle (integration)", () => {
   it("hides list_messages from every non-support role and keeps it for support", async () => {
     const { db, channelId } = seedDb(); // seedDb creates devon@thecollective.com as a developer
     db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "Support", "support@thecollective.com", "support", "agent", Date.now());
-    const { app } = createApp(db, { git: null });
+    const { app } = createApp(db, { git: null, maxActivePerEndpoint: 4 });
     // non-support role: list_messages absent from the manifest AND refused at dispatch
     const devon = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
     expect(devon.tools.map((t: any) => t.name)).not.toContain("list_messages");
@@ -877,7 +877,7 @@ describe("harness standard cycle (integration)", () => {
     const res = await (await req(app, "/api/dispatch/pending")).json();
     expect(res.reviewBacklog).toBe(1);
     // the dispatcher's per-endpoint launch gate reads the endpoint cap (no global cap)
-    expect(res.maxPerEndpoint).toBe(2);
+    expect(res.maxPerEndpoint).toBe(1);
   });
 
   it("dispatch/pending reports each worker's resolved endpoint for the per-endpoint launch gate", async () => {
