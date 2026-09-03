@@ -1554,6 +1554,45 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     }
   }
 
+  // Deterministic unreviewed-PR sweep (no LLM): an in_progress issue with an
+  // OPEN PR back-link but NO verdict baseline (reviewed_sha IS NULL) is NOT
+  // rework — rework is only legitimate after a review demanded changes
+  // (review_pr REQUEST_CHANGES and the CI-red/conflicts deterministic rejection
+  // both record reviewed_sha). A NULL-baseline in_progress+PR state is a
+  // phantom rework (an agent dragged the issue back to in_progress after
+  // open_pr, or the verdict-baseline capture was lost): the truthful lane for
+  // an UNREVIEWED PR is REVIEW, so the item re-enters review and archi
+  // arbitrates. Without this, the dispatcher's rework classifier (in_progress
+  // + pr back-link = REWORK) starts "rework" agents for PRs no reviewer ever
+  // saw and loops them forever — observed: rex "reworked" Aircade #394 / PR
+  // #91 for ~2h across 8 sessions while the PR carried zero formal reviews and
+  // reviewed_sha was NULL. Guarded: claimed_by IS NULL (a live worker keeps
+  // its in_progress continuation); drafts and merged/closed PRs are skipped.
+  async function sweepUnreviewedRework(): Promise<void> {
+    if (!gitWorkspace) return;
+    const items = db.query<{ id: number; pr_number: number; pr_repo: string; reviewed_sha: string | null }>(
+      "SELECT id, pr_number, pr_repo, reviewed_sha FROM issues WHERE status='in_progress' AND pr_number IS NOT NULL AND pr_repo IS NOT NULL AND reviewed_sha IS NULL AND claimed_by IS NULL",
+    );
+    for (const it of items) {
+      try {
+        const [o, repo] = it.pr_repo.split("/", 2);
+        if (!o || !repo) continue;
+        const pr = await gitWorkspace.getPr({ owner: o, repo, prNumber: it.pr_number });
+        if (!pr || pr.state !== "open" || pr.merged === true || pr.draft === true) continue;
+        db.run("UPDATE issues SET status='review', claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=? AND status='in_progress' AND reviewed_sha IS NULL AND claimed_by IS NULL", Date.now(), it.id);
+        console.log("[rework] issue " + it.id + " has an OPEN unreviewed PR #" + it.pr_number + " and no verdict baseline — returned to review (rework requires a review verdict)");
+        const ai = db.get<{ id: number; email: string }>("SELECT id, email FROM users WHERE email='admin@thecollective.com'");
+        logActivity(db, {
+          actorId: ai?.id ?? 1, actorEmail: ai?.email ?? "admin@thecollective.com", action: "update_issue",
+          summary: "Issue #" + it.id + " had an open PR #" + it.pr_number + " with no review on record — returned to review (rework cannot start without a review verdict)",
+          issueId: it.id,
+        });
+      } catch (e) {
+        console.log("[rework] unreviewed-PR check failed for issue " + it.id + " (PR #" + it.pr_number + "): " + ((e as Error).message || e));
+      }
+    }
+  }
+
   async function sweepMergeableReviewItems(): Promise<void> {
     if (!gitWorkspace) return;
     const items = db.query<{ id: number; pr_number: number; pr_repo: string | null }>(
@@ -1726,6 +1765,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     enforceRankAssignments(Date.now());
     await sweepMergeableReviewItems();
     await sweepReworkReentry();
+    await sweepUnreviewedRework();
     await reconcileMergedReviewItems();
     sweepPrlessReview(Date.now());
     const out = await Promise.all(AGENT_USERS
