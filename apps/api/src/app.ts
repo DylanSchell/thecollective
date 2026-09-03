@@ -1304,9 +1304,13 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     // descriptions): the prompt carries the project context needed to spec or
     // review coherently WITHOUT dumping the whole board into the context
     // (observed: archi fell back to list_issues for exactly this info and
-    // pulled a 112KB all-issues dump into its run).
+    // pulled a 112KB all-issues dump into its run). Backlog items are excluded
+    // too: a scoped worker executing one claimed issue never needs the human
+    // operator's staging lane, and on backlog-heavy projects it dwarfs the
+    // signal (Aircade's archived 100-game list).
     const openIssues = row.project_id != null
       ? issues.listIssues(db, { projectId: row.project_id, excludeDone: true })
+        .filter((i) => i.status !== "backlog")
         .map((i) => ({ id: i.id, title: i.title, status: i.status, priority: i.priority }))
       : [];
     return c.json({
