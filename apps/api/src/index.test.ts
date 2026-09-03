@@ -1456,6 +1456,26 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     expect(body2.latestReview).toBeNull();
   });
 
+  it("a phantom rework (in_progress + open PR + no verdict baseline) is returned to review — rework cannot start without a review", async () => {
+    const { db, devon } = seedDb();
+    // #394-shaped phantom: in_progress with a PR back-link but reviewed_sha NULL
+    // (never reviewed) and no live claim.
+    const phantom = createIssue(db, { title: "dig dug", assigneeId: devon });
+    db.run("UPDATE issues SET status='in_progress', pr_number=91, pr_repo='dylan/aircade' WHERE id=?", phantom.id);
+    const fakeGit = {
+      getPr: async () => ({ number: 91, state: "open", merged: false, draft: false, title: "dig dug", url: "u", head: "feat/dig-dug", headSha: "abc1234", base: "main" }),
+    };
+    const { app } = createApp(db, { git: fakeGit as any });
+    await req(app, "/api/dispatch/pending");
+    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", phantom.id)!.status).toBe("review");
+    // A GENUINE rework (reviewed_sha baseline set by a real verdict) is NOT
+    // dragged out of in_progress — the sweep only touches unreviewed phantoms.
+    const rework = createIssue(db, { title: "real rework", assigneeId: devon });
+    db.run("UPDATE issues SET status='in_progress', pr_number=92, pr_repo='dylan/aircade', reviewed_sha='abc1234' WHERE id=?", rework.id);
+    await req(app, "/api/dispatch/pending");
+    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", rework.id)!.status).toBe("in_progress");
+  });
+
   it("reconciliation routes a review item whose PR is already merged (missed routing window)", async () => {
     const { db, devon } = seedDb();
     db.run("INSERT INTO projects (name, git_repo, deployable, created_at, updated_at) VALUES ('The Collective','dylan/thecollective',1,?,?)", Date.now(), Date.now());
