@@ -2010,6 +2010,63 @@ describe("saved named board views API (issue #344)", () => {
   });
 });
 
+describe("issue watchers / Following view (issue #389)", () => {
+  it("watch, list watchers, following aggregation, and unwatch", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    // Seed a second user (the watcher) and a project-scoped issue.
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Ada','ada@thecollective.com','manager','human',1)");
+    const adaId = db.get<{ id: number }>("SELECT id FROM users WHERE email='ada@thecollective.com'")!.id;
+    db.run("INSERT INTO projects (name, status, created_at, updated_at) VALUES ('Alpha','shipped',1,1)");
+    const issue = createIssue(db, { title: "Watchable", projectId: 1 });
+
+    // Watch.
+    let res = await req(app, `/api/issues/${issue.id}/watch`, { method: "POST", body: { userId: adaId } });
+    expect(res.status).toBe(200);
+    expect((await res.json() as any).watching).toBe(true);
+
+    // Duplicate watch is a no-op (still watching).
+    res = await req(app, `/api/issues/${issue.id}/watch`, { method: "POST", body: { userId: adaId } });
+    expect((await res.json() as any).watching).toBe(true);
+
+    // List watchers.
+    res = await req(app, `/api/issues/${issue.id}/watchers`);
+    expect(await res.json()).toEqual([adaId]);
+
+    // isWatching.
+    res = await req(app, `/api/issues/${issue.id}/watching?userId=${adaId}`);
+    expect((await res.json() as any).watching).toBe(true);
+
+    // Following aggregation lists the watched issue.
+    res = await req(app, `/api/following?userId=${adaId}`);
+    expect(res.status).toBe(200);
+    const following = (await res.json() as any);
+    expect(following.userId).toBe(adaId);
+    expect(following.entries).toHaveLength(1);
+    expect(following.entries[0].issue.id).toBe(issue.id);
+
+    // Unwatch removes it.
+    res = await req(app, `/api/issues/${issue.id}/unwatch`, { method: "POST", body: { userId: adaId } });
+    expect((await res.json() as any).watching).toBe(false);
+    res = await req(app, `/api/following?userId=${adaId}`);
+    expect((await res.json() as any).entries).toHaveLength(0);
+  });
+
+  it("requires a valid userId for the Following view", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const res = await req(app, "/api/following");
+    expect(res.status).toBe(400);
+  });
+
+  it("404s watching an unknown issue", async () => {
+    const { db } = seedDb();
+    const { app } = createApp(db);
+    const res = await req(app, "/api/issues/999999/watch", { method: "POST", body: { userId: 1 } });
+    expect(res.status).toBe(404);
+  });
+});
+
 describe("GET /api/projects/:id/env-config (issue #327)", () => {
   it("404s for an unknown project", async () => {
     const { db } = seedDb();

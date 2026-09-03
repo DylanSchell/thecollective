@@ -154,6 +154,7 @@ the spec of record.
 | [`0101-stop-archi-re-feeding-completed-architect-feature`](specs/0101-stop-archi-re-feeding-completed-architect-feature.md) | #363 | stop archi re-feeding completed architect-feature suggestions (#361 loop) |
 | [`0102-add-import-issues-csv-json`](specs/0102-add-import-issues-csv-json.md) | #367 | add import issues from CSV/JSON |
 | [`0103-ui-kill-running-agent-delete-in-progress-ticket`](specs/0103-ui-kill-running-agent-delete-in-progress-ticket.md) | #485 | UI to kill a running agent + delete an in-progress ticket (kills its session) |
+| [`0389-add-issue-watchers-subscription-following-view`](specs/0389-add-issue-watchers-subscription-following-view.md) | #389 | Add issue watchers / subscription with a personal "Following" view |
 
 ### What the accepted specs, taken together, say
 

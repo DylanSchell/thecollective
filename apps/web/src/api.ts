@@ -1,4 +1,4 @@
-import type { ActivityDto, ChannelDto, DeletedIssueDto, EnvConfigDto, IdeaDto, ImportIssuesResult, IssueDto, MessageDto, ProjectActivityDto, ProjectDto, RecurrenceDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto, ViewDto } from "@collective/contracts";
+import type { ActivityDto, ChannelDto, DeletedIssueDto, EnvConfigDto, IdeaDto, ImportIssuesResult, IssueDto, MessageDto, ProjectActivityDto, ProjectDto, RecurrenceDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto, ViewDto, FollowingDto } from "@collective/contracts";
 
 export interface BoardDto {
   projectId: number | null;
@@ -223,6 +223,19 @@ export const api = {
     fetch(`${BASE}/activity?limit=${limit}`).then((r) => j<ActivityDto[]>(r)),
   projectActivity: (projectId: number): Promise<ProjectActivityDto> =>
     fetch(`${BASE}/projects/${projectId}/activity`).then((r) => j<ProjectActivityDto>(r)),
+  // Issue #389: issue watchers / Following view. A user can follow a specific
+  // issue; `following` aggregates the user's watched issues with their current
+  // state + recent activity for the personal Following view.
+  following: (userId: number): Promise<FollowingDto> =>
+    fetch(`${BASE}/following?userId=${userId}`).then((r) => j<FollowingDto>(r)),
+  issueWatchers: (issueId: number): Promise<number[]> =>
+    fetch(`${BASE}/issues/${issueId}/watchers`).then((r) => j<number[]>(r)),
+  isWatching: (issueId: number, userId: number): Promise<{ watching: boolean }> =>
+    fetch(`${BASE}/issues/${issueId}/watching?userId=${userId}`).then((r) => j<{ watching: boolean }>(r)),
+  watch: (issueId: number, userId: number): Promise<{ watching: boolean }> =>
+    fetch(`${BASE}/issues/${issueId}/watch`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId }) }).then((r) => j<{ watching: boolean }>(r)),
+  unwatch: (issueId: number, userId: number): Promise<{ watching: boolean }> =>
+    fetch(`${BASE}/issues/${issueId}/unwatch`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId }) }).then((r) => j<{ watching: boolean }>(r)),
   sessions: (limit?: number, active?: boolean): Promise<{ id: number; identity: string; role: string; status: string; started_at: number; ended_at: number | null; last_seen_at: number | null; has_trace: boolean }[]> =>
     fetch(`${BASE}/sessions?limit=${limit ?? 30}${active ? "&active=1" : ""}`).then((r) => j(r)),
   sessionTrace: (id: number): Promise<{ sessionId: number; identity: string; role: string; status: string; startedAt: number; endedAt: number | null; hasTrace: boolean; trace: string | null }> =>

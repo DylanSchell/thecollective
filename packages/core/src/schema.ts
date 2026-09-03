@@ -207,6 +207,17 @@ export const SCHEMA_SQL = [
     killed_at INTEGER NOT NULL,
     reason TEXT NOT NULL DEFAULT ''
   )`,
+  // Issue #389: issue watchers / subscription. A watcher is a (issue_id,
+  // user_id) pair — a user (or agent) following a specific issue so they can
+  // see its activity in a personal "Following" view. Pure additive metadata:
+  // never mutates the issue, the board, or the existing activity feed. The
+  // composite primary key makes a duplicate watch a no-op.
+  `CREATE TABLE IF NOT EXISTS issue_watchers (
+    issue_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (issue_id, user_id)
+  )`,
 ];
 
 /**

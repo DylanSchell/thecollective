@@ -31,6 +31,22 @@ describe("callTool dispatch + role checks", () => {
     expect(names).toContain("assign_issue");
     // merges are deterministic — no merge tool exists for agents
     expect(names).not.toContain("merge_pr");
+    // Issue #389: issue watchers / subscription
+    expect(names).toContain("watch_issue");
+    expect(names).toContain("unwatch_issue");
+  });
+
+  it("watch_issue / unwatch_issue (issue #389) follow/unfollow an issue for the caller", async () => {
+    const db = openDb(":memory:");
+    for (const sql of SCHEMA_SQL) db.run(sql);
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES ('Devon','devon@thecollective.com','developer','agent',1)");
+    const issue = createIssue(db, { title: "Watch via tool" });
+    const agentCtx = { db, actorId: 1, actorRole: "developer" as const, actorEmail: "devon@thecollective.com" };
+    expect(await callTool("watch_issue", { issueId: issue.id }, agentCtx)).toMatch(/watching issue/);
+    // duplicate watch is a no-op (already watching)
+    expect(await callTool("watch_issue", { issueId: issue.id }, agentCtx)).toMatch(/already watching/);
+    expect(await callTool("unwatch_issue", { issueId: issue.id }, agentCtx)).toMatch(/stopped watching/);
+    expect(await callTool("unwatch_issue", { issueId: issue.id }, agentCtx)).toMatch(/not watching/);
   });
   it("list_board never surfaces the done lane to agents (architect duplicate-check pollution)", async () => {
     // Agent-facing list_board must exclude done UNCONDITIONALLY. The done lane is

@@ -16,6 +16,8 @@ const ACTION_LABEL: Record<string, { label: string; color: string }> = {
   "issue.created": { label: "Issue created", color: "#2563eb" },
   "issue.moved": { label: "Issue moved", color: "#7c3aed" },
   "issue.spec_written": { label: "Spec written", color: "#0d9488" },
+  "issue.watched": { label: "Watch", color: "#059669" },
+  "issue.unwatched": { label: "Unwatch", color: "#dc2626" },
   "issue_deleted": { label: "Issue deleted", color: "#dc2626" },
   "issue_restored": { label: "Issue restored", color: "#059669" },
   "project.created": { label: "Project created", color: "#0891b2" },

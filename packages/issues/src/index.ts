@@ -586,6 +586,20 @@ export {
   type BoardChangeReason,
 } from "./board-events.js";
 
+// Issue watchers / subscription (issue #389): a user (or agent) can follow a
+// specific issue and see its activity in a personal "Following" view. Pure
+// additive metadata — never mutates the issue, board, or the activity feed.
+export {
+  addWatcher,
+  removeWatcher,
+  listWatcherUserIds,
+  isWatching,
+  listWatchedIssueIds,
+  aggregateFollowing,
+  FOLLOWING_ACTIVITY_LIMIT,
+  type FollowingEntry,
+} from "./watchers.js";
+
 // Reusable issue templates (architect feature): a pure, unit-tested helper that
 // resolves a template id into pre-filled issue fields. Additive metadata only —
 // no change to issue storage or board behavior.
