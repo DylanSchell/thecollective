@@ -25,8 +25,12 @@ Whenever a feature/ticket is implemented from the board — for this repo above
 all — the **very first step, before writing any code, is to replicate the
 ticket's spec into `specs/` in the same manner as the files already there**:
 
-1. Find the highest `NNNN-` prefix in the root `specs/` and add one; zero-pad to
-   **4 digits** (the next free number is `0103`).
+1. Number it with the source ticket's **board issue id** (same zero-padded
+   `NNNN-` format: pad to **4 digits**, larger ids pass through). Board issue
+   ids come from ONE shared auto-incrementing sequence, so two agents archiving
+   different tickets concurrently can never pick the same number (the old
+   "highest `NNNN-` prefix + 1" rule raced). A number may repeat across repos /
+   legacy batches — that is fine, the slug is part of the filename.
 2. Name it `specs/NNNN-short-kebab-slug.md` (slug from the ticket title).
 3. Copy the board ticket's content in the established layout: `# <ticket
    title>`, a blockquote source line (board issue id / status / PR), the
