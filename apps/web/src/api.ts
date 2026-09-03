@@ -46,12 +46,14 @@ async function j<T>(res: Response): Promise<T> {
 
 export interface AgentConfigRow {
   role: string; provider: string | null; model: string | null; base_url: string | null; api_key: string | null;
+  request_timeout_ms: number | null;
   enabled: number; updated_at: number;
 }
 
 export interface EffectiveConfig {
   role: string; provider: string; model: string; base_url: string; api_key: string | null; enabled: boolean;
-  source: { provider: string; model: string; base_url: string; api_key: string; enabled: string };
+  request_timeout_ms: number;
+  source: { provider: string; model: string; base_url: string; api_key: string; request_timeout_ms: string; enabled: string };
 }
 
 export interface ReleaseDetailDto {
@@ -74,13 +76,14 @@ export interface AnalyticsDto {
 
 export interface AgentConfigDto {
   rows: AgentConfigRow[];
-  env: { provider?: string; model?: string; base_url?: string; api_key?: string };
-  builtin: { provider: string; model: string; base_url: string; api_key: string | null };
+  env: { provider?: string; model?: string; base_url?: string; api_key?: string; request_timeout_ms?: number };
+  builtin: { provider: string; model: string; base_url: string; api_key: string | null; request_timeout_ms: number };
   effective: EffectiveConfig[];
 }
 
 export interface AgentConfigPatchRow {
-  role: string; provider?: string | null; model?: string | null; base_url?: string | null; api_key?: string | null; enabled?: boolean | number;
+  role: string; provider?: string | null; model?: string | null; base_url?: string | null; api_key?: string | null;
+  request_timeout_ms?: number | null; enabled?: boolean | number;
 }
 
 // Issue #278: cross-project global search. Mirrors the /api/search payload from

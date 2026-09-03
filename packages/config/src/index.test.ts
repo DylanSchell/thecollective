@@ -26,7 +26,7 @@ describe("agent config resolution chain", () => {
     expect(eff.base_url).toBe(BUILTIN_BASE_URL);
     expect(eff.enabled).toBe(true);
     expect(eff.api_key).toBeNull(); // no key configured anywhere -> null (never sent)
-    expect(eff.source).toEqual({ provider: "builtin", model: "builtin", base_url: "builtin", api_key: "builtin", enabled: "default" });
+    expect(eff.source).toEqual({ provider: "builtin", model: "builtin", base_url: "builtin", api_key: "builtin", request_timeout_ms: "builtin", enabled: "default" });
   });
 
   it("env wins over built-in", () => {
@@ -56,7 +56,7 @@ describe("agent config resolution chain", () => {
     expect(eff.provider).toBe("role-prov");
     expect(eff.model).toBe("role-model");
     expect(eff.base_url).toBe("http://role");
-    expect(eff.source).toEqual({ provider: "role", model: "role", base_url: "role", api_key: "builtin", enabled: "role" });
+    expect(eff.source).toEqual({ provider: "role", model: "role", base_url: "role", api_key: "builtin", request_timeout_ms: "builtin", enabled: "role" });
   });
 
   it("api_key resolves role -> global -> env, and empty means no key", () => {
@@ -117,7 +117,7 @@ describe("agent config resolution chain", () => {
     expect(eff.provider).toBe("llama-swap");
     expect(eff.model).toBe("qwen36-35b");
     expect(eff.base_url).toBe("http://mac-mini-desktop.local:8080");
-    expect(eff.source).toEqual({ provider: "role", model: "role", base_url: "role", api_key: "builtin", enabled: "role" });
+    expect(eff.source).toEqual({ provider: "role", model: "role", base_url: "role", api_key: "builtin", request_timeout_ms: "builtin", enabled: "role" });
     // every other role keeps the main endpoint
     const dev = resolveAgentConfig(d, "developer", EMPTY_ENV);
     expect(dev.base_url).toBe(BUILTIN_BASE_URL);
@@ -138,6 +138,31 @@ describe("agent config resolution chain", () => {
     const def = seedJuniorConfig(d2, {});
     expect(def?.model).toBe("qwen36-35b");
     expect(def?.base_url).toBe("http://mac-mini-desktop.local:8080");
+  });
+
+  it("request timeout resolves role -> global -> env -> builtin (30 min default); 0 means no timeout", () => {
+    // built-in default when nothing configured
+    const none = resolveAgentConfig(d, "developer", EMPTY_ENV);
+    expect(none.request_timeout_ms).toBe(30 * 60_000);
+    expect(none.source.request_timeout_ms).toBe("builtin");
+    // env override
+    const envT = resolveAgentConfig(d, "developer", env({ LLM_REQUEST_TIMEOUT_MS: "60000" }));
+    expect(envT.request_timeout_ms).toBe(60_000);
+    expect(envT.source.request_timeout_ms).toBe("env");
+    // global row override wins over env
+    upsertAgentConfig(d, { role: GLOBAL_ROLE, request_timeout_ms: 5 * 60_000 });
+    const globalT = resolveAgentConfig(d, "developer", env({ LLM_REQUEST_TIMEOUT_MS: "60000" }));
+    expect(globalT.request_timeout_ms).toBe(5 * 60_000);
+    expect(globalT.source.request_timeout_ms).toBe("global");
+    // role row wins over global; explicit null clears to inherit
+    upsertAgentConfig(d, { role: "developer", request_timeout_ms: 60 * 60_000 });
+    const roleT = resolveAgentConfig(d, "developer", EMPTY_ENV);
+    expect(roleT.request_timeout_ms).toBe(60 * 60_000);
+    expect(roleT.source.request_timeout_ms).toBe("role");
+    upsertAgentConfig(d, { role: "developer", request_timeout_ms: null });
+    const cleared = resolveAgentConfig(d, "developer", EMPTY_ENV);
+    expect(cleared.request_timeout_ms).toBe(5 * 60_000); // back to the global row
+    expect(cleared.source.request_timeout_ms).toBe("global");
   });
 
   it("clearRoleConfigs resets role rows back to inherit but keeps the global row", () => {

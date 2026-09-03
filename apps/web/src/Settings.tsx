@@ -21,6 +21,17 @@ const input: CSSProperties = { width: "100%", padding: 7, borderRadius: 6, borde
 const readonlyRow: CSSProperties = { fontSize: 12, color: "var(--text-secondary)", padding: "3px 0" };
 const card: CSSProperties = { background: "var(--bg-elevated)", border: "1px solid var(--border-soft)", borderRadius: 8, padding: 16, marginBottom: 16 };
 
+// Timeout lives in ms on the wire (agent_config.request_timeout_ms); the UI
+// edits it in whole minutes. Empty = inherit (row cleared), 0 = no timeout.
+const msToMin = (ms: number | null | undefined): string => (ms == null ? "" : String(Math.round(ms / 60_000)));
+const minToTimeoutMs = (v: string): number | null => {
+  const t = v.trim();
+  if (t === "") return null; // inherit
+  const mins = Number(t);
+  if (!Number.isFinite(mins) || mins < 0) return null;
+  return Math.round(mins * 60_000);
+};
+
 function Field({ labelText, value, onChange, placeholder, disabled }: {
   labelText: string; value: string; onChange: (v: string) => void; placeholder?: string; disabled?: boolean;
 }) {
@@ -50,6 +61,17 @@ function Chain({ parts, win }: { parts: string[]; win: string }) {
   );
 }
 
+type RoleFieldState = { provider: string; model: string; base_url: string; api_key: string; request_timeout_min: string; enabled: boolean };
+const EMPTY_ROLE_FIELD: RoleFieldState = { provider: "", model: "", base_url: "", api_key: "", request_timeout_min: "", enabled: true };
+const fieldFromRow = (row: { provider: string | null; model: string | null; base_url: string | null; api_key: string | null; request_timeout_ms?: number | null; enabled?: number } | undefined): RoleFieldState => ({
+  provider: row?.provider ?? "",
+  model: row?.model ?? "",
+  base_url: row?.base_url ?? "",
+  api_key: row?.api_key ?? "",
+  request_timeout_min: msToMin(row?.request_timeout_ms),
+  enabled: row ? row.enabled !== 0 : true,
+});
+
 export function Settings() {
   const [dto, setDto] = useState<AgentConfigDto | null>(null);
   // Editable state: global default fields + per-role fields.
@@ -57,25 +79,28 @@ export function Settings() {
   const [globalModel, setGlobalModel] = useState("");
   const [globalBase, setGlobalBase] = useState("");
   const [globalApiKey, setGlobalApiKey] = useState("");
-  const [roleFields, setRoleFields] = useState<Record<string, { provider: string; model: string; base_url: string; api_key: string; enabled: boolean }>>({});
+  const [globalTimeoutMin, setGlobalTimeoutMin] = useState("");
+  const [roleFields, setRoleFields] = useState<Record<string, RoleFieldState>>({});
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
 
+  const hydrate = (d: AgentConfigDto) => {
+    const g = d.rows.find((r) => r.role === GLOBAL);
+    setGlobalProvider(g?.provider ?? "");
+    setGlobalModel(g?.model ?? "");
+    setGlobalBase(g?.base_url ?? "");
+    setGlobalApiKey(g?.api_key ?? "");
+    setGlobalTimeoutMin(msToMin(g?.request_timeout_ms));
+    const rf: Record<string, RoleFieldState> = {};
+    for (const role of ROLES) rf[role] = fieldFromRow(d.rows.find((r) => r.role === role));
+    setRoleFields(rf);
+  };
+
   useEffect(() => {
     api.configAgents().then((d) => {
       setDto(d);
-      const g = d.rows.find((r) => r.role === GLOBAL);
-      setGlobalProvider(g?.provider ?? "");
-      setGlobalModel(g?.model ?? "");
-      setGlobalBase(g?.base_url ?? "");
-      setGlobalApiKey(g?.api_key ?? "");
-      const rf: Record<string, { provider: string; model: string; base_url: string; api_key: string; enabled: boolean }> = {};
-      for (const role of ROLES) {
-        const row = d.rows.find((r) => r.role === role);
-        rf[role] = { provider: row?.provider ?? "", model: row?.model ?? "", base_url: row?.base_url ?? "", api_key: row?.api_key ?? "", enabled: row ? row.enabled !== 0 : true };
-      }
-      setRoleFields(rf);
+      hydrate(d);
       setDirty(false);
       setError(null);
     }).catch((e) => setError(String(e.message ?? e)));
@@ -95,7 +120,7 @@ export function Settings() {
     );
   }
 
-  const setRole = (role: string, patch: Partial<{ provider: string; model: string; base_url: string; api_key: string; enabled: boolean }>) => {
+  const setRole = (role: string, patch: Partial<RoleFieldState>) => {
     setRoleFields((rf) => ({ ...rf, [role]: { ...rf[role], ...patch } }));
     setDirty(true);
     setError(null);
@@ -104,7 +129,7 @@ export function Settings() {
 
   const buildRows = (): AgentConfigPatchRow[] => {
     const rows: AgentConfigPatchRow[] = [
-      { role: GLOBAL, provider: globalProvider || null, model: globalModel || null, base_url: globalBase || null, api_key: apiKeyPayload(globalApiKey) },
+      { role: GLOBAL, provider: globalProvider || null, model: globalModel || null, base_url: globalBase || null, api_key: apiKeyPayload(globalApiKey), request_timeout_ms: minToTimeoutMs(globalTimeoutMin) },
     ];
     for (const role of ROLES) {
       const f = roleFields[role];
@@ -115,6 +140,7 @@ export function Settings() {
         model: f.model || null,
         base_url: f.base_url || null,
         api_key: apiKeyPayload(f.api_key),
+        request_timeout_ms: minToTimeoutMs(f.request_timeout_min),
         enabled: f.enabled,
       });
     }
@@ -128,17 +154,7 @@ export function Settings() {
       // refresh the effective chain (and normalize stored values)
       api.configAgents().then((d) => {
         setDto(d);
-        const g = d.rows.find((r) => r.role === GLOBAL);
-        setGlobalProvider(g?.provider ?? "");
-        setGlobalModel(g?.model ?? "");
-        setGlobalBase(g?.base_url ?? "");
-        setGlobalApiKey(g?.api_key ?? "");
-        const rf: Record<string, { provider: string; model: string; base_url: string; api_key: string; enabled: boolean }> = {};
-        for (const role of ROLES) {
-          const row = d.rows.find((r) => r.role === role);
-          rf[role] = { provider: row?.provider ?? "", model: row?.model ?? "", base_url: row?.base_url ?? "", api_key: row?.api_key ?? "", enabled: row ? row.enabled !== 0 : true };
-        }
-        setRoleFields(rf);
+        hydrate(d);
       }).catch(console.error);
       void res;
     }).catch((e) => setError(String(e.message ?? e)));
@@ -151,11 +167,12 @@ export function Settings() {
       return api.configAgents();
     }).then((d) => {
       setDto(d);
-      setRoleFields(Object.fromEntries(ROLES.map((role) => [role, { provider: "", model: "", base_url: "", api_key: "", enabled: true }])));
+      setRoleFields(Object.fromEntries(ROLES.map((role) => [role, { ...EMPTY_ROLE_FIELD }])));
       setGlobalProvider(d.rows.find((r) => r.role === GLOBAL)?.provider ?? "");
       setGlobalModel(d.rows.find((r) => r.role === GLOBAL)?.model ?? "");
       setGlobalBase(d.rows.find((r) => r.role === GLOBAL)?.base_url ?? "");
       setGlobalApiKey(d.rows.find((r) => r.role === GLOBAL)?.api_key ?? "");
+      setGlobalTimeoutMin(msToMin(d.rows.find((r) => r.role === GLOBAL)?.request_timeout_ms));
     }).catch((e) => setError(String(e.message ?? e)));
   };
 
@@ -167,9 +184,10 @@ export function Settings() {
     <div style={{ padding: 24, overflowY: "auto", height: "100%", maxWidth: 900 }}>
       <h2 style={{ marginTop: 0 }}>Settings — Agent runtime</h2>
       <p style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: -8 }}>
-        Configure each role's provider/model/base URL/API key and the global default. Empty fields inherit
-        down the chain: <strong>role → global → env → built-in</strong>. An empty API key means <em>no key</em>
-        is sent for that endpoint.
+        Configure each role's provider/model/base URL/API key + per-request timeout and the global
+        default. Empty fields inherit down the chain: <strong>role → global → env → built-in</strong>. An
+        empty API key means <em>no key</em> is sent for that endpoint; an empty timeout (minutes) inherits;
+        0 = no request timeout.
       </p>
 
       {error && <div style={{ background: "var(--danger-bg)", color: "var(--danger-text)", border: "1px solid var(--danger-border)", borderRadius: 8, padding: 10, marginBottom: 12 }}>{error}</div>}
@@ -183,6 +201,7 @@ export function Settings() {
           <Field labelText="Model" value={globalModel} onChange={(v) => { setGlobalModel(v); setDirty(true); setSaved(false); setError(null); }} placeholder="deepseek-v4-flash-0731" />
           <Field labelText="Base URL" value={globalBase} onChange={(v) => { setGlobalBase(v); setDirty(true); setSaved(false); setError(null); }} placeholder="http://host.docker.internal:8080" />
           <Field labelText="API Key (optional)" value={globalApiKey} onChange={(v) => { setGlobalApiKey(v); setDirty(true); setSaved(false); setError(null); }} placeholder="sk-…" />
+          <Field labelText="Request timeout (min)" value={globalTimeoutMin} onChange={(v) => { setGlobalTimeoutMin(v); setDirty(true); setSaved(false); setError(null); }} placeholder={`${Math.round((builtin.request_timeout_ms ?? 30 * 60_000) / 60_000)} (builtin)`} />
         </div>
         <div style={{ marginTop: 12 }}>
           <div style={label}>Fallback chain (effective for a role with no override)</div>
@@ -207,6 +226,13 @@ export function Settings() {
               <Chain parts={["role", "global", "env", "builtin"]} win={globalEff?.source.api_key ?? "builtin"} />
               <span style={readonlyRow}>(global: {globalApiKey ? "••••••" : "—"} · env: {env.api_key ? "••••••" : "—"} · builtin: —)</span>
             </div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <span style={{ width: 70, fontSize: 12, color: "var(--text-muted)" }}>timeout</span>
+              <Chain parts={["role", "global", "env", "builtin"]} win={globalEff?.source.request_timeout_ms ?? "builtin"} />
+              <span style={readonlyRow}>
+                (global: {globalTimeoutMin ? `${globalTimeoutMin} min` : "—"} · env: {env.request_timeout_ms != null ? `${Math.round(env.request_timeout_ms / 60_000)} min` : "—"} · builtin: {Math.round((builtin.request_timeout_ms ?? 30 * 60_000) / 60_000)} min)
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -222,6 +248,7 @@ export function Settings() {
               <th style={{ padding: "6px 8px" }}>Model</th>
               <th style={{ padding: "6px 8px" }}>Base URL</th>
               <th style={{ padding: "6px 8px" }}>API Key</th>
+              <th style={{ padding: "6px 8px" }}>Timeout (min)</th>
               <th style={{ padding: "6px 8px" }}>Enabled</th>
               <th style={{ padding: "6px 8px" }}>Effective</th>
             </tr>
@@ -237,11 +264,12 @@ export function Settings() {
                   <td style={{ padding: "4px 8px" }}><input value={f.provider} onChange={(e) => setRole(role, { provider: e.target.value })} style={{ ...input, width: 110 }} placeholder="inherit" /></td>
                   <td style={{ padding: "4px 8px" }}><input value={f.model} onChange={(e) => setRole(role, { model: e.target.value })} style={{ ...input, width: 150 }} placeholder="inherit" /></td>
                   <td style={{ padding: "4px 8px" }}><input value={f.base_url} onChange={(e) => setRole(role, { base_url: e.target.value })} style={{ ...input, width: 150 }} placeholder="inherit" /></td>
-                  <td style={{ padding: "4px 8px" }}><input type="password" value={f.api_key} onChange={(e) => setRole(role, { api_key: e.target.value })} style={{ ...input, width: 150 }} placeholder="inherit" /></td>
+                  <td style={{ padding: "4px 8px" }}><input type="password" value={f.api_key} onChange={(e) => setRole(role, { api_key: e.target.value })} style={{ ...input, width: 120 }} placeholder="inherit" /></td>
+                  <td style={{ padding: "4px 8px" }}><input value={f.request_timeout_min} onChange={(e) => setRole(role, { request_timeout_min: e.target.value })} style={{ ...input, width: 64 }} placeholder="inherit" inputMode="numeric" /></td>
                   <td style={{ padding: "8px 8px" }}><input type="checkbox" checked={f.enabled} onChange={(e) => setRole(role, { enabled: e.target.checked })} /></td>
                   <td style={{ padding: "8px 8px", fontSize: 12, color: "var(--text-secondary)" }}>
                     {inherit ? <span style={{ color: "var(--text-muted)" }}>inherit</span>
-                      : <span>{eff ? `${eff.provider} / ${eff.model}` : "—"}{!eff?.enabled ? " · disabled" : ""}</span>}
+                      : <span>{eff ? `${eff.provider} / ${eff.model}` : "—"}{eff?.request_timeout_ms != null ? ` · ${Math.round(eff.request_timeout_ms / 60_000)}m timeout` : ""}{!eff?.enabled ? " · disabled" : ""}</span>}
                   </td>
                 </tr>
               );

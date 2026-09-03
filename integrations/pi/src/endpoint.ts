@@ -15,8 +15,9 @@ export interface ResolvedConfigLike {
   model: string;
   base_url: string;
   api_key: string | null;
+  request_timeout_ms: number;
   enabled: boolean;
-  source: { provider: string; model: string; base_url: string; api_key: string; enabled: string };
+  source: { provider: string; model: string; base_url: string; api_key: string; request_timeout_ms: string; enabled: string };
 }
 
 /**

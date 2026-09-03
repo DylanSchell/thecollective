@@ -1073,6 +1073,10 @@ describe("agent runtime configuration (Spec 03)", () => {
     const architect = body.effective.find((e: any) => e.role === "architect");
     expect(architect.provider).toBe("llama-swap");
     expect(architect.enabled).toBe(true);
+    // per-request LLM timeout: built-in default 30 min flows through resolution
+    expect(body.builtin.request_timeout_ms).toBe(30 * 60_000);
+    expect(architect.request_timeout_ms).toBe(30 * 60_000);
+    expect(architect.source.request_timeout_ms).toBe("builtin");
   });
 
   it("PATCH upserts rows, coerces enabled, and reflects in the chain", async () => {
@@ -1128,6 +1132,43 @@ describe("agent runtime configuration (Spec 03)", () => {
     });
     const cleared = await (await req(app, "/api/config/agents")).json();
     expect(cleared.rows.find((r: any) => r.role === "*").api_key).toBeNull();
+  });
+
+  it("request timeout: PATCH set/keep/clear round-trips into the effective chain", async () => {
+    const { app } = managerApp();
+    // set a per-role timeout (30 min default -> 15 min override)
+    const set = await req(app, "/api/config/agents", {
+      method: "PATCH",
+      body: { rows: [{ role: "manager", request_timeout_ms: 15 * 60_000 }] },
+    });
+    expect(set.status).toBe(200);
+    const eff = (await set.json()).effective.find((e: any) => e.role === "manager");
+    expect(eff.request_timeout_ms).toBe(15 * 60_000);
+    expect(eff.source.request_timeout_ms).toBe("role");
+    // absent request_timeout_ms on a later patch keeps the stored value
+    await req(app, "/api/config/agents", {
+      method: "PATCH",
+      body: { rows: [{ role: "manager", model: "kept-model" }] },
+    });
+    const after = await (await req(app, "/api/config/agents")).json();
+    expect(after.rows.find((r: any) => r.role === "manager").request_timeout_ms).toBe(15 * 60_000);
+    // resolution endpoint (pi bridge) carries the role override
+    const sess = await (await req(app, "/api/agent/session", { body: { identity: "ada@thecollective.com" } })).json();
+    const resolved = await (await req(app, "/api/agent/config", { token: sess.token })).json();
+    expect(resolved.request_timeout_ms).toBe(15 * 60_000);
+    expect(resolved.source.request_timeout_ms).toBe("role");
+    // explicit null clears it back to inherit (built-in 30 min wins again)
+    await req(app, "/api/config/agents", {
+      method: "PATCH",
+      body: { rows: [{ role: "manager", request_timeout_ms: null }] },
+    });
+    const cleared = await (await req(app, "/api/config/agents")).json();
+    expect(cleared.rows.find((r: any) => r.role === "manager").request_timeout_ms).toBeNull();
+    const eff2 = cleared.effective.find((e: any) => e.role === "manager");
+    expect(eff2.request_timeout_ms).toBe(30 * 60_000);
+    expect(eff2.source.request_timeout_ms).toBe("builtin");
+    const resolved2 = await (await req(app, "/api/agent/config", { token: sess.token })).json();
+    expect(resolved2.request_timeout_ms).toBe(30 * 60_000);
   });
 
   it("PATCH rejects unknown roles", async () => {

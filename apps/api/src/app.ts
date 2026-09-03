@@ -329,6 +329,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     model: z.string().min(1).nullable().optional(),
     base_url: z.string().min(1).nullable().optional(),
     api_key: z.string().nullable().optional(),
+    // Per-request LLM timeout in ms: absent = keep existing, null = inherit, 0 = no timeout.
+    request_timeout_ms: z.number().int().min(0).nullable().optional(),
     enabled: z.union([z.boolean(), z.number()]).optional(),
   });
   const ConfigPatchInput = z.object({
@@ -350,12 +352,14 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         model: env.model,
         base_url: env.base_url,
         api_key: configStore.maskApiKey(env.api_key) ?? undefined,
+        request_timeout_ms: env.request_timeout_ms,
       },
       builtin: {
         provider: configStore.BUILTIN_PROVIDER,
         model: configStore.BUILTIN_MODEL,
         base_url: configStore.BUILTIN_BASE_URL,
         api_key: null,
+        request_timeout_ms: configStore.DEFAULT_REQUEST_TIMEOUT_MS,
       },
       effective: configStore.resolveAll(db, ROLES as string[]).map((e) => ({ ...e, api_key: configStore.maskApiKey(e.api_key) })),
     });
@@ -384,6 +388,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         base_url: row.base_url ?? null,
         // api_key: absent = keep existing, null/empty = clear, string = set
         api_key: row.api_key,
+        // request_timeout_ms: absent = keep existing, null = inherit, number = set
+        request_timeout_ms: row.request_timeout_ms,
         enabled: row.enabled === undefined ? undefined : (row.enabled ? 1 : 0),
       }),
     );
