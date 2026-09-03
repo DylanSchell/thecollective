@@ -1504,6 +1504,42 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     expect(body2.latestReview).toBeNull();
   });
 
+  it("a rework re-review is reserved for the architect who requested the changes (issue #485 class)", async () => {
+    const { db, devon } = seedDb();
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "Archi", "archi@thecollective.com", "architect", "agent", Date.now());
+    db.run("INSERT INTO users (name, email, role, kind, created_at) VALUES (?,?,?,?,?)", "Vitruvius", "vitruvius@thecollective.com", "architect", "agent", Date.now());
+    const now = Date.now();
+    db.run("INSERT INTO projects (name, git_repo, deployable, created_at, updated_at) VALUES ('Aircade','thecollective/aircade',1,?,?)", now, now);
+    const proj = db.get<{ id: number }>("SELECT id FROM projects ORDER BY id DESC LIMIT 1")!.id;
+    // rework-re-entered item: in review, PR back-link, reviewed_sha = the head
+    // archi's REQUEST_CHANGES was recorded against.
+    const rework = createIssue(db, { title: "dig dug", projectId: proj, assigneeId: devon });
+    db.run("UPDATE issues SET status='review', pr_number=91, pr_repo='thecollective/aircade', reviewed_sha='baseline1234', claimed_by=NULL WHERE id=?", rework.id);
+    const fakeGit = {
+      getPr: async () => ({ number: 91, state: "open", merged: false, draft: false, title: "dig dug", url: "u", head: "feat/dig-dug", headSha: "newhead99", base: "main" }),
+      getPrStatus: async () => ({ state: "success", reviewState: "none" }),
+      getPrReviews: async () => [{ id: 1, state: "REQUEST_CHANGES", body: "the difficulty multiplier must flow", user: "archi", submittedAt: "2026-09-03T13:43:59Z", commitId: "baseline1234" }],
+    };
+    const { app } = createApp(db, { git: fakeGit as any });
+    // Dispatch: ONLY the changes-requester (archi) sees the rework item.
+    const pending = await (await req(app, "/api/dispatch/pending")).json();
+    const p = (email: string) => (pending.pending as any[]).find((x) => x.identity === email);
+    expect(p("archi@thecollective.com").work).toBe(1);
+    expect(p("archi@thecollective.com").issueId).toBe(rework.id);
+    expect(p("vitruvius@thecollective.com").work).toBe(0);
+    // Claim: vitruvius is refused (reserved), archi succeeds.
+    const refused = await (await req(app, "/api/dispatch/claim", { method: "POST", body: { identity: "vitruvius@thecollective.com", issueId: rework.id } })).json();
+    expect(String(refused.error ?? "")).toContain("reserved for archi@thecollective.com");
+    const claimed = await (await req(app, "/api/dispatch/claim", { method: "POST", body: { identity: "archi@thecollective.com", issueId: rework.id } })).json();
+    expect(claimed.ok).toBe(true);
+    expect(db.get<{ claimed_by: string | null }>("SELECT claimed_by FROM issues WHERE id=?", rework.id)!.claimed_by).toBe("archi@thecollective.com");
+    // A FRESH review (no verdict baseline) is still claimable by any architect.
+    const fresh = createIssue(db, { title: "fresh pr", projectId: proj, assigneeId: devon });
+    db.run("UPDATE issues SET status='review', pr_number=92, pr_repo='thecollective/aircade', reviewed_sha=NULL, claimed_by=NULL WHERE id=?", fresh.id);
+    const freshOk = await (await req(app, "/api/dispatch/claim", { method: "POST", body: { identity: "vitruvius@thecollective.com", issueId: fresh.id } })).json();
+    expect(freshOk.ok).toBe(true);
+  });
+
   it("a phantom rework (in_progress + open PR + no verdict baseline) is returned to review — rework cannot start without a review", async () => {
     const { db, devon } = seedDb();
     // #394-shaped phantom: in_progress with a PR back-link but reviewed_sha NULL
