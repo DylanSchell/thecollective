@@ -12,6 +12,7 @@ const row = (over: Partial<DispatchPendingRow>): DispatchPendingRow => ({
   endpointBusy: false,
   identityBusy: false,
   stalled: false,
+  killed: false,
   work: 1,
   repo: "dylan/thecollective",
   issueId: null,
@@ -28,6 +29,15 @@ describe("selectEligible", () => {
       row({ identity: "busy", work: 2, endpointBusy: true }),
       row({ identity: "idle", work: 0 }),
       row({ identity: "identityBusy", work: 2, identityBusy: true }),
+    ];
+    const { eligible } = selectEligible(rows, 0);
+    expect(eligible.map((r) => r.identity)).toEqual(["devon"]);
+  });
+
+  it("skips freshly-killed identities so the operator's kill is not undone", () => {
+    const rows = [
+      row({ identity: "devon", work: 3 }),
+      row({ identity: "killed", work: 2, killed: true }),
     ];
     const { eligible } = selectEligible(rows, 0);
     expect(eligible.map((r) => r.identity)).toEqual(["devon"]);

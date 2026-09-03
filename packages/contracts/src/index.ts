@@ -210,6 +210,7 @@ export const DispatchPendingRowSchema = z.object({
   endpointBusy: z.boolean(),
   identityBusy: z.boolean(),
   stalled: z.boolean(),
+  killed: z.boolean(),
   work: z.number(),
   repo: z.string().nullable(),
   issueId: z.number().nullable(),

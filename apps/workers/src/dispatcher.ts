@@ -119,8 +119,10 @@ export function selectEligible(
   reviewBacklog: number,
 ): { reviewWorkers: DispatchPendingRow[]; execWorkers: DispatchPendingRow[]; eligible: DispatchPendingRow[] } {
   // Skip identities whose resolved endpoint is busy (another live session at
-  // the per-endpoint cap) — launching them would 409 immediately.
-  const workers = rows.filter((r) => r.work > 0 && !r.endpointBusy && !r.identityBusy);
+  // the per-endpoint cap) — launching them would 409 immediately. Freshly
+  // killed identities (issue #485) are also skipped so the operator's kill is
+  // not immediately undone by a respawn mid-task.
+  const workers = rows.filter((r) => r.work > 0 && !r.endpointBusy && !r.identityBusy && !r.killed);
   const reviewWorkers = workers.filter((r) => r.role === "architect" && r.issueId != null && r.reviewPr != null);
   const execWorkers = workers.filter((r) => !(r.role === "architect" && r.issueId != null));
   const eligible = reviewBacklog > 0
@@ -228,12 +230,16 @@ while (true) {
     // its session then dies, the claim recovers, and the rotation relaunches.
     // Liveness is NOT the signal (heartbeats stay fresh while the LLM is stuck).
     for (const r of rows) {
-      if (!r.stalled) continue;
+      if (!r.stalled && !r.killed) continue;
       const names = await runningWorkers();
       for (const n of names) {
         if ((await envOf(n, "DSH_DISPATCH_IDENTITY")) === r.identity) {
           const ok = await killWorker(n);
-          console.log("[watchdog] " + (ok ? "killed" : "FAILED to kill") + " stalled worker " + n + " (" + r.identity + ") — no tokens for the stall window; the rotation will relaunch");
+          if (r.killed) {
+            console.log("[kill] " + (ok ? "terminated" : "FAILED to terminate") + " worker container " + n + " (" + r.identity + ") — operator kill; held off for the kill cooldown");
+          } else {
+            console.log("[watchdog] " + (ok ? "killed" : "FAILED to kill") + " stalled worker " + n + " (" + r.identity + ") — no tokens for the stall window; the rotation will relaunch");
+          }
         }
       }
     }

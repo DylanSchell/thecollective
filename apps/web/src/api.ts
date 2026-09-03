@@ -192,6 +192,20 @@ export const api = {
   agents: (): Promise<{ id: number; name: string; email: string | null; role: string; kind: string }[]> => fetch(`${BASE}/agents`).then((r) => j(r)),
   // Live agent-roster health (issue #215): polled on the board live-refresh cadence.
   agentsHealth: (): Promise<AgentHealthDto> => fetch(`${BASE}/agents/health`).then((r) => j<AgentHealthDto>(r)),
+  // Issue #485: kill a running agent from the live roster — ends its session(s)
+  // AND records a kill tombstone so the dispatcher does not immediately
+  // respawn it mid-task. Parses the server's error message so the roster can
+  // surface a clear reason when the kill is refused.
+  killAgent: async (identity: string, reason?: string): Promise<{ killed: boolean; identity: string; liveSessionsEnded: number; persistedSessionsEnded: number }> => {
+    const res = await fetch(`${BASE}/agents/kill`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identity, reason }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(((data as { error?: string }).error) ?? `${res.status} ${res.statusText}`);
+    return data as { killed: boolean; identity: string; liveSessionsEnded: number; persistedSessionsEnded: number };
+  },
   // Team analytics (issue #223): historical cycle-time / throughput / workload
   // metrics over a rolling window (`days`), polled on the board live-refresh cadence.
   analytics: (days = 30): Promise<AnalyticsDto> => fetch(`${BASE}/analytics?days=${days}`).then((r) => j<AnalyticsDto>(r)),

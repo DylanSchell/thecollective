@@ -195,6 +195,17 @@ export const SCHEMA_SQL = [
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
+  // Issue #485: kill tombstones. When the operator kills a running agent (or
+  // deletes an in-progress ticket), we record when it was killed so the
+  // dispatcher does NOT immediately respawn the identity mid-task. The row
+  // persists across an API restart; a stale tombstone (older than the kill
+  // cooldown) is ignored and can be pruned.
+  `CREATE TABLE IF NOT EXISTS agent_kills (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    identity TEXT NOT NULL,
+    killed_at INTEGER NOT NULL,
+    reason TEXT NOT NULL DEFAULT ''
+  )`,
 ];
 
 /**
