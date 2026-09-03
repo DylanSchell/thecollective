@@ -27,7 +27,7 @@ services:
       WEB_DIST: /app/apps/web/dist
       # Concurrency: capacity is per LLM endpoint (Spec 05), not global —
       # each persona runs one session; N personas share an endpoint up to its cap.
-      MAX_ACTIVE_PER_ENDPOINT: ${MAX_ACTIVE_PER_ENDPOINT:-2}
+      MAX_ACTIVE_PER_ENDPOINT: ${MAX_ACTIVE_PER_ENDPOINT:-1}
       # Git host config (from .env)
       GIT_HOST_KIND: forgejo
       GIT_HOST_BASE_URL: http://forgejo.schell.io:3001

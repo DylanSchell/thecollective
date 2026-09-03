@@ -75,8 +75,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   // more personas (more users), never more sessions for the same one. The
   // endpoint caps mirror the hardware: llama-swap (local) and the mac-mini both
   // multiplex two slower generations, so the default cap is 2 per endpoint.
-  // Tune with MAX_ACTIVE_PER_ENDPOINT (default 2).
-  const maxActivePerEndpoint = opts.maxActivePerEndpoint !== undefined ? opts.maxActivePerEndpoint : Number(process.env.MAX_ACTIVE_PER_ENDPOINT || 2);
+  // Tune with MAX_ACTIVE_PER_ENDPOINT (default 1).
+  const maxActivePerEndpoint = opts.maxActivePerEndpoint !== undefined ? opts.maxActivePerEndpoint : Number(process.env.MAX_ACTIVE_PER_ENDPOINT || 1);
   // A session whose agent stopped calling tools (crash, swallowed end-error) must not
   // hold the single slot: idle sessions are pruned after maxAgentIdleMs.
   const maxAgentIdleMs = opts.maxAgentIdleMs !== undefined ? opts.maxAgentIdleMs : Number(process.env.MAX_AGENT_IDLE_MS || 15 * 60 * 1000);
@@ -1016,7 +1016,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     //      session. An identity can never run two tasks at once; to scale, provision
     //      MORE distinct agents (new user + persona), not a second session for the
     //      same one.
-    //   1. Per-endpoint cap (MAX_ACTIVE_PER_ENDPOINT, default 2): N personas may
+    //   1. Per-endpoint cap (MAX_ACTIVE_PER_ENDPOINT, default 1): N personas may
     //      share one resolved endpoint (llama-swap multiplexes devon + archi, the
     //      mac-mini hosts both juniors), then the next connect is 409'd. No global
     //      cap — every persona counts, including coordination roles.
