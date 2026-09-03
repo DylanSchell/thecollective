@@ -44,7 +44,7 @@ function normalizeEndpointKey(baseUrl: string): string {
   return noProto.split("/")[0].toLowerCase();
 }
 import type { Db, Role } from "@collective/core";
-import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput, UpdateProjectInput, CreateReleaseInput, UpdateReleaseInput, CreateRecurrenceInput, UpdateRecurrenceInput, CreateViewInput, UpdateViewInput, ImportIssuesInput } from "@collective/contracts";
+import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput, UpdateProjectInput, CreateReleaseInput, UpdateReleaseInput, CreateRecurrenceInput, UpdateRecurrenceInput, CreateViewInput, UpdateViewInput, ImportIssuesInput, WatchInput } from "@collective/contracts";
 
 /**
  * Build the Collective API as a Hono app over a given Db. Factored out of the
@@ -273,6 +273,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       case "update_release": return "updated release #" + a.releaseId;
       case "get_release": return "read release #" + a.releaseId;
       case "assign_issue_to_release": return "assigned issue #" + a.issueId + " to release " + a.releaseId;
+      case "watch_issue": return "started watching issue #" + a.issueId;
+      case "unwatch_issue": return "stopped watching issue #" + a.issueId;
       case "trigger_deploy": return "triggered deploy of release #" + a.releaseId;
       default: return name;
     }
@@ -2079,6 +2081,40 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       .filter((x): x is AgentMetric => x !== null);
     return c.json(buildAnalytics({ issues, activity, agents, window }));
   });
+  // Issue #389: issue watchers / subscription. A user (or agent) can follow a
+  // specific issue; these endpoints add/remove/list watchers and serve the
+  // personal "Following" view. Pure additive metadata — never mutates the
+  // issue, the board, or the existing activity feed.
+  app.get("/api/following", (c) => {
+    const userId = Number(c.req.query("userId"));
+    if (!Number.isFinite(userId) || userId < 1) return c.json({ error: "userId required" }, 400);
+    const watched = issues.listWatchedIssueIds(db, userId);
+    const activity = db.query<{ id: number; issue_id: number | null; action: string; summary: string; actor_role: string | null; actor_email: string | null; created_at: number }>(
+      "SELECT id, issue_id, action, summary, actor_role, actor_email, created_at FROM activity ORDER BY id DESC",
+    );
+    return c.json({ userId, entries: issues.aggregateFollowing(db, userId, watched, activity) });
+  });
+  app.get("/api/issues/:id/watchers", (c) => c.json(issues.listWatcherUserIds(db, Number(c.req.param("id")))));
+  app.get("/api/issues/:id/watching", (c) => {
+    const userId = Number(c.req.query("userId"));
+    const id = Number(c.req.param("id"));
+    return c.json({ watching: Number.isFinite(userId) && userId > 0 && issues.isWatching(db, id, userId) });
+  });
+  app.post("/api/issues/:id/watch", zValidator("json", WatchInput), (c) => {
+    const { userId } = c.req.valid("json");
+    const id = Number(c.req.param("id"));
+    if (!issues.getIssue(db, id)) return c.json({ error: "not found" }, 404);
+    // addWatcher is a no-op on a duplicate, but the caller is still watching —
+    // report the resolved watching state, not whether a row was newly created.
+    issues.addWatcher(db, id, userId, actorFrom(bearer(c)));
+    return c.json({ watching: issues.isWatching(db, id, userId) });
+  });
+  app.post("/api/issues/:id/unwatch", zValidator("json", WatchInput), (c) => {
+    const { userId } = c.req.valid("json");
+    const id = Number(c.req.param("id"));
+    return c.json({ watching: !issues.removeWatcher(db, id, userId, actorFrom(bearer(c))) });
+  });
+
   app.get("/api/activity", (c) => c.json(listActivity(db, { limit: Number(c.req.query("limit") ?? 50) })));
   // Per-project changelog (issue #197): the same append-only activity feed filtered
   // to one project, so anyone can answer "what shipped / what changed here and who

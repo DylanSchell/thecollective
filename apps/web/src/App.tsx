@@ -13,6 +13,7 @@ import { ThemeToggle } from "./ThemeToggle.js";
 import { useTheme } from "./useTheme.js";
 import { GlobalSearch } from "./GlobalSearch.js";
 import { Deleted } from "./Deleted.js";
+import { Following } from "./Following.js";
 // Issue #360: command palette (Ctrl/Cmd-K) — a pure command registry + matcher
 // (commandPalette.ts) and the modal React component (CommandPalette.tsx).
 import { CommandPalette } from "./CommandPalette.js";
@@ -27,7 +28,7 @@ const MENTION_RE = /(@[A-Za-z][A-Za-z0-9_.-]*)/g;
 // Pathname routing for the top-level pages (the SPA fallback serves index.html
 // for these paths): the active tab derives from the URL, so a refresh lands on
 // the same page and browser back/forward work. "/" defaults to the Board.
-const VIEW_PATHS = ["board", "dashboard", "chat", "settings", "releases", "changelog", "agents", "analytics", "deleted"] as const;
+const VIEW_PATHS = ["board", "dashboard", "chat", "settings", "releases", "changelog", "agents", "analytics", "deleted", "following"] as const;
 type View = (typeof VIEW_PATHS)[number];
 function viewFromPath(p: string): View {
   const seg = p.split("/")[1] ?? "";
@@ -294,6 +295,7 @@ export function App() {
         <button onClick={() => navigate("/agents")} style={tabStyle(view === "agents")}>Agents</button>
         <button onClick={() => navigate("/analytics")} style={tabStyle(view === "analytics")}>Analytics</button>
         <button onClick={() => navigate("/deleted")} style={tabStyle(view === "deleted")}>Deleted</button>
+        <button onClick={() => navigate("/following")} style={tabStyle(view === "following")}>Following</button>
         {/* Issue #278: cross-project global search — searches across every project.
             On the board view its own "/" focuses the per-project search, so the
             global shortcut is disabled there (complementary, not a replacement). */}
@@ -342,6 +344,8 @@ export function App() {
         <div style={{ flex: 1, minHeight: 0 }}><Analytics /></div>
       ) : view === "deleted" ? (
         <div style={{ flex: 1, minHeight: 0 }}><Deleted /></div>
+      ) : view === "following" ? (
+        <div style={{ flex: 1, minHeight: 0 }}><Following /></div>
       ) : (
         <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
       <aside style={{ width: 220, borderRight: "1px solid var(--border)", padding: 12, background: "var(--bg-subtle)" }}>

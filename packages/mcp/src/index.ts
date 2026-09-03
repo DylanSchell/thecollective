@@ -413,6 +413,47 @@ export const TOOLS: CollectiveTool[] = [
       return text(issues.assignIssue(ctx.db, id, aid) ?? "not found");
     },
   },
+  // Issue #389: issue watchers / subscription. An agent can follow a specific
+  // issue (as itself, ctx.actorId) and see its activity in a personal
+  // "Following" view. Pure additive metadata — never mutates the issue, board,
+  // or the existing activity feed.
+  {
+    name: "watch_issue",
+    description: "Watch an issue so it shows up in the caller's personal \"Following\" view (the caller follows the issue as itself). A duplicate watch is a no-op. Pure additive metadata — never changes the issue, the board, or the activity feed.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        issueId: { type: "number", description: "Id of the issue to watch" },
+      },
+      required: ["issueId"],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      const id = Number(args.issueId);
+      if (!issues.getIssue(ctx.db, id)) return text("not found");
+      return text(issues.addWatcher(ctx.db, id, ctx.actorId, { actorId: ctx.actorId, actorEmail: ctx.actorEmail, actorRole: ctx.actorRole })
+        ? "watching issue #" + id
+        : "already watching issue #" + id);
+    },
+  },
+  {
+    name: "unwatch_issue",
+    description: "Stop watching an issue (remove it from the caller's personal \"Following\" view). A missing watch is a no-op. Pure additive metadata.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        issueId: { type: "number", description: "Id of the issue to unwatch" },
+      },
+      required: ["issueId"],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      const id = Number(args.issueId);
+      return text(issues.removeWatcher(ctx.db, id, ctx.actorId, { actorId: ctx.actorId, actorEmail: ctx.actorEmail, actorRole: ctx.actorRole })
+        ? "stopped watching issue #" + id
+        : "not watching issue #" + id);
+    },
+  },
   {
     name: "list_messages",
     description: "List messages in a chat channel (bounded, unread-first). By default returns ONLY messages you have not already seen and no older than 24h (same window as the web UI), so repeat reads are incremental and a single result stays small. Pass all: true to request FULL history — it is still size-capped (~50K chars) so one result can never blow up your context; an optional since (epoch ms) bounds how far back the full dump goes.",

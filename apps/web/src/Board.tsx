@@ -167,6 +167,13 @@ export function Board({ paletteOpen, paletteRequest }: { paletteOpen?: boolean; 
   const [notice, setNotice] = useState<string | null>(null);
   // Detail view popup: which issue is being viewed.
   const [detailIssue, setDetailIssue] = useState<IssueDto | null>(null);
+  // Issue #389: issue watchers. The web UI is sessionless, so the current user
+  // is persisted in localStorage (shared with the Following view) and defaults
+  // to the first human user. `watching` is the set of issue ids the current
+  // user watches, so the detail popup's Watch/Unwatch button reflects reality.
+  const [currentUserId, setCurrentUserId] = useState<number>(() => Number(localStorage.getItem("collective.followingUser")) || 1);
+  const [watching, setWatching] = useState<Set<number>>(new Set());
+  const [watchBusy, setWatchBusy] = useState<number | null>(null);
   // Session trace popup: which session's trace is being viewed. Opened in place
   // (a modal) instead of navigating to /dashboard?trace=... so the board tab
   // does not silently switch away (issue #101).
@@ -260,7 +267,15 @@ export function Board({ paletteOpen, paletteRequest }: { paletteOpen?: boolean; 
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   useEffect(() => {
     api.board().then(setAll).catch(console.error);
-    api.agents().then(setUsers).catch(console.error);
+    api.agents().then((u) => {
+      setUsers(u);
+      // Issue #389: resolve the current user. The web UI is sessionless, so we
+      // default to the first HUMAN user (the operator) and otherwise keep the
+      // persisted selection from localStorage (shared with the Following view).
+      const humans = u.filter((x) => x.kind === "human");
+      const def = humans[0]?.id ?? u[0]?.id;
+      if (def != null) setCurrentUserId((cur) => Number(localStorage.getItem("collective.followingUser")) || def);
+    }).catch(console.error);
     api.projects().then(setProjects).catch(console.error);
     const loadSessions = () => api.sessions(20, true).then(setSessions).catch(console.error);
     loadSessions();
@@ -273,6 +288,16 @@ export function Board({ paletteOpen, paletteRequest }: { paletteOpen?: boolean; 
     all?.columns.flatMap((c) => c.issues).forEach((i) => i.labels.forEach((l) => s.add(l)));
     return [...s].sort();
   }, [all]);
+
+  // Issue #389: load the set of issue ids the current user watches, so the
+  // detail popup's Watch/Unwatch button reflects reality. Reloads when the
+  // user changes.
+  useEffect(() => {
+    if (!currentUserId || currentUserId < 1) return;
+    api.following(currentUserId)
+      .then((d) => setWatching(new Set(d.entries.map((e) => e.issue.id))))
+      .catch(() => setWatching(new Set()));
+  }, [currentUserId]);
 
   const userById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
   // Issue #186: map project_id -> project name so cards can render their project label.
@@ -703,6 +728,32 @@ export function Board({ paletteOpen, paletteRequest }: { paletteOpen?: boolean; 
         : [...detailIssue.labels, key];
     saveLabels(detailIssue.id, sanitizeLabels(next));
   }, [detailIssue, saveLabels]);
+
+  // Issue #389: watch/unwatch an issue. Optimistic toggle with a revert on
+  // error. Pure additive metadata — never touches the issue, board, or feed.
+  const toggleWatch = useCallback(async (id: number) => {
+    setWatchBusy(id);
+    const isWatching = watching.has(id);
+    const apply = (w: boolean) => {
+      setWatching((prev) => {
+        const next = new Set(prev);
+        if (w) next.add(id); else next.delete(id);
+        return next;
+      });
+    };
+    apply(!isWatching);
+    try {
+      const res = isWatching
+        ? await api.unwatch(id, currentUserId)
+        : await api.watch(id, currentUserId);
+      apply(res.watching);
+    } catch {
+      apply(isWatching);
+      flash("Failed to update watch");
+    } finally {
+      setWatchBusy(null);
+    }
+  }, [watching, currentUserId, flash]);
 
   const moveIssue = useCallback((id: number, toStatus: string) => {
     if (!board) return;
@@ -1137,6 +1188,14 @@ export function Board({ paletteOpen, paletteRequest }: { paletteOpen?: boolean; 
                     {(["low", "medium", "high", "urgent"] as const).map((p) => <option key={p} value={p}>{p}</option>)}
                   </select>
                   <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 999, background: "var(--bg-muted)", color: "var(--text-secondary)" }}>{detailIssue.status}</span>
+                  {/* Issue #389: watch/unwatch toggle. Pure additive metadata —
+                      never mutates the issue, board, or the existing feed. */}
+                  <button
+                    onClick={() => toggleWatch(detailIssue.id)}
+                    disabled={watchBusy === detailIssue.id}
+                    title={watching.has(detailIssue.id) ? "Stop watching this issue" : "Watch this issue (adds it to your Following view)"}
+                    style={{ fontSize: 12, padding: "2px 10px", borderRadius: 999, border: "1px solid " + (watching.has(detailIssue.id) ? "#059669" : "var(--border-strong)"), background: watching.has(detailIssue.id) ? "#059669" : "var(--bg-sunken)", color: watching.has(detailIssue.id) ? "#fff" : "var(--text-secondary)", cursor: "pointer", fontWeight: 600 }}
+                  >{watching.has(detailIssue.id) ? "✓ Watching" : "+ Watch"}</button>
                   {detailIssue.labels.length > 0 && detailIssue.labels.map((l) => (
                     <span key={l} title={labelMeta(l)?.name ?? l} style={{ fontSize: 11, padding: "1px 8px", borderRadius: 999, background: labelColor(l), color: "#fff", fontWeight: 600 }}>{labelMeta(l)?.name ?? l}</span>
                   ))}

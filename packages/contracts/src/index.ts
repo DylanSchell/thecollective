@@ -255,6 +255,33 @@ export const ProjectActivitySchema = z.object({
 export type ActivityDto = z.infer<typeof ActivitySchema>;
 export type ProjectActivityDto = z.infer<typeof ProjectActivitySchema>;
 
+// ---------- Issue watchers / Following view (issue #389) ----------
+// A watched issue's current state plus its compact recent activity, as shown in
+// the personal "Following" view. The issue is the standard IssueSchema (with
+// its lane/priority/assignee); project_name and activity are the per-entry
+// context.
+export const FollowingEntrySchema = z.object({
+  issue: IssueSchema,
+  project_id: z.number().nullable(),
+  project_name: z.string().nullable(),
+  activity: z.array(z.object({
+    id: z.number(),
+    action: z.string(),
+    summary: z.string(),
+    actor_role: z.string().nullable(),
+    actor_email: z.string().nullable(),
+    created_at: z.number(),
+  })),
+});
+export const FollowingSchema = z.object({
+  userId: z.number(),
+  entries: z.array(FollowingEntrySchema),
+});
+export type FollowingEntryDto = z.infer<typeof FollowingEntrySchema>;
+export type FollowingDto = z.infer<typeof FollowingSchema>;
+
+export const WatchInput = z.object({ userId: z.number().int().min(1) });
+
 // Issue schema carries release_id so the board/API can show release grouping.
 export const ReleaseIdPatchSchema = z.object({ releaseId: z.number().nullable() });
 
