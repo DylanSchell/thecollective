@@ -54,7 +54,12 @@ export const MODEL_DEFINITIONS: PiProviderModelDef[] = [
     reasoning: true,
     thinkingLevelMap: THINKING_LEVEL_MAP,
     contextWindow: 1_048_576,
-    maxTokens: 8192,
+    // Generous per-response ceiling (128k). Small caps truncated `write` tool
+    // calls: on llama.cpp the reasoning tokens share the output window, so an
+    // 8k cap left only ~4k for large file content. pi clamps the requested
+    // max_tokens to the context leftover per request; reasoning stays bounded
+    // separately via reasoning_budget_tokens (4096) at the sampling layer.
+    maxTokens: 131_072,
     samplingParams: {
       reasoning_budget_tokens: REASONING_BUDGET_TOKENS,
       reasoning_budget_message: REASONING_BUDGET_MESSAGE,
@@ -65,7 +70,7 @@ export const MODEL_DEFINITIONS: PiProviderModelDef[] = [
     reasoning: true,
     thinkingLevelMap: THINKING_LEVEL_MAP,
     contextWindow: 131_072,
-    maxTokens: 8192,
+    maxTokens: 131_072,
     samplingParams: {
       reasoning_budget_tokens: REASONING_BUDGET_TOKENS,
       reasoning_budget_message: REASONING_BUDGET_MESSAGE,
