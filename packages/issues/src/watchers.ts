@@ -140,7 +140,7 @@ export function aggregateFollowing(
       id: row.id, project_id: row.project_id, title: row.title, description: "",
       status: row.status, priority: row.priority, assignee_id: row.assignee_id,
       labels: [], due_date: null, position: 0, release_id: null,
-      spec: null, spec_rank: null, claimed_by: null, ci_error: null,
+      spec: null, spec_rank: null, spec_branch: null, spec_file: null, claimed_by: null, ci_error: null,
       pr_number: null, pr_repo: null, created_at: 0, updated_at: 0,
       deleted_at: null, deleted_by: null,
     };

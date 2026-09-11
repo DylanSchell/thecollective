@@ -40,6 +40,10 @@ export const IssueSchema = z.object({
   claimed_by: z.string().nullable(),
   spec: z.string().nullable(),
   spec_rank: z.enum(["junior", "senior"]).nullable(),
+  // Issue #517: architect-authored spec-file handoff (branch + committed file
+  // path). Null/absent ⇒ no architect branch ⇒ the developer writes the spec.
+  spec_branch: z.string().nullable().optional(),
+  spec_file: z.string().nullable().optional(),
   ci_error: z.string().nullable(),
   pr_number: z.number().nullable(),
   pr_repo: z.string().nullable(),
@@ -71,6 +75,9 @@ export const UpdateIssueInput = z.object({
   assigneeId: z.number().optional(),
   labels: z.array(z.string()).optional(), dueDate: z.number().nullable().optional(),
   releaseId: z.number().nullable().optional(),
+  // Issue #517: architect spec-file handoff fields (record the branch + file).
+  specBranch: z.string().nullable().optional(),
+  specFile: z.string().nullable().optional(),
 });
 export const ReorderIssuesInput = z.object({
   status: z.enum(["backlog", "todo", "in_progress", "review", "deploy", "done"]),

@@ -12,6 +12,7 @@ interface IssueRow {
   labels: string; due_date: number | null; position: number;
   release_id: number | null;
   spec: string | null; spec_rank: string | null;
+  spec_branch: string | null; spec_file: string | null;
   created_at: number; updated_at: number;
   deleted_at: number | null;
   deleted_by: string | null;
@@ -26,6 +27,8 @@ function rowToIssue(row: IssueRow): Issue {
     release_id: row.release_id ?? null,
     spec: row.spec ?? null,
     spec_rank: (row.spec_rank as "junior" | "senior" | null) ?? null,
+    spec_branch: row.spec_branch ?? null,
+    spec_file: row.spec_file ?? null,
     claimed_by: row.claimed_by ?? null,
     ci_error: row.ci_error ?? null,
     pr_number: row.pr_number ?? null,
@@ -310,6 +313,13 @@ export interface IssueUpdate {
   spec?: string | null;
   /** Architect's junior/senior classification for the implementation. */
   specRank?: "junior" | "senior" | null;
+  /** Issue #517: feature branch the architect authored the spec FILE on and
+   * pushed. When set, the developer checks out this existing branch and does NOT
+   * re-write the specs/ file (it already exists there). Null ⇒ legacy behavior. */
+  specBranch?: string | null;
+  /** Issue #517: repo-relative path of the spec file the architect committed
+   * (e.g. specs/0517-architect-spec-branch-handoff.md). */
+  specFile?: string | null;
 }
 
 /** Generic issue update: only the provided fields are changed. */
@@ -324,6 +334,8 @@ export function updateIssue(db: Db, id: number, patch: IssueUpdate, actor?: Acti
   if (patch.dueDate !== undefined) { sets.push("due_date = ?"); params.push(patch.dueDate); }
   if (patch.spec !== undefined) { sets.push("spec = ?"); params.push(patch.spec); }
   if (patch.specRank !== undefined) { sets.push("spec_rank = ?"); params.push(patch.specRank); }
+  if (patch.specBranch !== undefined) { sets.push("spec_branch = ?"); params.push(patch.specBranch); }
+  if (patch.specFile !== undefined) { sets.push("spec_file = ?"); params.push(patch.specFile); }
   if (patch.releaseId !== undefined) { sets.push("release_id = ?"); params.push(patch.releaseId); }
   // Lane change: land at the END of the target lane (manual reorder can fine-tune).
   if (patch.status !== undefined) {

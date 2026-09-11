@@ -11,7 +11,7 @@ function issue(id: number, assignee: number | null): Issue {
   return {
     id, project_id: 1, title: "issue-" + id, description: "", status: "todo",
     priority: "medium", assignee_id: assignee, claimed_by: null, ci_error: null, labels: [], due_date: null,
-    position: 0, release_id: null, created_at: 1, updated_at: 1, spec: null, spec_rank: null,
+    position: 0, release_id: null, created_at: 1, updated_at: 1, spec: null, spec_rank: null, spec_branch: null, spec_file: null,
     pr_number: null, pr_repo: null, prUrl: null, deleted_at: null, deleted_by: null,
   };
 }

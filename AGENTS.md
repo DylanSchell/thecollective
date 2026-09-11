@@ -41,6 +41,23 @@ ticket's spec into `specs/` in the same manner as the files already there**:
 4. **Commit the spec file first**, then implement against it; keep the archive
    index below in sync.
 
+**Who performs the spec-first file write (issue #517).** The spec-file archive
+step above is now the **architect's**, not the developer's: when the architect
+writes an issue's spec it also creates the feature branch, writes the
+`specs/NNNN-<slug>.md` file (the exact same numbering + layout rules above),
+commits and pushes it, and **records the branch and file on the issue**
+(`update_issue specBranch=<branch>, specFile=<path>`; the two are persisted as
+the `issues.spec_branch` / `issues.spec_file` columns). The developer is then
+dispatched onto that **existing branch**, builds on it, and must **NOT** create
+or commit the `specs/` file (it already exists there, and the spec text is
+already in the issue) — so its context carries the spec only once.
+
+**Fallback (unchanged legacy behavior).** When an issue carries **no** recorded
+`spec_branch` (every pre-existing ticket, and any issue the architect specced
+without a branch), the developer performs the spec-first write itself exactly as
+before. The whole change is additive: the archive rules, numbering, and index
+sync are reused verbatim — only the author of the spec-file commit changes.
+
 Archive source: The Collective board, project "The Collective" — all accepted
 (done) tickets, in board order, exported 2026-09-02. Note the archive also
 includes the platform's early self-build tickets (chores, PR reviews,
@@ -155,6 +172,7 @@ the spec of record.
 | [`0102-add-import-issues-csv-json`](specs/0102-add-import-issues-csv-json.md) | #367 | add import issues from CSV/JSON |
 | [`0103-ui-kill-running-agent-delete-in-progress-ticket`](specs/0103-ui-kill-running-agent-delete-in-progress-ticket.md) | #485 | UI to kill a running agent + delete an in-progress ticket (kills its session) |
 | [`0389-add-issue-watchers-subscription-following-view`](specs/0389-add-issue-watchers-subscription-following-view.md) | #389 | Add issue watchers / subscription with a personal "Following" view |
+| [`0517-architect-spec-branch-handoff`](specs/0517-architect-spec-branch-handoff.md) | #517 | Architect authors the spec file on the feature branch and hands the branch to the developer |
 
 ### What the accepted specs, taken together, say
 
