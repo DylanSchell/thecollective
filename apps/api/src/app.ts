@@ -1326,8 +1326,8 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.get("/api/agent/issue/:id", async (c) => {
     const s = bearer(c);
     if (!s) return c.json({ error: "unauthorized" }, 401);
-    const row = db.get<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; project_id: number | null; git_repo: string | null; project_status: string | null; project_deployable: number | null; pr_number: number | null; pr_repo: string | null; ci_error: string | null }>(
-      "SELECT i.id, i.title, i.description, i.status, i.priority, p.name AS project, p.id AS project_id, p.git_repo, p.status AS project_status, p.deployable AS project_deployable, i.pr_number, i.pr_repo, i.ci_error FROM issues i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = ?",
+    const row = db.get<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; project_id: number | null; git_repo: string | null; project_status: string | null; project_deployable: number | null; pr_number: number | null; pr_repo: string | null; ci_error: string | null; spec_branch: string | null; spec_file: string | null }>(
+      "SELECT i.id, i.title, i.description, i.status, i.priority, p.name AS project, p.id AS project_id, p.git_repo, p.status AS project_status, p.deployable AS project_deployable, i.pr_number, i.pr_repo, i.ci_error, i.spec_branch, i.spec_file FROM issues i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = ?",
       Number(c.req.param("id")),
     );
     if (!row) return c.json({ error: "not found" }, 404);
@@ -1374,6 +1374,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       projectStatus: row.project_status,
       projectDeployable: row.project_deployable === 1,
       prNumber: row.pr_number, ciError: row.ci_error,
+      // Issue #517: architect-authored spec-file handoff. When set, the developer
+      // is dispatched onto this existing branch and skips writing the specs/ file.
+      specBranch: row.spec_branch,
+      specFile: row.spec_file,
       openIssues,
       latestReview,
     });

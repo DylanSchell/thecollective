@@ -7,6 +7,7 @@ import { connectSession, removeSession, writeSession } from "./session.js";
 import { endpointEnvOverrides, type ResolvedConfigLike } from "./endpoint.js";
 import { buildLlamaSwapModelsJson, buildSettingsJson, DEFAULT_REQUEST_TIMEOUT_MS, normalizeEndpointUrl, resolveLlamaSwapBaseUrl, REASONING_BUDGET_TOKENS } from "./models-config.js";
 import { tracePlan, latestSessionFile, htmlPathFor, type TracePlan } from "./trace.js";
+import { developerSpecHandoff } from "@collective/agentkit/prompts";
 import {
   matchProject, boardIssues, scopedIssues, workSummary,
   type CollectiveProject, type CollectiveIssue, type BoardResponse,
@@ -144,7 +145,7 @@ const workSummaryText = workSummary(workspaceProject, work);
 // (ISSUE_ID passed by the dispatcher). Implement exactly that issue — no LLM pick.
 const scopedIssueId = process.env.ISSUE_ID ? Number(process.env.ISSUE_ID) : null;
 const scopedIssue = scopedIssueId
-  ? await authed<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; projectRepo: string | null; projectStatus: string | null; projectDeployable: boolean; prNumber: number | null; ciError: string | null; openIssues: { id: number; title: string; status: string; priority: string }[]; latestReview: { state: string; body: string; user: string; submittedAt: string } | null }>(
+  ? await authed<{ id: number; title: string; description: string; status: string; priority: string; project: string | null; projectRepo: string | null; projectStatus: string | null; projectDeployable: boolean; prNumber: number | null; ciError: string | null; specBranch: string | null; specFile: string | null; openIssues: { id: number; title: string; status: string; priority: string }[]; latestReview: { state: string; body: string; user: string; submittedAt: string } | null }>(
       session.token, "/api/agent/issue/" + scopedIssueId,
     ).catch(() => null)
   : null;
@@ -262,7 +263,13 @@ const instruction = reviewPr && scopedIssue
         "If you CANNOT do the rework (blocked on missing requirements, credentials, or out of scope): post a " +
         "message in #management explaining exactly why, then end your cycle — the orchestrator will move it " +
         "forward."
-      : "Implement exactly this issue, hands-on in the workspace (edit files, commit, push). When done, open a " +
+      : "Implement exactly this issue, hands-on in the workspace (edit files, commit, push). " +
+        // Issue #517: when the architect authored the spec file on a feature
+        // branch, the developer builds on that branch and does NOT re-write the
+        // spec (its context holds the spec once); otherwise the legacy
+        // spec-first directive (developer writes the spec) is emitted verbatim.
+        developerSpecHandoff(scopedIssue.specBranch, scopedIssue.specFile) + " " +
+        "When done, open a " +
         "pull request with the open_pr tool, passing issueId=" + scopedIssue.id +
         " (head=<your branch>, base=main, title=..., body=...) so the board advances it to review automatically. " +
         "Then summarize what you did and end your cycle. " +

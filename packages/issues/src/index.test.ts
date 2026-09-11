@@ -517,4 +517,35 @@ describe("issues", () => {
     // registry and stays intact so the architect still dedupes against it.
     expect(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM rejected_ideas WHERE source_issue_id = ?", i.id)!.n).toBe(1);
   });
+
+  it("updateIssue persists specBranch + specFile (architect spec-file handoff, issue #517)", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "spec handoff" });
+    // A fresh issue carries neither handoff field. It is null (not empty) so the
+    // dispatch side takes the legacy spec-first path — no behavior change.
+    expect(i.spec_branch).toBeNull();
+    expect(i.spec_file).toBeNull();
+    // Architect records the branch + file it authored the spec on.
+    const updated = updateIssue(db, i.id, { specBranch: "feat/x-517", specFile: "specs/0517-x.md" })!;
+    expect(updated.spec_branch).toBe("feat/x-517");
+    expect(updated.spec_file).toBe("specs/0517-x.md");
+    // Round-trips through the read path.
+    expect(getIssue(db, i.id)!.spec_branch).toBe("feat/x-517");
+    expect(getIssue(db, i.id)!.spec_file).toBe("specs/0517-x.md");
+  });
+
+  it("updateIssue partial write leaves the other handoff field intact and supports clearing to null", () => {
+    const db = seed();
+    const i = createIssue(db, { title: "partial handoff", description: "d" });
+    updateIssue(db, i.id, { specBranch: "b1", specFile: "f1" });
+    // Editing only the branch (e.g. re-pointed to a new branch) keeps the file.
+    const r1 = updateIssue(db, i.id, { specBranch: "b2", title: "renamed" })!;
+    expect(r1.spec_branch).toBe("b2");
+    expect(r1.spec_file).toBe("f1"); // unchanged by a branch-only write
+    expect(r1.title).toBe("renamed");
+    // Explicitly clearing specBranch back to null restores the legacy fallback.
+    const r2 = updateIssue(db, i.id, { specBranch: null })!;
+    expect(r2.spec_branch).toBeNull();
+    expect(r2.spec_file).toBe("f1"); // clearing the branch does not touch the file
+  });
 });

@@ -59,3 +59,47 @@ describe("issues.labels migration (issue #302)", () => {
     expect(row?.labels).toBe("[]");
   });
 });
+
+describe("issues.spec_branch / spec_file migration (issue #517)", () => {
+  it("adds both columns nullable, defaulting to null on a fresh DB", () => {
+    const db = migrate(openDb(":memory:"));
+    db.run("INSERT INTO issues (title, status, priority, created_at, updated_at) VALUES ('x','todo','medium',1,1)");
+    const row = db.get<{ spec_branch: string | null; spec_file: string | null }>(
+      "SELECT spec_branch, spec_file FROM issues WHERE id = 1",
+    );
+    expect(row?.spec_branch).toBeNull();
+    expect(row?.spec_file).toBeNull();
+  });
+
+  it("is idempotent: re-applying the backfill twice never throws and keeps recorded values", () => {
+    const db = migrate(openDb(":memory:"));
+    db.run("INSERT INTO issues (title, status, priority, created_at, updated_at) VALUES ('x','todo','medium',1,1)");
+    db.run("UPDATE issues SET spec_branch='feat/x-517', spec_file='specs/0517-x.md' WHERE id = 1");
+    for (const sql of MIGRATION_SQL) { try { db.run(sql); } catch { /* already present */ } }
+    for (const sql of MIGRATION_SQL) { try { db.run(sql); } catch { /* already present */ } }
+    const row = db.get<{ spec_branch: string | null; spec_file: string | null }>(
+      "SELECT spec_branch, spec_file FROM issues WHERE id = 1",
+    );
+    expect(row?.spec_branch).toBe("feat/x-517");
+    expect(row?.spec_file).toBe("specs/0517-x.md");
+  });
+
+  it("backfills both columns for a pre-existing table that lacks them", () => {
+    const db = openDb(":memory:");
+    db.run(
+      "CREATE TABLE issues (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'todo', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
+    );
+    db.run("INSERT INTO issues (title, status, created_at, updated_at) VALUES ('old','todo',1,1)");
+    const branch = MIGRATION_SQL.find((s) => s.includes("ADD COLUMN spec_branch"));
+    const file = MIGRATION_SQL.find((s) => s.includes("ADD COLUMN spec_file"));
+    expect(branch).toBeDefined();
+    expect(file).toBeDefined();
+    db.run(branch!);
+    db.run(file!);
+    const row = db.get<{ spec_branch: string | null; spec_file: string | null }>(
+      "SELECT spec_branch, spec_file FROM issues WHERE id = 1",
+    );
+    expect(row?.spec_branch).toBeNull();
+    expect(row?.spec_file).toBeNull();
+  });
+});

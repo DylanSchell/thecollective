@@ -54,6 +54,8 @@ export const SCHEMA_SQL = [
     pr_repo TEXT,
     spec TEXT,
     spec_rank TEXT,
+    spec_branch TEXT,
+    spec_file TEXT,
     reviewed_sha TEXT,
     ci_error TEXT,
     created_at INTEGER NOT NULL,
@@ -244,6 +246,15 @@ export const MIGRATION_SQL = [
   `ALTER TABLE issues ADD COLUMN pr_repo TEXT`,
   `ALTER TABLE issues ADD COLUMN spec TEXT`,
   `ALTER TABLE issues ADD COLUMN spec_rank TEXT`,
+  // Issue #517: the architect may author the spec FILE on a feature branch and
+  // hand that branch to the developer, so the developer's context carries the
+  // spec only once (the issue's spec column) instead of re-reading/re-writing
+  // the specs/ file. spec_branch = feature branch the architect pushed the spec
+  // file to; spec_file = repo-relative path of the committed spec file. Both
+  // nullable: null spec_branch ⇒ no architect branch ⇒ legacy developer behavior
+  // (developer writes the spec itself). Added idempotently for pre-existing DBs.
+  `ALTER TABLE issues ADD COLUMN spec_branch TEXT`,
+  `ALTER TABLE issues ADD COLUMN spec_file TEXT`,
   `ALTER TABLE issues ADD COLUMN reviewed_sha TEXT`,
   `ALTER TABLE issues ADD COLUMN ci_error TEXT`,
   `ALTER TABLE issues ADD COLUMN deleted_at INTEGER`,

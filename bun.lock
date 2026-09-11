@@ -100,6 +100,7 @@
       "name": "@collective/pi-bridge",
       "version": "0.1.0",
       "dependencies": {
+        "@collective/agentkit": "workspace:*",
         "typebox": "^1.3.7",
       },
       "devDependencies": {

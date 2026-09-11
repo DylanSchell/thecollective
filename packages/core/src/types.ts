@@ -42,6 +42,15 @@ export interface Issue {
   release_id: number | null;
   spec: string | null;
   spec_rank: "junior" | "senior" | null;
+  // Issue #517: architect-authored spec-file handoff. When the architect writes
+  // the ticket's spec FILE into specs/ on a feature branch and pushes it, it
+  // records that branch (spec_branch) and the committed file path (spec_file) on
+  // the issue. The developer is then dispatched against that existing branch and
+  // instructed NOT to re-write the spec file (it already exists there) — so its
+  // context holds the spec once. Null spec_branch ⇒ no architect branch ⇒ the
+  // developer writes the spec itself (legacy behavior, unchanged).
+  spec_branch: string | null;
+  spec_file: string | null;
   claimed_by: string | null; // identity email of the worker that CLAIMED this item (the live worker, not the assignee)
   ci_error: string | null; // deterministic CI-failure note (set by the merge sweep on a red build; cleared when the PR is green again)
   // Back-link to the open pull request for this issue (set by open_pr / the merge sweep).
