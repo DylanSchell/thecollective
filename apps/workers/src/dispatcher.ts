@@ -76,11 +76,11 @@ async function runningWorkerJobs(): Promise<any[]> {
   return (res.items ?? []).filter((j) => !j.status?.completionTime);
 }
 
-/** Endpoints of the running worker Jobs, read from the endpoint label. */
+/** Endpoints of the running worker Jobs, read from the endpoint annotation. */
 async function runningEndpoints(): Promise<string[]> {
   const jobsList = await runningWorkerJobs();
   return jobsList
-    .map((j) => j.metadata?.labels?.["collective/endpoint"])
+    .map((j) => j.metadata?.annotations?.["collective/endpoint"])
     .filter((e): e is string => e != null);
 }
 
@@ -137,22 +137,26 @@ export function workerJobSpec(job: {
     },
   });
 
+  // Labels must be k8s-valid (no '@', '/', ':'), so the full identity email and
+  // the endpoint URL go in ANNOTATIONS; labels carry sanitized values for
+  // filtering/counting.
   const labels: Record<string, string> = {
     [WORKER_LABEL]: WORKER_LABEL_VALUE,
     "app.kubernetes.io/part-of": "thecollective",
-    "collective/identity": job.identity,
+    "collective/identity": job.identity.split("@")[0],
   };
-  if (job.endpoint) labels["collective/endpoint"] = job.endpoint;
+  const annotations: Record<string, string> = { "collective/identity": job.identity };
+  if (job.endpoint) annotations["collective/endpoint"] = job.endpoint;
 
   return {
     apiVersion: "batch/v1",
     kind: "Job",
-    metadata: { name, namespace: NAMESPACE, labels },
+    metadata: { name, namespace: NAMESPACE, labels, annotations },
     spec: {
       backoffLimit: 0,
       ttlSecondsAfterFinished: 300,
       template: {
-        metadata: { labels },
+        metadata: { labels, annotations },
         spec: {
           restartPolicy: "Never",
           containers: [{
@@ -268,7 +272,7 @@ while (true) {
     for (const r of rows) {
       if (!r.stalled && !r.killed) continue;
       for (const j of runningJobs) {
-        if (j.metadata?.labels?.["collective/identity"] === r.identity) {
+        if (j.metadata?.annotations?.["collective/identity"] === r.identity) {
           const ok = await deleteWorkerJob(j.metadata.name as string);
           if (r.killed) {
             console.log("[kill] " + (ok ? "deleted" : "FAILED to delete") + " Job " + j.metadata.name + " (" + r.identity + ") — operator kill; held off for the kill cooldown");
