@@ -162,6 +162,7 @@ export function workerJobSpec(job: {
           containers: [{
             name: "agent-worker",
             image: WORKER_IMAGE,
+            imagePullPolicy: "Always",
             command: ["sh", "-c", "/app/apps/workers/agent-entrypoint.sh " + job.identity],
             env,
             volumeMounts: [

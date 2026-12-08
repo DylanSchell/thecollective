@@ -28,8 +28,9 @@ FG_USER="$(printf '%s' "$IDENTITY" | cut -d@ -f1)"
 #    only credential a worker can ever hold is its own.
 TOKEN="${FG_TOKEN:-}"
 if [ -n "$TOKEN" ] && [ -n "${GIT_HOST_BASE_URL:-}" ]; then
+  SCHEME="$(printf '%s' "$GIT_HOST_BASE_URL" | sed -E 's|://.*||')"
   HOST="$(printf '%s' "$GIT_HOST_BASE_URL" | sed -E 's|^https?://||')"
-  printf 'http://%s:%s@%s\n' "$FG_USER" "$TOKEN" "$HOST" > "$HOME/.git-credentials"
+  printf '%s://%s:%s@%s\n' "$SCHEME" "$FG_USER" "$TOKEN" "$HOST" > "$HOME/.git-credentials"
   chmod 600 "$HOME/.git-credentials"
   git config --global credential.helper store
 fi
@@ -50,12 +51,12 @@ mkdir -p "$WORKSPACE_DIR"
 if [ -n "${WORKSPACE_REPO:-}" ] && [ -n "${TOKEN:-}" ] && [ -n "${HOST:-}" ]; then
   REPO_NAME="${WORKSPACE_REPO##*/}"
   REPO_DIR="$WORKSPACE_DIR/$REPO_NAME"
-  REPO_URL="http://${FG_USER}:${TOKEN}@${HOST}/${WORKSPACE_REPO}.git"
+  REPO_URL="${SCHEME}://${FG_USER}:${TOKEN}@${HOST}/${WORKSPACE_REPO}.git"
   mkdir -p "$WORKSPACE_DIR"
   if [ ! -d "$REPO_DIR/.git" ]; then
     git clone -q "$REPO_URL" "$REPO_DIR"
     # scrub the embedded token from the remote URL (auth stays in the credential store)
-    git -C "$REPO_DIR" remote set-url origin "http://${HOST}/${WORKSPACE_REPO}.git"
+    git -C "$REPO_DIR" remote set-url origin "${SCHEME}://${HOST}/${WORKSPACE_REPO}.git"
   else
     # PRISTINE bootstrap — every run starts from a clean checkout of origin/main,
     # never from the previous run's residue. The shared workspace volume persists
