@@ -1,11 +1,12 @@
 # Migrating the Collective to the k3s cluster
 
 > Status: **in progress.** The image now **builds and pushes** to the Forgejo
-> registry from the home-network k3s cluster's Forgejo Actions runner. The
-> **first app (aircade) is live on k8s** — built by CI, deployed by Flux from
-> `thecollective-gitops`, served at `https://aircade.schell.io`. The platform
-> itself is **not yet deploy-ready** — the code still needs adapting to the
-> new runtime. This doc tracks that migration. The **cluster-side**
+> registry from the home-network k3s cluster's Forgejo Actions runner. **All
+> six collective apps are live on k8s** — built by CI, deployed by Flux from
+> `thecollective-gitops`, served at `*.schell.io` (aircade, public-marketing-site,
+> aipedia, news-researcher, booker, horse-tinder). The platform itself is
+> **not yet deploy-ready** — the code still needs adapting to the new runtime.
+> This doc tracks that migration. The **cluster-side**
 > infrastructure (runner, BuildKit daemon, dockerless build mechanics) is
 > documented in the **home-network** repo:
 > [`docs/k8s-build-handoff.md`](https://git.schell.io/dylan/home-network/src/branch/main/docs/k8s-build-handoff.md)
