@@ -4,8 +4,13 @@
 > registry from the home-network k3s cluster's Forgejo Actions runner. **All
 > six collective apps are live on k8s** — built by CI, deployed by Flux from
 > `thecollective-gitops`, served at `*.schell.io` (aircade, public-marketing-site,
-> aipedia, news-researcher, booker, horse-tinder). The platform itself is
-> **not yet deploy-ready** — the code still needs adapting to the new runtime.
+> aipedia, news-researcher, booker, horse-tinder). **The platform `api` slice
+> is now live on k8s at `https://thecollective.schell.io`** (deployed 2026-12-08)
+> — UI + REST + SQLite, git config + per-identity tokens wired via Vault, and
+> the **existing DB migrated from the local compose volume** (board shows all
+> 516 issues). The `agents` scheduler, dispatcher + agent-worker
+> runtime are **not yet deployed** — the code still needs adapting to the new
+> runtime.
 > This doc tracks that migration. The **cluster-side**
 > infrastructure (runner, BuildKit daemon, dockerless build mechanics) is
 > documented in the **home-network** repo:
@@ -375,12 +380,14 @@ built by CI + deployed by Flux via `thecollective-gitops`). Item 4
 (model↔persona) is **deferred** by decision. **Item 1 (the platform itself) is
 next** — this is the actual goal of the migration.
 
-### 1. Deploy the platform's `api` slice first (the current task)
+### 1. Deploy the platform's `api` slice first — **DONE (2026-12-08)**
 
 The platform image already builds + pushes
-(`forgejo.schell.io/thecollective/thecollective`). Next: get the `api`
-(UI + REST + SQLite) running on k8s as a vertical slice, deferring the hard
-parts (dispatcher/agent-worker). Concretely:
+(`forgejo.schell.io/thecollective/thecollective`). The `api`
+(UI + REST + SQLite) is now running on k8s as a vertical slice at
+`https://thecollective.schell.io` (deployed by Flux via
+`thecollective-gitops/apps/thecollective`), deferring the hard parts
+(dispatcher/agent-worker). Done:
 
 1. Add a `thecollective` app to `thecollective-gitops` (mirror the aircade
    pattern): `api` Deployment + a **PVC for the SQLite DB** (`/data`, via
@@ -395,8 +402,58 @@ parts (dispatcher/agent-worker). Concretely:
    - `WEB_DIST=/app/apps/web/dist`, `PORT=3000`
 3. Wire it through Flux (add `apps/thecollective` to the gitops root
    kustomization), verify the API + UI come up and the DB seeds on first boot.
+   **Verified live**: seed ran (`users/channels/ideas/issues`), UI serves at `/`,
+   cert issued (`thecollective-tls`), external HTTPS `200`.
 4. **Then** the `agents` scheduler (a Deployment, simpler) — gets the platform
-   working the backlog once the API is up.
+   working the backlog once the API is up. **NEXT — not yet done.**
+
+**Landmines hit (fixed 2026-12-08):**
+
+- **`/run/secrets` collides with the kubelet's SA-token mount.** The kubelet
+  always mounts the service-account token at
+  `/var/run/secrets/kubernetes.io/serviceaccount`, and on Debian `/var/run` →
+  `/run`. Mounting the `forgejo-tokens` Secret at `/run/secrets` made that path
+  a read-only mount, so kubelet failed at OCI init with `EROFS` while creating
+  the SA-token mountpoint. **`/run/secrets` is a docker-compose convention — do
+  not use it on k8s.** The token map is now mounted at `/etc/forgejo`
+  (`FORGEJO_TOKENS_FILE=/etc/forgejo/forgejo-tokens.json`).
+- **RWO PVC + `kubectl rollout restart` contention.** A rolling restart while
+  the old pod still held the RWO Longhorn volume left the new pod stuck
+  `ContainerCreating` (Waiting for detach); delete the stale pod to free the
+  volume. The API is single-replica (RWO), so avoid overlapping restarts.
+
+**Vault paths created for the API (2026-12-08):**
+
+- `secret/cluster/forgejo-git-token` — property `token` (the `cluster` PAT,
+  used as `GIT_HOST_TOKEN`).
+- `secret/cluster/forgejo-agent-tokens` — property `tokens` (the per-identity
+  Forgejo token map, mounted as `FORGEJO_TOKENS_FILE`).
+
+### DB migrated from the local compose volume (2026-12-08)
+
+The board was empty because the k8s `api` seeded a fresh DB on first boot. The
+real DB was migrated from the local `thecollective_collective-data` compose
+volume into the k8s PVC (`collective-data`, grown to **5Gi**):
+
+- **~807MB** SQLite, `DSH_DB=/data/thecollective.db`. **VACUUM did NOT shrink it**
+  (genuinely ~807MB).
+- Data present: 13 users, 516 issues, 830 messages, 8 projects, 269 releases,
+  `agent_config` 11 rows.
+- The compose stack was stopped and its DB was WAL-checkpointed (`.db-wal` = 0),
+  so a straight file copy is consistent.
+- **`agent_config` rewritten for the OMV runtime (decided 2026-12-08):**
+  **during migration the Collective uses only `desktop/splash-qwen4-35b`.** All
+  role-row `provider`/`model`/`base_url`/`api_key` overrides were cleared (set
+  NULL) so every role inherits the global `*` row, which was pinned to
+  `provider=llama-swap`, `model=desktop/splash-qwen4-35b`,
+  `base_url=https://llama-swap.schell.io/v1`. (The old rows pinned bare ids like
+  `qwen38-flash-next` that don't resolve on the OMV aggregator; `junior` also
+  had a stale LAN base_url. The per-role model↔persona mapping is still deferred
+  — A3.)
+- Migration mechanics: `kubectl scale` the api to 0, run a temp pod mounting
+  the PVC, remove the fresh DB files, `kubectl cp` the DB in, delete the temp
+  pod, scale back to 1. Seed skips (users exist). Verified live: board shows the
+  516 issues; `/api/projects` and `/api/issues` return the migrated rows.
 
 ### 2. Dispatcher → k8s Job controller (deferred, hardest)
 
