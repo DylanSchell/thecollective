@@ -213,6 +213,35 @@ run`) — on k8s that becomes creating a Job, so the host-docker-socket
 dependency disappears from the agent path. Only the deploy lane talks to a
 builder, and that's Flux.
 
+### App repos (aircade, booker, …) have NO image build in CI — gap to close
+
+Verified 2026-12-08 by inspecting every collective-managed app workspace
+(`data/workspace/<app>`):
+
+| App | CI workflow | Image build in CI? |
+|---|---|---|
+| `aircade` | `.forgejo/workflows/ci.yml` (test/build) | **no** |
+| `aipedia` | `.forgejo/workflows/ci.yml` (typecheck/lint/test) | **no** |
+| `public-marketing-site` | `.forgejo/workflows/ci.yml` (build) | **no** |
+| `booker` | none | **no** |
+| `horse-tinder` | none | **no** |
+| `news-researcher` | none | **no** |
+
+**All app CI is test/build only — none builds an image.** Today the app images
+are built at **deploy time by the deploy-runner** (`docker build -t
+thecollective/<repo>:local` from the deploy checkout, then `compose up` on the
+host). They are run as local containers, never pulled from a registry.
+
+**Migration gap:** if the target model is "CI builds + Flux deploys," each app
+repo needs an **image-build workflow** (like the `docker.yml` we made for the
+collective itself): build via the central BuildKit, push to
+`forgejo.schell.io/thecollective/<app>`. Then Flux deploys that image. This is
+per-app work, not cluster work — likely the bulk of the app-migration effort.
+
+> **Note:** the app `ci.yml` files also use `runs-on: self-hosted` (aircade,
+> aipedia, public-marketing-site), which the k3s runner doesn't match. They'll
+> need the same `ubuntu-latest` switch as the collective's `ci.yml`.
+
 ### Database & configuration (SQLite, not a service)
 
 - The DB is a **single SQLite file** at `DSH_DB` (`/data/thecollective.db` in
