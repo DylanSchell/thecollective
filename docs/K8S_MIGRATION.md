@@ -10,8 +10,9 @@
 > the **existing DB migrated from the local compose volume** (board shows all
 > 516 issues). The **`agents` scheduler is now deployed** (coordination + review
 > roles: managerbot/archi/vitruvius). The **dispatcher + agent-worker runtime
-> is not yet deployed** — that's the hard k8s adaptation (host docker socket →
-> Job controller) and the next step.
+> is now a k8s Job controller** — the dispatcher Deployment creates ephemeral
+> agent-worker Jobs (no docker socket), and per-identity Forgejo tokens are
+> individual k8s Secrets (no identity→token map).
 > This doc tracks that migration. The **cluster-side**
 > infrastructure (runner, BuildKit daemon, dockerless build mechanics) is
 > documented in the **home-network** repo:
@@ -464,13 +465,41 @@ volume into the k8s PVC (`collective-data`, grown to **5Gi**):
   pod, scale back to 1. Seed skips (users exist). Verified live: board shows the
   516 issues; `/api/projects` and `/api/issues` return the migrated rows.
 
-### 2. Dispatcher → k8s Job controller (deferred, hardest)
+### 2. Dispatcher → k8s Job controller — **DONE (2026-12-08)**
 
-After the `api` + `agents` slice works. The dispatcher spawns `agent-worker`
-via `docker compose run` on a host docker socket; on k8s it becomes a
-controller that creates Jobs. See the "Agent runtime → k8s primitives" section
-above for the mapping and open design questions. `agent-worker` maps to a k8s
-Job (ephemeral, `emptyDir` workspace, no docker socket).
+The dispatcher is now a native k8s Job controller (a Deployment) that creates
+`agent-worker` Jobs instead of `docker compose run`. No docker socket anywhere.
+Verified live: a worker Job for issue #430 ran the pi agent (identity `rex`,
+endpoint OMV `desktop/splash-qwen4-35b`, workspace cloned, traces exported).
+
+**Design decisions made:**
+- **Native controller**: the dispatcher Deployment creates Jobs via the k8s API
+  (`@kubernetes/client-node`), with a ServiceAccount + Role (create/get/list/
+  delete jobs). Decision logic (`selectEligible`/`pickRotated`/`endpointCapacity`/
+  `claim`) is unchanged — only the docker launch/kill/list swapped to Job ops.
+- **Per-identity token Secrets (no map)**: the `FORGEJO_TOKENS_FILE` map is
+  gone. Each identity's token is its own k8s Secret (`forgejo-token-<localpart>`)
+  from Vault (`secret/cluster/forgejo-token/<localpart>`). The worker Job
+  references ONLY its own Secret via `FG_TOKEN` secretKeyRef. The API's
+  `actorGit` reads `FORGEJO_TOKENS_DIR/<localpart>` (per-identity files mounted
+  as a projected volume). `gitOpsFromTokensFile`/`identityToken` removed.
+
+**Pitfalls hit (fixed):**
+- `@kubernetes/client-node` HTTP client doesn't trust the in-cluster k3s CA under
+  bun → set `NODE_EXTRA_CA_CERTS=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt`.
+- k8s label values can't contain `@`/`/` → put identity email + endpoint URL in Job
+  **annotations**; labels carry sanitized values (identity local-part).
+- A failed Job (backoffLimit 0) has no `completionTime`, so it counted as
+  "running" → also exclude the `Failed` condition from the running count.
+- Worker git URLs hardcoded `http://`; k8s Forgejo is `https://` (port 80
+  redirects to `/#/404`) → derive the scheme from `GIT_HOST_BASE_URL` in the
+  entrypoint.
+- `imagePullPolicy: Always` on api/agents/dispatcher AND the worker Jobs, so the
+  moving `:main` tag is re-pulled (the nodes cache `:main` otherwise).
+
+**Known behavior (same as compose):** a worker that crashes leaves its API
+session active until expiry, so the endpoint stays busy and the identity won't
+be re-dispatched until the session idles. Not a k8s issue.
 
 ### 3. Model ↔ persona mapping redesign (plan A3, deferred)
 
