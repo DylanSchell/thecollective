@@ -49,16 +49,6 @@
         "typescript": "^5.6.0",
       },
     },
-    "apps/deploy-runner": {
-      "name": "@collective/deploy-runner",
-      "version": "0.1.0",
-      "dependencies": {
-        "@collective/contracts": "workspace:*",
-      },
-      "devDependencies": {
-        "typescript": "^5.6.0",
-      },
-    },
     "apps/harness": {
       "name": "@collective/harness",
       "version": "0.1.0",
@@ -316,8 +306,6 @@
     "@collective/contracts": ["@collective/contracts@workspace:packages/contracts"],
 
     "@collective/core": ["@collective/core@workspace:packages/core"],
-
-    "@collective/deploy-runner": ["@collective/deploy-runner@workspace:apps/deploy-runner"],
 
     "@collective/forgejo-mirror": ["@collective/forgejo-mirror@workspace:packages/forgejo-mirror"],
 

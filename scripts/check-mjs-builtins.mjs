@@ -1,11 +1,9 @@
-// Runtime-guard for the plain-JS .mjs entrypoints (deploy-runner, dispatcher):
+// Runtime-guard for the plain-JS .mjs entrypoints:
 // `node --check` catches syntax errors, but NOT the other failure class — an
 // identifier used in the module but never imported. The deploy-runner fs-import
-// bug is the case in point: the convergence functions (existsSync/readFileSync/
-// writeFileSync/mkdirSync) were added to the module while their `node:fs`
-// import was lost in an aborted edit; node --check passed, typecheck/vitest
-// never load .mjs, and every convergence tick threw `existsSync is not defined`
-// at runtime.
+// bug (a `node:fs` import lost in an aborted edit, throwing `existsSync is not
+// defined` at runtime) is the canonical case; the guard lives on because the
+// same class of bug can bite any plain-JS entrypoint.
 //
 // Scope-lite: for each .mjs file, collect the identifiers imported from
 // `node:` builtins and the identifiers used as call expressions; report

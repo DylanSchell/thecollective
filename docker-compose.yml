@@ -86,9 +86,9 @@ services:
   # --- In-stack agents (Spec 01/02) -------------------------------------
   # Ephemeral pi-based worker: instantiate per run with docker compose run --rm.
   # agent-worker : developer/architect/docs/marketing/support (NO docker access).
-  # NOTE: the devops role + devops-worker service were removed (2025-08) — the
-  # deploy lane is fully owned by the deterministic deploy-runner below, which
-  # mounts the host docker socket for site + platform deploys.
+  # NOTE: the devops role + devops-worker service were removed (2025-08). The
+  # deploy lane was retired (2026-12) once deploys moved to k8s/Flux image
+  # automation — no deploy-runner here; merges roll out automatically.
   agent-worker:
     build: .
     image: thecollective:latest
@@ -163,45 +163,6 @@ services:
       - ${FORGEJO_TOKENS_HOST_FILE:-/Users/dylan/.collective/forgejo-agent-tokens.json}:/run/secrets/forgejo-tokens.json:ro
       - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy/thecollective:ro
     command: ["bun", "run", "--filter", "@collective/workers", "start"]
-
-  # --- Deterministic deploy-runner (spec 06 §3) ---------------------------
-  # Long-running; NO LLM in the deploy path. Watches releases in 'deploying'
-  # (POST /api/releases/:id/deploy parks them there) and executes the guarded
-  # runbook for the release's project repo, then marks it deployed/rolled_back.
-  # Needs host docker (second socket) + a deploy checkout of the project repos.
-  deploy-runner:
-    build: .
-    image: thecollective:latest
-    container_name: thecollective-deploy-runner
-    profiles: ["deploy-runner"]
-    restart: unless-stopped
-    depends_on: [api]
-    environment:
-      DSH_API: http://api:3000
-      DEPLOY_TICK_MS: ${DEPLOY_TICK_MS:-30000}
-      COLLECTIVE_DEPLOY_DIR: /deploy
-      RUN_DRY: ${DEPLOY_RUN_DRY:-0}
-      DOCKER_HOST: unix:///var/run/docker-host.sock
-      # Git host for clone-if-missing bootstrap of new project checkouts.
-      GIT_HOST_BASE_URL: ${GIT_HOST_BASE_URL:-http://forgejo.schell.io:3001}
-      # The runner's compose CLI runs as root inside the container, so the
-      # `~` / `.` in the api/agents/deploy-runner mounts would expand to
-      # container-side paths (/root/..., /deploy/...) — paths Docker Desktop
-      # does not share ("mounts denied", observed taking the whole stack down
-      # mid-apply). Pin the explicit host paths so the runner's own compose up
-      # (the durable self-apply) resolves to shared mounts. The host-side
-      # launchd/manual up (HOME=/Users/dylan, cwd=the operator checkout) is
-      # unaffected.
-      COLLECTIVE_HOST_HOME: ${COLLECTIVE_HOST_HOME:-/Users/dylan}
-      FORGEJO_TOKENS_HOST_FILE: ${FORGEJO_TOKENS_HOST_FILE:-${COLLECTIVE_HOST_HOME:-/Users/dylan}/.collective/forgejo-agent-tokens.json}
-      COLLECTIVE_TRACES_HOST_DIR: ${COLLECTIVE_TRACES_HOST_DIR:-${COLLECTIVE_HOST_HOME:-/Users/dylan}/.collective/traces}
-      COLLECTIVE_DEPLOY_HOST_DIR: ${COLLECTIVE_DEPLOY_HOST_DIR:-${COLLECTIVE_HOST_HOME:-/Users/dylan}/Developer/thecollective}
-    volumes:
-      - /var/run/docker.sock:/var/run/docker-host.sock
-      # rw: the self-deploy path (issue #52) git-pulls the platform repo here
-      # before rebuilding api/agents/dispatcher/deploy-runner on the host daemon.
-      - ${COLLECTIVE_DEPLOY_HOST_DIR:-.}:/deploy
-    command: ["bun", "run", "--filter", "@collective/deploy-runner", "start"]
 
 volumes:
   collective-data:

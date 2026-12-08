@@ -2,7 +2,7 @@
 # collective.sh — start/stop the Collective platform stack (docker compose).
 #
 # Usage:
-#   ./collective.sh start     # api + agents + dispatcher + deploy-runner, wait for the API
+#   ./collective.sh start     # api + agents + dispatcher, wait for the API
 #   ./collective.sh stop      # compose down (data volume kept) + clean up leftover workers
 #   ./collective.sh restart
 #   ./collective.sh status    # containers + API ping
@@ -16,7 +16,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-COMPOSE=(docker compose -f "$ROOT/docker-compose.yml" --profile dispatcher --profile deploy-runner)
+COMPOSE=(docker compose -f "$ROOT/docker-compose.yml" --profile dispatcher)
 API_URL="http://localhost:3000/api/ping"
 
 log()  { printf '==> %s\n' "$*"; }
@@ -53,7 +53,7 @@ stop_workers() {
 
 cmd_start() {
   need_docker
-  log "starting the Collective stack (api, agents, dispatcher, deploy-runner)"
+  log "starting the Collective stack (api, agents, dispatcher)"
   "${COMPOSE[@]}" up -d
   wait_api
 }

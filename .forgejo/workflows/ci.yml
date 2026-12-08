@@ -21,13 +21,13 @@ jobs:
       # against defaults and must never see the operator's config.
       - run: bun --no-env-file test
       - run: bun run --filter @collective/web build
-      # Runtime guard: the dispatcher + deploy-runner are TypeScript (bun)
-      # with unit tests + typecheck — the mjs checks below still parse any
-      # remaining plain-JS entrypoints (the check script itself).
+      # Runtime guard: the dispatcher is TypeScript (bun) with unit tests +
+      # typecheck — the mjs checks below still parse any remaining plain-JS
+      # entrypoints (the check script itself).
       - run: find apps scripts packages -name '*.mjs' -exec bun build --no-bundle {} +
       # Runtime IMPORT guard: syntax checking cannot catch identifiers used but
-      # never imported (the deploy-runner fs-import bug: convergence functions
-      # landed while their `node:fs` import was lost in an aborted edit — every
-      # tick threw `existsSync is not defined` after deploy). Scope-lite check:
-      # node-builtin call identifiers must come from a node: import.
+      # never imported (the deploy-runner fs-import bug is the canonical case:
+      # convergence functions landed while their `node:fs` import was lost in an
+      # aborted edit, throwing `existsSync is not defined` after deploy).
+      # Scope-lite check: node-builtin call identifiers must come from a node: import.
       - run: bun scripts/check-mjs-builtins.mjs apps scripts packages
