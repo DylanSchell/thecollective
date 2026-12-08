@@ -6,9 +6,10 @@ on:
 
 jobs:
   build:
-    # Self-hosted runner (the maintainer's machine). Change to ubuntu-latest
-    # if a hosted runner is added later.
-    runs-on: self-hosted
+    # Runs on the home-network k3s Forgejo runner (native Kubernetes backend),
+    # which registers the ubuntu-latest/24.04/22.04 labels. The job pod image
+    # ships sh/tar/tail/env/node; bun is installed below via setup-bun.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
