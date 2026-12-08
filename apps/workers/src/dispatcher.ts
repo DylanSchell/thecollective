@@ -67,13 +67,21 @@ export function tokenSecretName(identity: string): string {
   return "forgejo-token-" + identity.split("@")[0];
 }
 
-/** Running (not finished) agent-worker Jobs. */
+/** Running (not finished) agent-worker Jobs. Excludes both succeeded and
+ *  failed Jobs — a failed Job has no completionTime, so check the Failed
+ *  condition too, or a backoffLimit:0 worker that died would count as "running"
+ *  and block the endpoint until ttlSecondsAfterFinished cleans it up. */
 async function runningWorkerJobs(): Promise<any[]> {
   const res = await jobs().listNamespacedJob({
     namespace: NAMESPACE,
     labelSelector: `${WORKER_LABEL}=${WORKER_LABEL_VALUE}`,
   });
-  return (res.items ?? []).filter((j) => !j.status?.completionTime);
+  return (res.items ?? []).filter((j) => {
+    if (j.status?.completionTime) return false; // succeeded
+    const failed = j.status?.conditions?.find((c: any) => c.type === "Failed");
+    if (failed?.status === "True") return false; // failed
+    return true; // still running/pending
+  });
 }
 
 /** Endpoints of the running worker Jobs, read from the endpoint annotation. */
