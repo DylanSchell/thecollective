@@ -232,15 +232,25 @@ are built at **deploy time by the deploy-runner** (`docker build -t
 thecollective/<repo>:local` from the deploy checkout, then `compose up` on the
 host). They are run as local containers, never pulled from a registry.
 
-**Migration gap:** if the target model is "CI builds + Flux deploys," each app
-repo needs an **image-build workflow** (like the `docker.yml` we made for the
-collective itself): build via the central BuildKit, push to
-`forgejo.schell.io/thecollective/<app>`. Then Flux deploys that image. This is
-per-app work, not cluster work — likely the bulk of the app-migration effort.
+**DECIDED 2026-12-08: image build moves to CI, on merge to `main`.** Each
+repo gets a `.forgejo/workflows/docker.yml` that builds the image via the
+central BuildKit and pushes to `forgejo.schell.io/thecollective/<app>` on
+push to `main` (same as the collective's own `docker.yml`). No image is built
+at deploy time anymore — Flux deploys the CI-built image.
 
-> **Note:** the app `ci.yml` files also use `runs-on: self-hosted` (aircade,
-> aipedia, public-marketing-site), which the k3s runner doesn't match. They'll
-> need the same `ubuntu-latest` switch as the collective's `ci.yml`.
+So per app repo the migration work is:
+1. Add `.forgejo/workflows/docker.yml` (build via BuildKit → push to
+   `forgejo.schell.io/thecollective/<app>`, tags `latest`/`main`/`sha-*`).
+2. Switch the existing `ci.yml` from `runs-on: self-hosted` to
+   `ubuntu-latest` (aircade, aipedia, public-marketing-site currently use
+   `self-hosted`, which the k3s runner doesn't match).
+3. Add the registry creds — the `thecollective` org already has
+   `REGISTRY_USERNAME`/`REGISTRY_PASSWORD` as **org secrets**, so every org
+   repo inherits them. No per-repo secrets needed.
+4. Flux deploys the pushed image via `thecollective-gitops`.
+
+This is per-app work, not cluster work — likely the bulk of the app-migration
+effort.
 
 ### Database & configuration (SQLite, not a service)
 
@@ -330,15 +340,22 @@ topology table above). That's the design work, not a storage problem.
 
 ## Next steps
 
-1. **Adapt the code to the k8s runtime.** The image builds but isn't
-   deploy-ready: the `Dockerfile` and entrypoint assume docker-compose
+1. **Adapt the Collective's code to the k8s runtime.** The image builds but
+   isn't deploy-ready: the `Dockerfile` and entrypoint assume docker-compose
    conventions (e.g. the API + a separate `agents` scheduler container, a
    SQLite volume at `/data`, `host.docker.internal` to reach an LLM). On k8s
-   these become separate workloads / a PVC / a Service.
-2. **`thecollective-gitops` repo** + Flux `GitRepository`/`Kustomization` for
+   these become separate workloads / a PVC / a Service. The dispatcher → k8s
+   Job controller is the largest piece.
+2. **Move image builds to CI (per app repo).** Add
+   `.forgejo/workflows/docker.yml` to every collective-managed app (aircade,
+   booker, horse-tinder, news-researcher, aipedia, public-marketing-site) to
+   build on merge to `main` and push to `forgejo.schell.io/thecollective/<app>`.
+   Switch their `ci.yml` to `runs-on: ubuntu-latest`. Org secrets already cover
+   the registry creds.
+3. **`thecollective-gitops` repo** + Flux `GitRepository`/`Kustomization` for
    app deploys (plan A2). The Collective's apps deploy via Flux from a **separate
    gitops repo**, never the home-network `cluster/` tree.
-3. **Model ↔ persona mapping** redesign (plan A3): the LLM endpoint is the OMV
+4. **Model ↔ persona mapping** redesign (plan A3): the LLM endpoint is the OMV
    **llama-swap aggregator** (`https://llama-swap.schell.io`), plus a simpler
    model↔persona mapping (Dylan rotates models).
 
