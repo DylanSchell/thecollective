@@ -136,18 +136,18 @@ its built-in endpoints point at local hosts, so they will NOT resolve on OMV:
   model, llama-swap has to **unload/reload** the resident model on the host,
   which slows everything down dramatically. Keep the persona→model mapping
   pinned to exactly this id.
-- **Junior model change.** The junior role should move off `qwen36-35b` on
-  mac-mini-desktop to the **newer qwen4-35b** on that machine, all reached via
-  the OMV aggregator. Available ids on OMV: `desktop/splash-qwen4-35b`,
-  `studio/qwen4-35b`, `studio/splash-qwen4-35b`. Confirm which is the intended
-  junior model before setting `JUNIOR_LLM_MODEL`.
+- **Junior model change (DECIDED 2026-12-08).** The junior role moves off
+  `qwen36-35b` on mac-mini-desktop to **`desktop/splash-qwen4-35b`** — the
+  newer qwen4-35b on that machine, reached via the OMV aggregator. Set
+  `JUNIOR_LLM_MODEL=desktop/splash-qwen4-35b` and
+  `JUNIOR_LLM_BASE_URL=https://llama-swap.schell.io`.
 - **Endpoint key = `base_url`.** The per-endpoint concurrency gate keys on
   `base_url` (`MAX_ACTIVE_PER_ENDPOINT`), so putting everyone on the same OMV
-  aggregator URL means they all share one endpoint cap. That's fine, but note
-  the old design deliberately put devon (llama-swap) and junior (mac-mini)
-  on **different** endpoints so they ran in parallel — collapsing onto a single
-  OMV URL removes that parallelism unless the aggregator itself is the
-  intended single endpoint.
+  aggregator URL means they all share one endpoint cap. This is a known
+  **tradeoff, deferred** (2026-12-08): the old design's per-identity endpoints
+  weren't right, and we'll redesign the model↔persona mapping (A3) later. For
+  now, all identities route through the single OMV aggregator and share one
+  cap.
 
 ### Other compose-only assumptions to audit
 
