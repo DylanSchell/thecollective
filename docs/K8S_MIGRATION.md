@@ -270,6 +270,18 @@ pushes to `forgejo.schell.io/thecollective/aircade` (verified, run 1244).
 > agents to fix. (It didn't surface before because aircade's CI ran on
 > `self-hosted`, which no runner matched.)
 
+> **Known issue for the Collective to fix (not a migration blocker):** aipedia's
+> article endpoint has **no in-flight deduplication** — concurrent requests for
+> an uncached slug each fire their own LLM generation (cache-miss stampede).
+> Observed 2026-12-08: navigating to `eiffel-tower` spawned 3+ identical
+> generation requests (same prompt, input 286/cache 256) that landed on the
+> desktop llama-swap, serialized by splash and completing ~60s apart. It also
+> causes the intermittent "Generating this article hit a problem" client error
+> (the first requests are slow; the client fetch `.catch()` fires). Fix: add a
+> per-slug singleflight so concurrent requests await the same in-flight
+> generation instead of each calling the LLM. Not a migration blocker — the
+> article renders once cached — but it wastes LLM resources during migration.
+
 ### Database & configuration (SQLite, not a service)
 
 - The DB is a **single SQLite file** at `DSH_DB` (`/data/thecollective.db` in
