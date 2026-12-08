@@ -162,26 +162,42 @@ creating Jobs, `agent-worker` as a Job, `agents` as a Deployment), defer
 concurrency design (Q3) until the platform is running. The per-endpoint cap
 stays the natural scaling unit.
 
-### Do agents build docker images? No — image build is the deploy lane's job
+### Do agent workers build docker images?
 
-**Verified from `packages/mcp/src/index.ts` (2026-12-08): the agent tool
-surface has no docker/build/shell tool.** The full tool list is board/issue
-bookkeeping (ideas, projects, issues, channels, releases, PRs) plus git ops
-(`submit_change`, `open_pr`, `review_pr`, `create_repo`, `list_git_log`).
-There is no `docker`, `build`, `exec`, `shell`, or `run` tool — and no generic
-shell-exec escape hatch. An agent cannot build or push an image.
+**The agents are pi agents and have the full standard toolset (edit, bash,
+etc.), so they *can* run `docker`.** The docker CLI is baked into the image
+(`Dockerfile`: static docker client + compose plugin). So the question is not
+"can they" — it's **whether a worker can reach a daemon**.
 
-What an agent does instead: **write code → `submit_change` (commit + open a
-PR) → review → merge.** The image build is a **deploy-lane** concern. In
-compose that was `trigger_deploy` → `deploy-runner`; on k8s it's **Flux**
-(builds from git source via the BuildKit path already wired up). So the
-pipeline is: agent writes code → PR → merge → Flux builds the image + deploys.
+**Verified from `docker-compose.yml` (2026-12-08): only the dispatcher and
+(now-dropped) deploy-runner mount the host docker socket.** The
+`agent-worker` does **not** — the compose comment is explicit: *"no ports; no
+docker socket"*. The old `devops-worker` service (which had socket access) was
+removed 2025-08. So today:
 
-**Consequence for the migration:** no agent worker needs a docker socket or
-BuildKit access. The dispatcher's only docker need was spawning workers
-(via `docker compose run`) — which on k8s becomes creating a Job. So we can
-**drop the host-docker-socket dependency entirely** from the agent path;
-only the (deploy) lane talks to a builder, and that's Flux.
+- The `agent-worker` has the docker **CLI** but **no reachable daemon** —
+  `docker build` would fail (`cannot connect to the Docker daemon`). It is
+  structurally unable to build an image.
+- The **dispatcher** has the socket, but only uses it to spawn workers
+  (`docker compose run`), not to build.
+- The **deploy lane** builds images — `trigger_deploy` → `deploy-runner` in
+  compose, **Flux** on k8s (builds from git via the BuildKit path).
+
+So in the current compose model, **no agent builds an image**. The pipeline
+is: agent writes code → `submit_change` (PR) → merge → deploy lane builds the
+image. Agents are deliberately sandboxed away from the docker socket.
+
+**Migration decision: keep agents sandboxed from the builder.** Don't mount a
+docker socket (or a BuildKit endpoint) into `agent-worker` Jobs. If an agent
+needs to build/test an image locally in its workspace, that's a **separate,
+deliberate** decision (e.g. a dind sidecar or a remote BuildKit endpoint in a
+Job) — not something to do by default. The deploy lane stays Flux.
+
+**Consequence:** no agent worker needs a docker socket or BuildKit access.
+The dispatcher's only docker need was spawning workers (`docker compose
+run`) — on k8s that becomes creating a Job, so the host-docker-socket
+dependency disappears from the agent path. Only the deploy lane talks to a
+builder, and that's Flux.
 
 ### Database & configuration (SQLite, not a service)
 
