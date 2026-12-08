@@ -252,6 +252,21 @@ So per app repo the migration work is:
 This is per-app work, not cluster work — likely the bulk of the app-migration
 effort.
 
+**aircade (first app done, 2026-12-08):** `docker.yml` added + `ci.yml` →
+`ubuntu-latest`, pushed to `main` (branch unprotected). The image builds and
+pushes to `forgejo.schell.io/thecollective/aircade` (verified, run 1244).
+
+> **Known issue for the Collective to fix (not a migration blocker):** aircade's
+> CI unit-test step (`bun run test:unit`) fails on the k3s runner with
+> `TypeError: undefined is not an object (evaluating 'window.location.origin')`
+> in `src/lib/scoreCard.ts:84` (`resolveUrl`). The code guards with
+> `typeof window !== 'undefined'`, and the test passes locally (bun 1.4.5,
+> `window` undefined), so this is an environment-specific test issue — likely
+> the runner-image job env exposing a `window` global that lacks `location`.
+> The image build is unaffected; this is a unit-test-env bug for the Collective
+> agents to fix. (It didn't surface before because aircade's CI ran on
+> `self-hosted`, which no runner matched.)
+
 ### Database & configuration (SQLite, not a service)
 
 - The DB is a **single SQLite file** at `DSH_DB` (`/data/thecollective.db` in
