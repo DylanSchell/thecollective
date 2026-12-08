@@ -370,24 +370,66 @@ topology table above). That's the design work, not a storage problem.
 
 ## Next steps
 
-1. **Adapt the Collective's code to the k8s runtime.** The image builds but
-   isn't deploy-ready: the `Dockerfile` and entrypoint assume docker-compose
-   conventions (e.g. the API + a separate `agents` scheduler container, a
-   SQLite volume at `/data`, `host.docker.internal` to reach an LLM). On k8s
-   these become separate workloads / a PVC / a Service. The dispatcher → k8s
-   Job controller is the largest piece.
-2. **Move image builds to CI (per app repo).** Add
-   `.forgejo/workflows/docker.yml` to every collective-managed app (aircade,
-   booker, horse-tinder, news-researcher, aipedia, public-marketing-site) to
-   build on merge to `main` and push to `forgejo.schell.io/thecollective/<app>`.
-   Switch their `ci.yml` to `runs-on: ubuntu-latest`. Org secrets already cover
-   the registry creds.
-3. **`thecollective-gitops` repo** + Flux `GitRepository`/`Kustomization` for
-   app deploys (plan A2). The Collective's apps deploy via Flux from a **separate
-   gitops repo**, never the home-network `cluster/` tree.
-4. **Model ↔ persona mapping** redesign (plan A3): the LLM endpoint is the OMV
-   **llama-swap aggregator** (`https://llama-swap.schell.io`), plus a simpler
-   model↔persona mapping (Dylan rotates models).
+**Status of the plan (2026-12-08):** items 2 & 3 are **DONE** (all six apps
+built by CI + deployed by Flux via `thecollective-gitops`). Item 4
+(model↔persona) is **deferred** by decision. **Item 1 (the platform itself) is
+next** — this is the actual goal of the migration.
+
+### 1. Deploy the platform's `api` slice first (the current task)
+
+The platform image already builds + pushes
+(`forgejo.schell.io/thecollective/thecollective`). Next: get the `api`
+(UI + REST + SQLite) running on k8s as a vertical slice, deferring the hard
+parts (dispatcher/agent-worker). Concretely:
+
+1. Add a `thecollective` app to `thecollective-gitops` (mirror the aircade
+   pattern): `api` Deployment + a **PVC for the SQLite DB** (`/data`, via
+   `DSH_DB`), Service, Ingress, and a `forgejo-registry` ExternalSecret for the
+   imagePullSecret.
+2. env config on the Deployment:
+   - `LLM_BASE_URL=https://llama-swap.schell.io/v1`,
+     `LLM_MODEL=desktop/splash-qwen4-35b` (keeps studio free during migration)
+   - `GIT_HOST_KIND=forgejo`, `GIT_HOST_BASE_URL=https://forgejo.schell.io`,
+     `GIT_HOST_DEFAULT_OWNER=thecollective`, `GIT_HOST_TOKEN`
+   - `FORGEJO_TOKENS_FILE` — the per-identity token map becomes a Secret
+   - `WEB_DIST=/app/apps/web/dist`, `PORT=3000`
+3. Wire it through Flux (add `apps/thecollective` to the gitops root
+   kustomization), verify the API + UI come up and the DB seeds on first boot.
+4. **Then** the `agents` scheduler (a Deployment, simpler) — gets the platform
+   working the backlog once the API is up.
+
+### 2. Dispatcher → k8s Job controller (deferred, hardest)
+
+After the `api` + `agents` slice works. The dispatcher spawns `agent-worker`
+via `docker compose run` on a host docker socket; on k8s it becomes a
+controller that creates Jobs. See the "Agent runtime → k8s primitives" section
+above for the mapping and open design questions. `agent-worker` maps to a k8s
+Job (ephemeral, `emptyDir` workspace, no docker socket).
+
+### 3. Model ↔ persona mapping redesign (plan A3, deferred)
+
+LLM endpoint is the OMV aggregator; simpler model↔persona mapping (Dylan
+rotates models). Deferred until the platform is running.
+
+## Known issues (Collective tasks, not migration blockers)
+
+- **aircade CI unit test** fails on the k3s runner (`scoreCard.ts:84`
+  `window.location.origin`).
+- **aipedia cache-miss stampede** — article endpoint has no in-flight dedup;
+  concurrent requests for an uncached slug each fire an LLM generation.
+
+## How to reach the infra (for a fresh session)
+
+- k3s: `kubectl --kubeconfig ~/.kube/config-k3s` from macstudio.
+- Flux source for the apps: `thecollective-gitops` repo
+  (`ssh://dylan@git.schell.io:2222/thecollective/thecollective-gitops.git`), wired
+  into Flux via `cluster/apps/thecollective/` in the home-network repo.
+- Registry creds: `thecollective` **org** secrets
+  `REGISTRY_USERNAME`/`REGISTRY_PASSWORD` (inherited by all org repos).
+- LLM: `https://llama-swap.schell.io/v1`, model `desktop/splash-qwen4-35b`.
+- After changing the gitops repo, force Flux reconcile:
+  `kubectl annotate gitrepository -n thecollective-gitops thecollective-gitops fluxcd.io/reconcile-at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite`
+  then the same on the `thecollective-gitops` Kustomization.
 
 ## Context
 
