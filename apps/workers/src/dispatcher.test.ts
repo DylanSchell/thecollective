@@ -1,9 +1,6 @@
 import { describe, it, expect } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { DispatchPendingRow } from "@collective/contracts";
-import { selectEligible, pickRotated, endpointCapacity, identityToken } from "./dispatcher.js";
+import { selectEligible, pickRotated, endpointCapacity } from "./dispatcher.js";
 
 const row = (over: Partial<DispatchPendingRow>): DispatchPendingRow => ({
   identity: "devon@thecollective.com",
@@ -100,25 +97,5 @@ describe("endpointCapacity", () => {
   it("different endpoints always run in parallel (no global cap)", () => {
     const job = row({ endpoint: "http://mac-mini:8080/v1" });
     expect(endpointCapacity(job, ["http://llama-swap:8080/v1", "http://llama-swap:8080/v1"], 2)).toEqual({ ok: true, onEndpoint: 0 });
-  });
-});
-
-describe("identityToken (issue #110)", () => {
-  it("returns exactly the identity's own token (local-part key), never another identity's", () => {
-    const dir = mkdtempSync(join(tmpdir(), "disp-tokens-"));
-    try {
-      const file = join(dir, "tokens.json");
-      writeFileSync(file, JSON.stringify({ devon: "d", archi: "a", juniorbot: "j" }));
-      expect(identityToken("devon@thecollective.com", file)).toBe("d");
-      expect(identityToken("juniorbot@thecollective.com", file)).toBe("j");
-      expect(identityToken("ghost@thecollective.com", file)).toBe("");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("is empty when no tokens file is available", () => {
-    expect(identityToken("devon@thecollective.com", "")).toBe("");
-    expect(identityToken("devon@thecollective.com", "/nonexistent/tokens.json")).toBe("");
   });
 });

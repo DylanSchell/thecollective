@@ -1,28 +1,31 @@
-// Execution-role dispatcher: launches agent-worker containers for identities
-// with dispatchable work, one per ENDPOINT (Spec 05 per-endpoint serialization):
-// agents on DIFFERENT endpoints (devon on llama-swap, junior on mac-mini qwen)
-// run in parallel; agents on the SAME endpoint serialize. The API's connect
-// gate is the authoritative per-endpoint arbiter; this launch gate mirrors it
-// so we never spawn a worker that will 409 immediately — and the docker-ps
-// check covers the launch-to-connect window (a container that is up but whose
-// session has not connected yet).
+// Execution-role dispatcher: launches agent-worker k8s Jobs for identities with
+// dispatchable work, one per ENDPOINT (Spec 05 per-endpoint serialization):
+// agents on DIFFERENT endpoints run in parallel; agents on the SAME endpoint
+// serialize. The API's connect gate is the authoritative per-endpoint arbiter;
+// this launch gate mirrors it so we never spawn a Job that will 409 immediately,
+// and the running-Job count covers the launch-to-connect window.
 //
-// Deploys are NOT dispatched work: the deploy lane is owned end-to-end by the
-// deterministic deploy-runner (platform self-deploy, releases, and
-// every-merge-ships site deploys). The devops role/worker were removed — this
-// dispatcher only launches agent-worker (developer/junior/support/architect).
+// Deploys are NOT dispatched work: the deploy lane is owned end-to-end by Flux
+// (the old deploy-runner was dropped). This dispatcher only launches
+// agent-worker Jobs (developer/junior/support/architect/review).
 //
-// Polls GET /api/dispatch/pending; needs host docker (socket mount) + the deploy
-// checkout (compose project + .env). See spec 06 / docs/specs/01 + docs/specs/05.
-import { execFile, spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+// Polls GET /api/dispatch/pending. On k8s it is a controller (a Deployment) that
+// creates Jobs in the cluster instead of `docker compose run` — no docker
+// socket. Each agent-worker Job is ephemeral (emptyDir workspace, no docker
+// socket), references its OWN identity's Forgejo token via a per-identity Secret
+// (secretKeyRef), and is deleted by the stall/operator-kill watchdog.
+// See docs/K8S_MIGRATION.md (dispatcher -> k8s Job controller).
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
+import { KubeConfig, BatchV1Api } from "@kubernetes/client-node";
 import type { DispatchPendingResponse, DispatchPendingRow } from "@collective/contracts";
 
-const API = process.env.DSH_API ?? "http://api:3000";
+const API = process.env.DSH_API ?? "http://thecollective:3000";
 const TICK = Number(process.env.DISPATCH_TICK_MS ?? 30 * 1000);
-const COMPOSE = process.env.COLLECTIVE_DEPLOY_DIR ?? "/deploy/thecollective";
+const NAMESPACE = process.env.DISPATCH_NAMESPACE ?? "thecollective";
+const WORKER_IMAGE = process.env.AGENT_WORKER_IMAGE ?? "forgejo.schell.io/thecollective/thecollective:main";
+const WORKER_LABEL = "app.kubernetes.io/component";
+const WORKER_LABEL_VALUE = "agent-worker";
 const REPO_MAP: Record<string, string> = Object.fromEntries(
   (process.env.DISPATCH_REPO_MAP ?? "")
     .split(",")
@@ -31,6 +34,17 @@ const REPO_MAP: Record<string, string> = Object.fromEntries(
 );
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+// ---------- k8s client (in-cluster) ----------
+let batch: BatchV1Api | null = null;
+function jobs(): BatchV1Api {
+  if (!batch) {
+    const kc = new KubeConfig();
+    kc.loadFromCluster();
+    batch = kc.makeApiClient(BatchV1Api);
+  }
+  return batch;
+}
 
 /** Raw JSON of GET /api/dispatch/pending (array = older API shape fallback). */
 type PendingPayload = DispatchPendingResponse | DispatchPendingRow[];
@@ -41,87 +55,150 @@ async function pending(): Promise<PendingPayload> {
   return (await res.json()) as PendingPayload;
 }
 
-function docker(args: string[]): Promise<string> {
-  return new Promise((resolve) => {
-    execFile("docker", args, { encoding: "utf8" }, (err, stdout) => resolve(err ? "" : stdout.trim()));
+/** Deterministic, unique Job name for a dispatched item. */
+function jobNameFor(identity: string, issueId: number | null, reviewPr: number | null, reworkPr: number | null): string {
+  const user = identity.split("@")[0];
+  const suffix = issueId ?? reviewPr ?? reworkPr ?? "x";
+  return `agent-worker-${user}-${suffix}-${Date.now()}`.slice(0, 63).toLowerCase();
+}
+
+/** Identity local-part -> per-identity Secret name (created by ESO from Vault). */
+export function tokenSecretName(identity: string): string {
+  return "forgejo-token-" + identity.split("@")[0];
+}
+
+/** Running (not finished) agent-worker Jobs. */
+async function runningWorkerJobs(): Promise<any[]> {
+  const res = await jobs().listNamespacedJob({
+    namespace: NAMESPACE,
+    labelSelector: `${WORKER_LABEL}=${WORKER_LABEL_VALUE}`,
   });
+  return (res.items ?? []).filter((j) => !j.status?.completionTime);
 }
 
-function workerRunning(): Promise<boolean> {
-  return docker(["ps", "-q", "--filter", "name=agent-worker-run"]).then(
-    (out) => out.split("\n").filter(Boolean).length > 0,
-  );
+/** Endpoints of the running worker Jobs, read from the endpoint label. */
+async function runningEndpoints(): Promise<string[]> {
+  const jobsList = await runningWorkerJobs();
+  return jobsList
+    .map((j) => j.metadata?.labels?.["collective/endpoint"])
+    .filter((e): e is string => e != null);
 }
 
-/** Names of the running worker containers (agent workers only). */
-function runningWorkers(): Promise<string[]> {
-  return docker(["ps", "--format", "{{.Names}}", "--filter", "name=agent-worker-run"]).then(
-    (out) => out.split("\n").filter(Boolean),
-  );
-}
-
-/** Env value of a running worker container (endpoint stamp) or null. */
-async function envOf(name: string, key: string): Promise<string | null> {
-  const out = await docker(["inspect", name, "--format", "{{range .Config.Env}}{{println .}}{{end}}"]);
-  const line = out.split("\n").find((l) => l.startsWith(key + "="));
-  return line ? line.slice(key.length + 1) : null;
-}
-
-/**
- * Endpoints of the running worker containers, read from the DSH_DISPATCH_ENDPOINT
- * env the dispatcher stamps at launch. Unknown/missing (e.g. a container launched
- * before this fix) is skipped: its session HAS connected by now, so the API's
- * per-worker endpointBusy flag already accounts for it.
- */
-function endpointsOfRunning(names: string[]): Promise<string[]> {
-  return Promise.all(names.map((n) => envOf(n, "DSH_DISPATCH_ENDPOINT"))).then(
-    (eps) => eps.filter((e): e is string => e != null),
-  );
-}
-
-/** Kill a worker container (the 30-min no-tokens watchdog). */
-function killWorker(name: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    execFile("docker", ["kill", name], { encoding: "utf8" }, (err) => resolve(err ? false : true));
-  });
-}
-
-/**
- * Resolve the token for ONE dispatched identity from the dispatcher's mounted
- * tokens file (FORGEJO_TOKENS_FILE — the dispatcher is trusted infra with no
- * LLM, so it holds the file; workers never do). Returns exactly the identity's
- * OWN token, or "" when absent/unreadable. The dispatcher injects ONLY this
- * single token into the worker as FG_TOKEN — a worker can never read another
- * identity's token (issue #110).
- */
-export function identityToken(identity: string, tokensFile: string | undefined = process.env.FORGEJO_TOKENS_FILE): string {
-  if (!tokensFile) return "";
+/** Delete an agent-worker Job (the stall/operator-kill watchdog). */
+async function deleteWorkerJob(name: string): Promise<boolean> {
   try {
-    const tokens = JSON.parse(readFileSync(tokensFile, "utf8")) as Record<string, string>;
-    return tokens[identity.split("@")[0]] || "";
+    await jobs().deleteNamespacedJob({ name, namespace: NAMESPACE });
+    return true;
   } catch {
-    return "";
+    return false;
   }
 }
 
 /**
- * Pure dispatch decision (no docker / no network): split dispatchable rows into
+ * Build the agent-worker Job spec. Carries the full agent-worker env (the
+ * compose agent-worker service block) plus the per-run overrides, and injects
+ * FG_TOKEN from the identity's own Secret (never a map, never another identity).
+ */
+export function workerJobSpec(job: {
+  identity: string; repo: string | null; issueId: number | null; reviewPr: number | null;
+  reworkPr: number | null; reworkPrBranch: string | null; endpoint: string | null;
+}): any {
+  const name = jobNameFor(job.identity, job.issueId, job.reviewPr, job.reworkPr);
+  const env: any[] = [
+    { name: "DSH_API", value: API },
+    { name: "WORKSPACE_DIR", value: "/workspace" },
+    { name: "PI_PROJECT_DIR", value: "/workspace" },
+    { name: "CONTEXT_MODE_PROJECT_DIR", value: "/workspace" },
+    { name: "PI_APPROVE", value: "1" },
+    { name: "LLAMA_SWAP_URL", value: process.env.LLAMA_SWAP_URL ?? "https://llama-swap.schell.io" },
+    { name: "LLM_MODEL", value: process.env.LLM_MODEL ?? "desktop/splash-qwen4-35b" },
+    { name: "PI_PROVIDER", value: "llama-swap" },
+    { name: "PI_MODEL", value: process.env.PI_MODEL ?? process.env.LLM_MODEL ?? "desktop/splash-qwen4-35b" },
+    { name: "PI_STACK_CONFIG", value: "1" },
+    { name: "GIT_HOST_KIND", value: "forgejo" },
+    { name: "GIT_HOST_BASE_URL", value: process.env.GIT_HOST_BASE_URL ?? "https://forgejo.schell.io" },
+    { name: "GIT_HOST_DEFAULT_OWNER", value: "thecollective" },
+    { name: "COLLECTIVE_TRACES_DIR", value: "/collective-traces" },
+  ];
+  // Per-run scoped work (deterministic: the API claimed THE item).
+  if (job.repo) env.push({ name: "WORKSPACE_REPO", value: job.repo });
+  if (job.issueId) env.push({ name: "ISSUE_ID", value: String(job.issueId) });
+  if (job.reviewPr) env.push({ name: "REVIEW_PR", value: String(job.reviewPr) });
+  if (job.reworkPr) env.push({ name: "REWORK_PR", value: String(job.reworkPr) });
+  if (job.reworkPrBranch) env.push({ name: "REWORK_PR_BRANCH", value: job.reworkPrBranch });
+  if (job.endpoint) env.push({ name: "DSH_DISPATCH_ENDPOINT", value: job.endpoint });
+  env.push({ name: "DSH_DISPATCH_IDENTITY", value: job.identity });
+  // Per-identity git secret (issue #110): inject ONLY this identity's token via
+  // its own Secret. A worker can never read another identity's token.
+  env.push({
+    name: "FG_TOKEN",
+    valueFrom: {
+      secretKeyRef: { name: tokenSecretName(job.identity), key: "token" },
+    },
+  });
+
+  const labels: Record<string, string> = {
+    [WORKER_LABEL]: WORKER_LABEL_VALUE,
+    "app.kubernetes.io/part-of": "thecollective",
+    "collective/identity": job.identity,
+  };
+  if (job.endpoint) labels["collective/endpoint"] = job.endpoint;
+
+  return {
+    apiVersion: "batch/v1",
+    kind: "Job",
+    metadata: { name, namespace: NAMESPACE, labels },
+    spec: {
+      backoffLimit: 0,
+      ttlSecondsAfterFinished: 300,
+      template: {
+        metadata: { labels },
+        spec: {
+          restartPolicy: "Never",
+          containers: [{
+            name: "agent-worker",
+            image: WORKER_IMAGE,
+            command: ["sh", "-c", "/app/apps/workers/agent-entrypoint.sh " + job.identity],
+            env,
+            volumeMounts: [
+              { name: "workspace", mountPath: "/workspace" },
+              { name: "traces", mountPath: "/collective-traces" },
+            ],
+          }],
+          volumes: [
+            { name: "workspace", emptyDir: {} },
+            { name: "traces", emptyDir: {} },
+          ],
+        },
+      },
+    },
+  };
+}
+
+/** Create the agent-worker Job (replaces `docker compose run`). */
+async function createWorkerJob(job: {
+  identity: string; repo: string | null; issueId: number | null; reviewPr: number | null;
+  reworkPr: number | null; reworkPrBranch: string | null; endpoint: string | null;
+}): Promise<string> {
+  const spec = workerJobSpec(job);
+  await jobs().createNamespacedJob({ namespace: NAMESPACE, body: spec });
+  console.log("[dispatcher] launched Job " + spec.metadata.name + " for " + job.identity + (job.repo ? " (repo " + job.repo + ")" : "") + (job.issueId ? " (issue " + job.issueId + ")" : "") + (job.reviewPr ? " (review PR #" + job.reviewPr + ")" : "") + (job.reworkPr ? " (rework PR #" + job.reworkPr + ")" : ""));
+  return spec.metadata.name;
+}
+
+/**
+ * Pure dispatch decision (no k8s / no network): split dispatchable rows into
  * the review worker (architect with a PR-backed review item) and execution
  * workers. While a PR-backed review item sits in the review lane the dispatcher
  * prefers the review worker so the pipeline (dispatch -> review -> merge)
- * completes instead of being starved by back-to-back execution runs. When the
- * review worker is NOT available (archi busy/at endpoint cap) execution is
- * allowed again — per-endpoint parallelism (Spec 05) means a junior run on the
- * mac-mini endpoint never delays archi's review on llama-swap.
+ * completes instead of being starved by back-to-back execution runs.
  */
 export function selectEligible(
   rows: DispatchPendingRow[],
   reviewBacklog: number,
 ): { reviewWorkers: DispatchPendingRow[]; execWorkers: DispatchPendingRow[]; eligible: DispatchPendingRow[] } {
-  // Skip identities whose resolved endpoint is busy (another live session at
-  // the per-endpoint cap) — launching them would 409 immediately. Freshly
-  // killed identities (issue #485) are also skipped so the operator's kill is
-  // not immediately undone by a respawn mid-task.
+  // Skip identities whose resolved endpoint is busy or who are already running
+  // / freshly killed — launching them would 409 immediately.
   const workers = rows.filter((r) => r.work > 0 && !r.endpointBusy && !r.identityBusy && !r.killed);
   const reviewWorkers = workers.filter((r) => r.role === "architect" && r.issueId != null && r.reviewPr != null);
   const execWorkers = workers.filter((r) => !(r.role === "architect" && r.issueId != null));
@@ -133,9 +210,7 @@ export function selectEligible(
 
 /**
  * Round-robin across identities with work: a single identity with a long queue
- * (e.g. devon: 9 items) must not starve everyone else. Prefer an identity other
- * than the one we just launched; falling back to the same one is fine — it
- * means everyone else had no work (or busy endpoints) this cycle.
+ * must not starve everyone else.
  */
 export function pickRotated(eligible: DispatchPendingRow[], lastIdentity: string): DispatchPendingRow {
   const others = eligible.filter((r) => r.identity !== lastIdentity);
@@ -143,9 +218,7 @@ export function pickRotated(eligible: DispatchPendingRow[], lastIdentity: string
 }
 
 /** Per-endpoint launch gate (Spec 05): a worker may launch only while fewer than
- *  maxPerEndpoint RUNNING containers are on its endpoint (the launch-to-connect
- *  window the API cannot see yet). There is no global cap — capacity is per
- *  endpoint; different endpoints always run in parallel. */
+ *  maxPerEndpoint RUNNING Jobs are on its endpoint. */
 export function endpointCapacity(
   job: DispatchPendingRow,
   runningEndpoints: string[],
@@ -155,52 +228,15 @@ export function endpointCapacity(
   return { ok: onEndpoint < maxPerEndpoint, onEndpoint };
 }
 
-console.log("[dispatcher] running | api=" + API + " tick=" + TICK + "ms");
+console.log("[dispatcher] k8s controller | api=" + API + " tick=" + TICK + "ms ns=" + NAMESPACE);
 
-// The main loop runs only when executed directly (bun src/dispatcher.ts), never
-// when the pure decision helpers above are imported by tests. argv[1] may be
-// relative (bun runs the script with the app dir as cwd), so resolve it.
+// The main loop runs only when executed directly (bun src/dispatcher.ts).
 const isMain = !!process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isMain) {
 let lastIdentity = "";
 const RETRY_AFTER_FAILURE_MS = Number(process.env.DISPATCH_RETRY_MS ?? 15 * 1000);
 const WORKER_MIN_RUN_MS = Number(process.env.DISPATCH_MIN_RUN_MS ?? 60 * 1000);
-
-function launch(identity: string, repo: string, issueId: number | null, reviewPr: number | null, reworkPr: number | null, endpoint: string | null, reworkPrBranch: string | null): void {
-  const args = ["compose", "-f", COMPOSE + "/docker-compose.yml", "--profile", "workers", "run", "--rm"];
-  if (repo) args.push("-e", "WORKSPACE_REPO=" + repo);
-  // Scoped work (deterministic): the API claimed THE item; the worker implements
-  // exactly that issue instead of picking its own (no LLM judgment in the pick).
-  if (issueId) args.push("-e", "ISSUE_ID=" + issueId);
-  // Review task: the worker checks out the PR head (entrypoint) and the bridge
-  // runs the review contract — the only outcome is a formal review comment.
-  if (reviewPr) args.push("-e", "REVIEW_PR=" + reviewPr);
-  // Rework task: the worker checks out the PR's EXISTING feature branch so it
-  // pushes fixes there (never a fresh branch / new PR).
-  if (reworkPr) args.push("-e", "REWORK_PR=" + reworkPr);
-  // The PR's real head branch (resolved by the API from the git host): the
-  // rework prompt uses it verbatim — removes the pull-ref ambiguity that let a
-  // rework worker push to refs/pull/<n>/head and auto-create phantom PRs.
-  if (reworkPrBranch) args.push("-e", "REWORK_PR_BRANCH=" + reworkPrBranch);
-  // Endpoint stamp: lets the per-endpoint launch gate read a running worker's
-  // endpoint via docker inspect (startup window before its session connects).
-  if (endpoint) args.push("-e", "DSH_DISPATCH_ENDPOINT=" + endpoint);
-  // Per-identity git secret (issue #110): inject ONLY this identity's token as
-  // FG_TOKEN. The all-identities tokens file is not mounted into the worker, so
-  // the worker's sole credential is its own identity's token — impersonation is
-  // structurally impossible.
-  const token = identityToken(identity);
-  if (token) args.push("-e", "FG_TOKEN=" + token);
-  // Identity stamp: lets the 30-min no-tokens watchdog (stalled flag in the
-  // pending payload) find + kill the exact container for a stalled worker.
-  args.push("-e", "DSH_DISPATCH_IDENTITY=" + identity);
-  args.push("agent-worker", "/app/apps/workers/agent-entrypoint.sh", identity);
-  console.log("[dispatcher] launching " + identity + " via agent-worker" + (repo ? " (repo " + repo + ")" : "") + (issueId ? " (issue " + issueId + ")" : "") + (reviewPr ? " (review PR #" + reviewPr + ")" : "") + (reworkPr ? " (rework PR #" + reworkPr + ")" : "") + (endpoint ? " (endpoint " + endpoint + ")" : ""));
-  const child = spawn("docker", args, { cwd: COMPOSE, stdio: ["ignore", "inherit", "inherit"], detached: true });
-  child.on("error", (e) => console.error("[dispatcher] spawn error: " + e.message));
-  child.unref();
-}
 
 /** Deterministic claim (no LLM): atomically mark the picked item in_progress. */
 async function claim(identity: string, issueId: number | null): Promise<boolean> {
@@ -224,21 +260,20 @@ while (true) {
     const res = await pending();
     const rows: DispatchPendingRow[] = Array.isArray(res) ? res : res.pending;
     const reviewBacklog: number = Array.isArray(res) ? 0 : res.reviewBacklog ?? 0;
-    // 30-min no-tokens watchdog: identities flagged `stalled` have a LIVE session
-    // whose session-file mtime (real token flow) went quiet beyond the stall
-    // window — the worker's model stream is stuck. Kill the matching container:
-    // its session then dies, the claim recovers, and the rotation relaunches.
-    // Liveness is NOT the signal (heartbeats stay fresh while the LLM is stuck).
+    // 30-min no-tokens watchdog + operator kill: delete the Job for the stalled
+    // or killed identity. Its session then dies, the claim recovers, and the
+    // rotation relaunches. Liveness is NOT the signal (heartbeats stay fresh
+    // while the LLM is stuck).
+    const runningJobs = await runningWorkerJobs();
     for (const r of rows) {
       if (!r.stalled && !r.killed) continue;
-      const names = await runningWorkers();
-      for (const n of names) {
-        if ((await envOf(n, "DSH_DISPATCH_IDENTITY")) === r.identity) {
-          const ok = await killWorker(n);
+      for (const j of runningJobs) {
+        if (j.metadata?.labels?.["collective/identity"] === r.identity) {
+          const ok = await deleteWorkerJob(j.metadata.name as string);
           if (r.killed) {
-            console.log("[kill] " + (ok ? "terminated" : "FAILED to terminate") + " worker container " + n + " (" + r.identity + ") — operator kill; held off for the kill cooldown");
+            console.log("[kill] " + (ok ? "deleted" : "FAILED to delete") + " Job " + j.metadata.name + " (" + r.identity + ") — operator kill; held off for the kill cooldown");
           } else {
-            console.log("[watchdog] " + (ok ? "killed" : "FAILED to kill") + " stalled worker " + n + " (" + r.identity + ") — no tokens for the stall window; the rotation will relaunch");
+            console.log("[watchdog] " + (ok ? "deleted" : "FAILED to delete") + " stalled Job " + j.metadata.name + " (" + r.identity + ") — no tokens for the stall window; the rotation will relaunch");
           }
         }
       }
@@ -254,31 +289,35 @@ while (true) {
     if (eligible.length > 0) {
       const job = pickRotated(eligible, lastIdentity);
       lastIdentity = job.identity;
-      const running = await runningWorkers();
-      const runningEndpoints = await endpointsOfRunning(running);
+      const runEndpoints = await runningEndpoints();
       const maxPerEndpoint = Array.isArray(res) ? 1 : res.maxPerEndpoint ?? 1;
-      const gate = endpointCapacity(job, runningEndpoints, maxPerEndpoint);
+      const gate = endpointCapacity(job, runEndpoints, maxPerEndpoint);
       if (!gate.ok) {
         console.log("[dispatcher] not launching " + job.identity + " (" + (job.endpoint ?? "?") + "): " +
           gate.onEndpoint + " worker(s) already on this endpoint (cap " + maxPerEndpoint + ") — waiting");
         waitMs = RETRY_AFTER_FAILURE_MS;
       } else {
-        // Claim the picked item BEFORE launching, so the board shows it in_progress
-        // (deterministic, no LLM) and the worker is scoped to exactly that issue.
+        // Claim the picked item BEFORE launching, so the board shows it in_progress.
         if (await claim(job.identity, job.issueId)) {
-          launch(job.identity, job.repo ?? REPO_MAP[job.identity] ?? "", job.issueId, job.reviewPr, job.reworkPr, job.endpoint, job.reworkPrBranch);
-          // Fire-and-forget launch. A worker that fails fast (endpoint busy 409,
-          // auth error) exits within seconds; check shortly after and if nothing
-          // is running, treat it as a failed attempt and retry the next identity
-          // soon instead of sleeping a full tick. Long-running workers are left
-          // alone — the next poll picks up after they finish.
+          await createWorkerJob({
+            identity: job.identity,
+            repo: job.repo ?? REPO_MAP[job.identity] ?? null,
+            issueId: job.issueId,
+            reviewPr: job.reviewPr,
+            reworkPr: job.reworkPr,
+            reworkPrBranch: job.reworkPrBranch,
+            endpoint: job.endpoint,
+          });
+          // Fire-and-forget. A Job that fails fast (endpoint busy 409, auth
+          // error) exits within seconds; check shortly after and if nothing is
+          // running, treat it as a failed attempt and retry the next identity.
           await sleep(WORKER_MIN_RUN_MS);
-          const running2 = await workerRunning();
+          const running2 = (await runningWorkerJobs()).length;
           if (!running2) {
-            console.log("[dispatcher] " + job.identity + " worker not running after " + Math.round(WORKER_MIN_RUN_MS / 1000) + "s — likely failed; retrying next identity in " + Math.round(RETRY_AFTER_FAILURE_MS / 1000) + "s");
+            console.log("[dispatcher] no worker Job running after " + Math.round(WORKER_MIN_RUN_MS / 1000) + "s — likely failed; retrying next identity in " + Math.round(RETRY_AFTER_FAILURE_MS / 1000) + "s");
             waitMs = RETRY_AFTER_FAILURE_MS;
           } else {
-            console.log("[dispatcher] " + job.identity + " worker is running — normal cycle, next poll in " + Math.round(TICK / 1000) + "s");
+            console.log("[dispatcher] worker Job running — normal cycle, next poll in " + Math.round(TICK / 1000) + "s");
           }
         } else {
           waitMs = RETRY_AFTER_FAILURE_MS;

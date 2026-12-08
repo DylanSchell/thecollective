@@ -1,33 +1,78 @@
 // Security regression tests for issue #110:
 // "Workers can read EVERY identity's Forgejo token" (impersonation).
 //
-// The fix: the all-identities tokens file (forgejo-agent-tokens.json) is NEVER
-// mounted into a worker container. Instead the dispatcher (trusted infra, no
-// LLM) resolves the dispatched identity's OWN token and injects it as a single
-// FG_TOKEN env var, scoped per dispatched identity. A worker therefore holds
-// exactly one credential — its own — and structurally cannot impersonate
-// another identity on git.
+// The k8s model: each agent-worker Job references ONLY its own identity's
+// per-identity Secret (forgejo-token-<localpart>) via FG_TOKEN secretKeyRef.
+// No identity->token map is mounted or read by app code; a worker holds exactly
+// one credential — its own — and structurally cannot impersonate another
+// identity on git.
 import { describe, it, expect } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { identityToken } from "./src/dispatcher.js";
+import { readFileSync } from "node:fs";
+import { workerJobSpec, tokenSecretName } from "./src/dispatcher.js";
 
 const ROOT = join(__dirname, "..", "..");
 const COMPOSE = join(ROOT, "docker-compose.yml");
 const ENTRYPOINT = join(ROOT, "apps", "workers", "agent-entrypoint.sh");
 
-const ALL_IDENTITY_TOKENS = {
-  devon: "devon-token",
-  archi: "archi-token",
-  managerbot: "managerbot-token",
-  supportbot: "supportbot-token",
-  devopsbot: "devopsbot-token",
-  juniorbot: "juniorbot-token",
-  vitruvius: "vitruvius-token",
-  rex: "rex-token",
-  pebble: "pebble-token",
-};
+describe("issue #110 — workers hold exactly one token, their own (impersonation is structurally impossible)", () => {
+  it("tokenSecretName maps an identity email to its own per-identity Secret", () => {
+    expect(tokenSecretName("rex@thecollective.com")).toBe("forgejo-token-rex");
+    expect(tokenSecretName("devon@thecollective.com")).toBe("forgejo-token-devon");
+  });
+
+  it("workerJobSpec injects FG_TOKEN ONLY via the identity's own Secret (secretKeyRef), never a map or a plain value", () => {
+    const spec = workerJobSpec({
+      identity: "rex@thecollective.com", repo: "thecollective/aircade", issueId: 42,
+      reviewPr: null, reworkPr: null, reworkPrBranch: null, endpoint: "https://llama-swap.schell.io/v1",
+    });
+    const env = spec.spec.template.spec.containers[0].env;
+    const fg = env.find((e: any) => e.name === "FG_TOKEN");
+    expect(fg).toBeDefined();
+    // Must be a Secret reference to the identity's OWN secret — never a literal value.
+    expect(fg.valueFrom?.secretKeyRef?.name).toBe("forgejo-token-rex");
+    expect(fg.valueFrom?.secretKeyRef?.key).toBe("token");
+    expect(fg.value).toBeUndefined();
+    // No other identity's secret is referenced anywhere in the Job env.
+    const refs = env.filter((e: any) => e.valueFrom?.secretKeyRef).map((e: any) => e.valueFrom.secretKeyRef.name);
+    expect(refs).toEqual(["forgejo-token-rex"]);
+  });
+
+  it("workerJobSpec does not mount any tokens map / shared tokens volume", () => {
+    const spec = workerJobSpec({
+      identity: "devon@thecollective.com", repo: null, issueId: null,
+      reviewPr: null, reworkPr: null, reworkPrBranch: null, endpoint: null,
+    });
+    const json = JSON.stringify(spec);
+    expect(json).not.toContain("forgejo-tokens.json");
+    expect(json).not.toContain("FORGEJO_TOKENS_FILE");
+    expect(json).not.toContain("/run/secrets");
+    expect(json).not.toContain("tokens.json");
+  });
+
+  it("compose: agent-worker does NOT mount or reference the all-identities tokens file", () => {
+    const yaml = readFileSync(COMPOSE, "utf8");
+    const block = serviceBlock(yaml, "agent-worker");
+    expect(block).not.toContain("/run/secrets/forgejo-tokens.json");
+    expect(block).not.toContain("FORGEJO_TOKENS_FILE");
+    expect(block).not.toContain("FORGEJO_TOKENS_HOST_FILE");
+  });
+
+  it("compose: the devops-worker service was removed (deploy lane owned by the deterministic deploy-runner)", () => {
+    const yaml = readFileSync(COMPOSE, "utf8");
+    expect(yaml).not.toMatch(/^  devops-worker:/m);
+  });
+
+  it("entrypoint provisions git credentials from FG_TOKEN only — no tokens-file fallback exists", () => {
+    const sh = readFileSync(ENTRYPOINT, "utf8");
+    expect(sh).toContain("FG_TOKEN");
+    // The worker must never read the all-identities file: no reference to it,
+    // and no node -e that parses a token map.
+    expect(sh).not.toContain("FORGEJO_TOKENS_FILE");
+    expect(sh).not.toContain("forgejo-tokens.json");
+    expect(sh).not.toContain("readFileSync(process.env.FORGEJO_TOKENS_FILE");
+  });
+});
 
 /** Extract one top-level compose service block (2-space-indent `name:` -> next). */
 function serviceBlock(yaml: string, name: string): string {
@@ -41,56 +86,3 @@ function serviceBlock(yaml: string, name: string): string {
   }
   return out.join("\n");
 }
-
-describe("issue #110 — workers hold exactly one token, their own (impersonation is structurally impossible)", () => {
-  it("identityToken returns exactly the identity's own token (single value), never another identity's", () => {
-    const dir = mkdtempSync(join(tmpdir(), "tokens-"));
-    try {
-      const file = join(dir, "tokens.json");
-      writeFileSync(file, JSON.stringify(ALL_IDENTITY_TOKENS));
-      // rex gets exactly rex's token — nothing else.
-      expect(identityToken("rex@thecollective.com", file)).toBe("rex-token");
-      expect(identityToken("devon@thecollective.com", file)).toBe("devon-token");
-      // an unknown identity yields nothing (no token to inject).
-      expect(identityToken("ghost@thecollective.com", file)).toBe("");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("identityToken is empty when no tokens file is available (workers never have one)", () => {
-    expect(identityToken("devon@thecollective.com", "")).toBe("");
-    expect(identityToken("devon@thecollective.com", null as any)).toBe("");
-    expect(identityToken("devon@thecollective.com", "/nonexistent/tokens.json")).toBe("");
-  });
-
-  it("compose: agent-worker does NOT mount or reference the all-identities tokens file", () => {
-    const yaml = require("node:fs").readFileSync(COMPOSE, "utf8");
-    const block = serviceBlock(yaml, "agent-worker");
-    expect(block).not.toContain("/run/secrets/forgejo-tokens.json");
-    expect(block).not.toContain("FORGEJO_TOKENS_FILE");
-    expect(block).not.toContain("FORGEJO_TOKENS_HOST_FILE");
-  });
-
-  it("compose: the devops-worker service was removed (deploy lane owned by the deterministic deploy-runner)", () => {
-    const yaml = require("node:fs").readFileSync(COMPOSE, "utf8");
-    expect(yaml).not.toMatch(/^  devops-worker:/m);
-  });
-
-  it("compose: the dispatcher (trusted infra) mounts the tokens file to inject per-identity tokens", () => {
-    const yaml = require("node:fs").readFileSync(COMPOSE, "utf8");
-    const block = serviceBlock(yaml, "dispatcher");
-    expect(block).toContain("FORGEJO_TOKENS_FILE: /run/secrets/forgejo-tokens.json");
-    expect(block).toContain(":/run/secrets/forgejo-tokens.json:ro");
-  });
-
-  it("entrypoint provisions git credentials from FG_TOKEN only — no tokens-file fallback exists", () => {
-    const sh = require("node:fs").readFileSync(ENTRYPOINT, "utf8");
-    expect(sh).toContain('FG_TOKEN');
-    // The worker must never read the all-identities file: no reference to it,
-    // and no node -e that parses a token map.
-    expect(sh).not.toContain("FORGEJO_TOKENS_FILE");
-    expect(sh).not.toContain("forgejo-tokens.json");
-    expect(sh).not.toContain("readFileSync(process.env.FORGEJO_TOKENS_FILE");
-  });
-});

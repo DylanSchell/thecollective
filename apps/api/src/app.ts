@@ -14,7 +14,7 @@ import { subscribeBoard, emitBoard } from "@collective/issues";
 import * as releases from "@collective/releases";
 import * as search from "@collective/search";
 import { gitHostFromEnv } from "@collective/gitproviders";
-import { gitOpsFromEnv, gitOpsFromTokensFile, seedEmptyRepo, type GitWorkspace } from "@collective/gitops";
+import { gitOpsFromEnv, seedEmptyRepo, type GitWorkspace } from "@collective/gitops";
 import { roleSystemPrompt } from "@collective/agentkit";
 import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, setSessionActivity, endSessionsForIdentity, setSessionTrace, getSessionTrace, type ActivityActor } from "@collective/core";
 import { AGENT_USERS } from "./agent-users.js";
@@ -65,7 +65,7 @@ export interface CollectiveApp { app: Hono; websocket: ReturnType<typeof createB
  */
 export const BUILD_MARKER = "self-deploy-v3";
 export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: string | null; sessionTtlMs?: number; maxActivePerEndpoint?: number; maxAgentIdleMs?: number; workerStallMs?: number } = {}): CollectiveApp {
-  const gitWorkspace = opts.git !== undefined ? opts.git : (gitOpsFromEnv() ?? gitOpsFromTokensFile(process.env.FORGEJO_TOKENS_FILE));
+  const gitWorkspace = opts.git !== undefined ? opts.git : gitOpsFromEnv();
   const webDist = opts.webDist !== undefined ? opts.webDist : (process.env.WEB_DIST || null);
   const sessionTtlMs = opts.sessionTtlMs !== undefined ? opts.sessionTtlMs : Number(process.env.SESSION_TTL_MS || 24 * 3600 * 1000);
   // Concurrency model (Spec 05): ONE agent = ONE individual = one active
@@ -1161,8 +1161,11 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   });
 
   // Per-identity Forgejo tokens (agents act as themselves, not as the operator):
-  // mounted at FORGEJO_TOKENS_FILE (compose), keyed by email local-part.
-  const forgejoTokensFile = process.env.FORGEJO_TOKENS_FILE;
+  // individual per-identity k8s Secrets are mounted as a directory
+  // (FORGEJO_TOKENS_DIR, e.g. /etc/forgejo/tokens) — one file per identity
+  // local-part. No identity->token map is read by app code; each identity's
+  // token is its own secret file.
+  const forgejoTokensDir = process.env.FORGEJO_TOKENS_DIR;
   // Deterministic per-session default repo ("owner/name") so PR tools never make
   // the model guess: the actor's claimed in_progress issue wins (execution
   // workers), else the first review-lane item for their role (coordination — the
@@ -1186,11 +1189,10 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     return undefined;
   }
   function actorGit(s: Session): GitWorkspace | null {
-    if (!forgejoTokensFile || !s.email) return gitWorkspace;
+    if (!forgejoTokensDir || !s.email) return gitWorkspace;
     try {
       const user = s.email.split("@")[0];
-      const tokens = JSON.parse(readFileSync(forgejoTokensFile, "utf8")) as Record<string, string>;
-      const token = tokens[user];
+      const token = readFileSync(join(forgejoTokensDir, user), "utf8").trim();
       if (!token) return gitWorkspace;
       return gitOpsFromEnv(process.env, { token, defaultRepo: sessionDefaultRepo(s) });
     } catch {

@@ -2,7 +2,7 @@ import { describe, it, expect } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GitWorkspace, gitOpsFromEnv, gitOpsFromTokensFile, resolveRepoRoot, buildSeedReadme } from "./index.js";
+import { GitWorkspace, gitOpsFromEnv, resolveRepoRoot, buildSeedReadme } from "./index.js";
 import type { GitHostProvider } from "@collective/gitproviders";
 
 function fakeProvider(): GitHostProvider {
@@ -76,41 +76,6 @@ describe("git host resolution resilience (issue #109: .env is gitignored, so the
     expect(gitOpsFromEnv(env as any)).toBeNull();
   });
 
-  it("gitOpsFromTokensFile builds a workspace from the mounted per-identity tokens file", () => {
-    const dir = mkdtempSync(join(tmpdir(), "gitops-tokens-"));
-    try {
-      const file = join(dir, "tokens.json");
-      writeFileSync(file, JSON.stringify({ devon: "d", archi: "a", juniorbot: "9c78..." }));
-      const ws = gitOpsFromTokensFile(file, env as any, "juniorbot");
-      expect(ws).not.toBeNull();
-      expect(ws!.kind).toBe("forgejo");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("gitOpsFromTokensFile returns null without GIT_HOST_KIND (mirrors gitOpsFromEnv)", () => {
-    const dir = mkdtempSync(join(tmpdir(), "gitops-tokens-"));
-    try {
-      const file = join(dir, "tokens.json");
-      writeFileSync(file, JSON.stringify({ juniorbot: "t" }));
-      expect(gitOpsFromTokensFile(file, { ...env, GIT_HOST_KIND: "" } as any)).toBeNull();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("gitOpsFromTokensFile returns null for a missing file or an unknown identity", () => {
-    const dir = mkdtempSync(join(tmpdir(), "gitops-tokens-"));
-    try {
-      const file = join(dir, "tokens.json");
-      writeFileSync(file, JSON.stringify({ juniorbot: "t" }));
-      expect(gitOpsFromTokensFile(join(dir, "nope.json"), env as any)).toBeNull();
-      expect(gitOpsFromTokensFile(file, env as any, "ghost")).toBeNull();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
 });
 
 describe("buildSeedReadme", () => {
