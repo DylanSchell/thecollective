@@ -50,7 +50,9 @@ jobs:
         with:
           context: .
           push: true
+          # Only the stable `main` tag (mutable, overwritten each build). No
+          # sha-<sha> tag — that would accumulate an immutable image per build
+          # and clutter the registry. Flux image-automation tracks the `main`
+          # tag's digest to roll the Deployment.
           tags: |
-            ${{ env.IMAGE }}:sha-${{ github.sha }}
-            ${{ env.IMAGE }}:latest
             ${{ env.IMAGE }}:main
