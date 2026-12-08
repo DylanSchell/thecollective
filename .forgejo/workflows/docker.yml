@@ -1,0 +1,56 @@
+name: Build and push image (Forgejo)
+
+# Native image build on the home-network k3s runner. No dind / privileged job
+# pods: jobs run as k8s pods and drive the central BuildKit daemon (injected
+# via the runner's runner.envs.BUILDKIT_HOST) using buildx's remote driver.
+# BuildKit pushes directly to the Forgejo registry (no local image store, so
+# `load: true` / `docker push` won't work here).
+#
+# Registry push needs the OWNER's credential. The automatic workflow token
+# cannot write packages (401 reqPackageAccess). The `cluster` account is an
+# owner of the `thecollective` org, so its PAT is used. Set as repo secrets:
+#   REGISTRY_USERNAME=cluster
+#   REGISTRY_PASSWORD=<cluster PAT>
+#
+# NOTE: the first image is expected to build but not be deploy-ready — the
+# code still needs adapting to the k8s runtime.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  IMAGE: forgejo.schell.io/thecollective/thecollective
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      # Drive the central BuildKit daemon (injected via the runner's
+      # runner.envs.BUILDKIT_HOST). No dind, no privileged job pods.
+      - name: Set up Docker Buildx (remote BuildKit)
+        uses: docker/setup-buildx-action@v4
+        with:
+          driver: remote
+          endpoint: ${{ env.BUILDKIT_HOST }}
+
+      - name: Log in to Forgejo registry
+        uses: docker/login-action@v3
+        with:
+          registry: forgejo.schell.io
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:sha-${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:main
