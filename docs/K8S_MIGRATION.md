@@ -82,7 +82,7 @@ These are the things most likely to bite when we first run the image on k8s.
 Facts verified 2026-12-08 from `docker-compose.yml`, `packages/config/src/index.ts`,
 and the live OMV llama-swap aggregator.
 
-### Container topology (5 services, not 2)
+### Container topology (4 services on k8s; deploy-runner is dropped)
 
 `docker-compose.yml` defines **five** services (plus the `collective-data`
 volume), though only `api` + `agents` run by default:
@@ -93,7 +93,14 @@ volume), though only `api` + `agents` run by default:
 | `agents` | default | continuous scheduler → `api` | second Deployment, or a CronJob |
 | `agent-worker` | `workers` | ephemeral pi-based worker, **per-run** `docker compose run --rm` | needs a Job-per-task model; uses host docker socket via dispatcher |
 | `dispatcher` | `dispatcher` | launches `agent-worker` containers | **needs host docker socket** (`/var/run/docker-host.sock`) — won't exist on k8s; must become a Job/controller |
-| `deploy-runner` | `deploy-runner` | deterministic deploy watch | **needs host docker socket** + a deploy checkout; the k8s equivalent is Flux (the collective-gitops repo) |
+| `deploy-runner` | `deploy-runner` | deterministic deploy watch | **DROPPED (decided 2026-12-08)** — its deploy job is handled by Flux |
+
+**`deploy-runner` is dropped entirely (decided 2026-12-08).** Its whole job —
+watch releases in `deploying`, run the guarded runbook, rebuild via host
+docker — is exactly what Flux does declaratively via `thecollective-gitops`
+(plan A2). No k8s equivalent is needed; the platform's deploy lane becomes
+Flux. This also removes the last host-docker-socket dependency from the
+long-running services (only the dispatcher still needs one, to spawn workers).
 
 The `api`/`agents` split is the easy part. The **dispatcher + agent-worker**
 combo is the hard part — it spawns ephemeral workers via `docker compose run`
@@ -152,7 +159,7 @@ its built-in endpoints point at local hosts, so they will NOT resolve on OMV:
 ### Workspace model — ephemeral, NOT a shared checkout (good news)
 
 Verified from `docker-compose.yml` + `apps/workers/agent-entrypoint.sh`
-(2026-12-08). There are **two** separate things, and only one is persistent:
+(2026-12-08).
 
 1. **Execution-agent workspaces (`agent-worker`) are per-run, container-local,
    ephemeral.** The compose file is explicit: *"no /workspace volume. Every run
@@ -166,11 +173,9 @@ Verified from `docker-compose.yml` + `apps/workers/agent-entrypoint.sh`
    - **k8s: trivial.** A Job with an `emptyDir` at `/workspace` (or none at
      all — the entrypoint does `mkdir -p $WORKSPACE_DIR`). No PVC. The agent
      workspace is genuinely stateless.
-2. **The `deploy-runner`'s project checkouts are the real persistent
-   checkout** — it mounts `COLLECTIVE_DEPLOY_DIR` (a host path holding clones
-   of aircade, booker, horse-tinder, …) at `/deploy`. On k8s this is likely
-   **superseded by Flux** via `thecollective-gitops` (plan A2), so it may not
-   need a volume at all.
+2. **`deploy-runner`'s project checkouts are moot** — that service is
+   **dropped** (its deploy job moves to Flux via `thecollective-gitops`). So
+   there is no persistent workspace checkout to carry over at all.
 
 **The real migration concern is not a volume — it's the dispatcher.** It
 spawns workers via `docker compose run` on the host docker daemon. On k8s that
@@ -185,8 +190,8 @@ topology table above). That's the design work, not a storage problem.
   becomes a Secret per identity on k8s.
 - `GIT_HOST_BASE_URL: http://forgejo.schell.io:3001` — k8s should use
   `https://forgejo.schell.io` (no port).
-- `COLLECTIVE_DEPLOY_DIR` host mount — likely superseded by Flux; if kept,
-  becomes a PVC.
+- `COLLECTIVE_DEPLOY_DIR` host mount — **moot** (deploy-runner dropped; Flux
+  owns the deploy lane).
 
 ## Next steps
 
