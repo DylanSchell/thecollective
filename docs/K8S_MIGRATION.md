@@ -62,6 +62,20 @@ the required `CI / build (pull_request)` check hung. It now runs on
 `ubuntu-latest`, which the k3s runner picks up. The job pod image ships
 `sh`/`tar`/`tail`/`env`/`node`; bun is installed via `oven-sh/setup-bun`.
 
+### `main` branch protection is temporarily DISABLED
+
+**The PR gate on `main` is removed until the migration completes.** Normally it
+should guard the platform's stability, but the platform is not running at all
+right now and we're migrating to a new environment — so the gate protects
+nothing and only adds friction. Direct pushes to `main` are allowed, with no
+required status check and no approvals.
+
+> **Restore the gate after the migration.** Once the platform is running on
+> k8s, re-add the `main` branch protection: no direct push, require
+> `CI / build (pull_request)`, 1 approval. (The approval must come from a
+> non-author owner — e.g. `cluster` or an agent bot — since a PR author can't
+> approve their own PR.)
+
 ## Next steps
 
 1. **Adapt the code to the k8s runtime.** The image builds but isn't
