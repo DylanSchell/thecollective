@@ -7,6 +7,7 @@
 - [TOOLS.md](TOOLS.md) — agent tool reference (capabilities, args, permissions)
 - [LLM.md](LLM.md) — configuring LLM endpoints (OpenAI, llama-swap, Ollama, vLLM)
 - [DEPLOYMENT.md](DEPLOYMENT.md) — self-hosted docker deployment & operations
+- [K8S_MIGRATION.md](K8S_MIGRATION.md) — migrating the platform to the k3s cluster
 - [WORKFLOW.md](WORKFLOW.md) — development workflow (branches, commits, CI gate)
 - [TODO.md](../TODO.md) — roadmap (also tracked as Forgejo issues)
 
