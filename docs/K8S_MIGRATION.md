@@ -149,6 +149,34 @@ its built-in endpoints point at local hosts, so they will NOT resolve on OMV:
   now, all identities route through the single OMV aggregator and share one
   cap.
 
+### Workspace model — ephemeral, NOT a shared checkout (good news)
+
+Verified from `docker-compose.yml` + `apps/workers/agent-entrypoint.sh`
+(2026-12-08). There are **two** separate things, and only one is persistent:
+
+1. **Execution-agent workspaces (`agent-worker`) are per-run, container-local,
+   ephemeral.** The compose file is explicit: *"no /workspace volume. Every run
+   gets a FRESH container-local workspace."* The entrypoint clones
+   `WORKSPACE_REPO` into `/workspace/<repo>` each run, pristinely resets it
+   (fetch + checkout -f main + reset --hard + clean -fdx + prune stale
+   branches), and it is torn down with the container. Workspaces are never
+   shared between agents/runs. The `data/workspace` dir on the host is a
+   **leftover** from an older model — `WORKSPACE_HOST_DIR` is referenced
+   nowhere in code.
+   - **k8s: trivial.** A Job with an `emptyDir` at `/workspace` (or none at
+     all — the entrypoint does `mkdir -p $WORKSPACE_DIR`). No PVC. The agent
+     workspace is genuinely stateless.
+2. **The `deploy-runner`'s project checkouts are the real persistent
+   checkout** — it mounts `COLLECTIVE_DEPLOY_DIR` (a host path holding clones
+   of aircade, booker, horse-tinder, …) at `/deploy`. On k8s this is likely
+   **superseded by Flux** via `thecollective-gitops` (plan A2), so it may not
+   need a volume at all.
+
+**The real migration concern is not a volume — it's the dispatcher.** It
+spawns workers via `docker compose run` on the host docker daemon. On k8s that
+becomes "create a k8s Job," an architectural change (see the container
+topology table above). That's the design work, not a storage problem.
+
 ### Other compose-only assumptions to audit
 
 - `extra_hosts: host.docker.internal` (agents/worker reach host services) — no
@@ -157,7 +185,8 @@ its built-in endpoints point at local hosts, so they will NOT resolve on OMV:
   becomes a Secret per identity on k8s.
 - `GIT_HOST_BASE_URL: http://forgejo.schell.io:3001` — k8s should use
   `https://forgejo.schell.io` (no port).
-- `COLLECTIVE_DEPLOY_DIR` / `WORKSPACE_DIR` host mounts — become PVCs.
+- `COLLECTIVE_DEPLOY_DIR` host mount — likely superseded by Flux; if kept,
+  becomes a PVC.
 
 ## Next steps
 
