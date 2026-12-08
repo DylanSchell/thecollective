@@ -8,9 +8,10 @@
 > is now live on k8s at `https://thecollective.schell.io`** (deployed 2026-12-08)
 > — UI + REST + SQLite, git config + per-identity tokens wired via Vault, and
 > the **existing DB migrated from the local compose volume** (board shows all
-> 516 issues). The `agents` scheduler, dispatcher + agent-worker
-> runtime are **not yet deployed** — the code still needs adapting to the new
-> runtime.
+> 516 issues). The **`agents` scheduler is now deployed** (coordination + review
+> roles: managerbot/archi/vitruvius). The **dispatcher + agent-worker runtime
+> is not yet deployed** — that's the hard k8s adaptation (host docker socket →
+> Job controller) and the next step.
 > This doc tracks that migration. The **cluster-side**
 > infrastructure (runner, BuildKit daemon, dockerless build mechanics) is
 > documented in the **home-network** repo:
@@ -405,7 +406,15 @@ The platform image already builds + pushes
    **Verified live**: seed ran (`users/channels/ideas/issues`), UI serves at `/`,
    cert issued (`thecollective-tls`), external HTTPS `200`.
 4. **Then** the `agents` scheduler (a Deployment, simpler) — gets the platform
-   working the backlog once the API is up. **NEXT — not yet done.**
+   working the backlog once the API is up. **DONE (2026-12-08)** — deployed as a
+   separate Deployment (`thecollective-agents`) in the same app/namespace,
+   sharing the image but running `@collective/agents`. Verified it connects to
+   the api (`DSH_API=http://thecollective:3000`) and ticks. **Note:** the
+   scheduler only drives coordination/review roles and writes specs for
+   **spec-less** todos; a **spec'd** todo (e.g. #430, junior-ranked) needs the
+   **dispatcher** to spawn a coding worker. The scheduler's board-event SSE
+   stream dropped once at startup (`ECONNRESET`) and fell back to timer-only
+   (60s latency on board changes) — graceful, not fatal.
 
 **Landmines hit (fixed 2026-12-08):**
 
