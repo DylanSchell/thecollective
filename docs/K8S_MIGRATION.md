@@ -187,6 +187,20 @@ So in the current compose model, **no agent builds an image**. The pipeline
 is: agent writes code → `submit_change` (PR) → merge → deploy lane builds the
 image. Agents are deliberately sandboxed away from the docker socket.
 
+**Image building belongs to CI (decided 2026-12-08).** This is the clean
+framing and matches what's already built: the `.forgejo/workflows/docker.yml`
+workflow builds the image on push to `main` (via the k3s runner's central
+BuildKit) and pushes to `forgejo.schell.io/thecollective/thecollective`.
+The deploy-runner's self-deploy path (`compose build api + registry push`) was
+the old way of doing exactly this — and it's now redundant with CI + Flux.
+
+So the pipeline maps cleanly:
+
+1. **Agent** writes code → `submit_change` (PR) → review → merge.
+2. **CI** (Forgejo Actions + central BuildKit) builds the image on merge to
+   `main` and pushes to the registry. *(Already working — the docker.yml gate.)*
+3. **Flux** (via `thecollective-gitops`) sees the new image and rolls it out.
+
 **Migration decision: keep agents sandboxed from the builder.** Don't mount a
 docker socket (or a BuildKit endpoint) into `agent-worker` Jobs. If an agent
 needs to build/test an image locally in its workspace, that's a **separate,
