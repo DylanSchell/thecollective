@@ -341,13 +341,12 @@ describe("issues", () => {
     expect(listIssues(db, { status: "todo" }).map((i) => i.id)).toEqual([b.id, a.id]);
   });
 
-  it("routeMergedIssue routes a deployable project's merged issue to deploy (owned by the deterministic deploy-runner; assignee kept for attribution)", () => {
+  it("routeMergedIssue routes a merged issue to done regardless of deployability (deploy lane retired)", () => {
     const db = seed();
     const i = createIssue(db, { title: "Ship" });
     const out = routeMergedIssue(db, i.id, { deployable: true });
-    expect(out?.status).toBe("deploy");
-    expect(out?.assignee_id).toBeNull(); // no assignee set — the runner owns the lane
-    expect(getIssue(db, i.id)?.status).toBe("deploy");
+    expect(out?.status).toBe("done");
+    expect(getIssue(db, i.id)?.status).toBe("done");
   });
 
   it("routeMergedIssue routes a non-deployable project's merged issue straight to done", () => {
@@ -371,9 +370,11 @@ describe("issues", () => {
   it("canEditStatus only allows deploy -> done (deterministic shipping-completion)", () => {
     const db = seed();
     const i = createIssue(db, { title: "Y" });
-    routeMergedIssue(db, i.id, { deployable: true });
+    // deploy is never populated by normal flow anymore; set it directly to
+    // exercise the kept-but-unused guard ("keep but never populate").
+    db.run("UPDATE issues SET status='deploy' WHERE id=?", i.id);
     expect(getIssue(db, i.id)?.status).toBe("deploy");
-    expect(canEditStatus(db, i.id, "done")).toBe(true); // deploy-runner shipping-completion
+    expect(canEditStatus(db, i.id, "done")).toBe(true);
     expect(canEditStatus(db, i.id, "todo")).toBe(false);
     expect(canEditStatus(db, i.id, "review")).toBe(false);
     expect(canEditStatus(db, i.id, "in_progress")).toBe(false);

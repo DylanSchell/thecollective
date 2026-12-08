@@ -603,7 +603,7 @@ describe("deterministic pr_number back-link + merge resolution", () => {
     expect(row.description).toContain("The movement is inverted.");
   });
 
-  it("review_pr APPROVED immediately merges an open+approved PR deterministically and routes deploy|done", async () => {
+  it("review_pr APPROVED immediately merges an open+approved PR deterministically and routes to done", async () => {
     const { db, issue } = seed({ status: "review", deployable: 1 });
     const git = {
       ...fakeGit,
@@ -614,8 +614,8 @@ describe("deterministic pr_number back-link + merge resolution", () => {
     const archiCtx = (d: any) => ({ db: d, actorId: 2, actorRole: "architect" as const, git: git as any });
     const out = JSON.parse(await callTool("review_pr", { prNumber: 42, issueId: issue.id, event: "APPROVED" }, archiCtx(db)));
     expect(out.autoMerged).toBe(true);
-    expect(out.routedTo).toBe("deploy"); // deployable project
-    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("deploy");
+    expect(out.routedTo).toBe("done"); // deploy lane retired — merged work is done at merge
+    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("done");
   });
 
   it("review_pr APPROVED does NOT merge when CI is FAILING (red build) — ci_error recorded for the rework prompt", async () => {

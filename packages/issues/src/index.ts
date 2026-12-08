@@ -546,13 +546,13 @@ export function enforceSeniorFallback(db: Db, busyEmails: Set<string> = new Set(
 export function routeMergedIssue(
   db: Db,
   id: number,
-  opts: { deployable: boolean },
+  _opts: { deployable: boolean },
 ): Issue | undefined {
   const issue = getIssue(db, id);
   if (!issue) return undefined;
-  if (opts.deployable) {
-    return updateIssue(db, id, { status: "deploy" });
-  }
+  // Deploy lane retired (2026-12): deploys are automatic via k8s/Flux image
+  // automation, so a merged issue is done at merge regardless of project
+  // deployability. `_opts.deployable` is kept for call-site compatibility.
   return updateIssue(db, id, { status: "done" });
 }
 

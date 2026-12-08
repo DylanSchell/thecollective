@@ -1450,7 +1450,7 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     expect(row.status).toBe("in_progress");
   });
 
-  it("merge sweep deterministically merges an open+approved PR and routes deployable work to deploy", async () => {
+  it("merge sweep deterministically merges an open+approved PR and routes the work to done (deploy lane retired)", async () => {
     const { db, devon } = seedDb();
     db.run("INSERT INTO projects (name, git_repo, deployable, created_at, updated_at) VALUES ('Aircade','thecollective/aircade',1,?,?)", Date.now(), Date.now());
     const proj = db.get<{ id: number }>("SELECT id FROM projects ORDER BY id DESC LIMIT 1")!.id;
@@ -1463,7 +1463,7 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     };
     const { app } = createApp(db, { git: fakeGit as any });
     await req(app, "/api/dispatch/pending");
-    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("deploy");
+    expect(db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!.status).toBe("done");
   });
 
   it("merge sweep does NOT merge a review item whose PR has no formal approval yet", async () => {
@@ -1613,7 +1613,7 @@ describe("deterministic orchestration (work-cycle, liveness, recovery)", () => {
     const { app } = createApp(db, { git: fakeGit as any });
     await req(app, "/api/dispatch/pending");
     const row = db.get<{ status: string }>("SELECT status FROM issues WHERE id=?", issue.id)!;
-    expect(row.status).toBe("deploy");
+    expect(row.status).toBe("done");
   });
 
   it("recovery releases a stale REWORK claim but stays in_progress (escalation + PR kept)", async () => {
