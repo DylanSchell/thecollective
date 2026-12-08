@@ -107,6 +107,82 @@ combo is the hard part — it spawns ephemeral workers via `docker compose run`
 on the host daemon, which is a fundamentally different model from k8s Jobs.
 This is likely the largest chunk of runtime adaptation.
 
+### Agent runtime → k8s primitives (scaling design)
+
+The compose stack has **two** distinct agent execution paths, and they map to
+k8s differently:
+
+| Runtime | What it is | Compose | k8s primitive | Scaling unit |
+|---|---|---|---|---|
+| **`agents` scheduler** | coordination + review roles (managerbot, archi, vitruvius). A long-running loop: peek fingerprint, run a pi cycle per identity on a `TICK_MS`/`COOLDOWN_MS` schedule. | one container, runs 3 identities sequentially | **Deployment** (or CronJob if we want per-tick scheduling). The in-process loop keeps its own timing/cooldown state, so a Deployment is the faithful port. | fixed, small (3 identities) |
+| **`dispatcher`** | execution-role launcher. Polls `/api/dispatch/pending`, claims ONE item, spawns an `agent-worker` per identity. | one container + host docker | **controller** (a Deployment that watches the pending queue and creates Jobs) | 1 dispatcher; concurrency = Jobs it creates |
+| **`agent-worker`** | the actual per-task pi worker (developer/junior/support/architect execution + review/rework). Ephemeral, per-run. | `docker compose run --rm` | **Job** (one per dispatched item) | per-identity concurrency = number of Jobs |
+
+**Key insight:** the `agent-worker` is already *almost* a k8s Job — it's
+transient, one-shot, container-local workspace, and torn down on exit. The
+only reason it's not already a Job is that the **dispatcher** creates it via
+`docker compose run` instead of a k8s Job API call. The dispatcher's
+`launch()` (spawn docker → set `WORKSPACE_REPO`/`ISSUE_ID`/`REVIEW_PR`/
+`FG_TOKEN`/endpoint-stamp envs) maps to creating a Job with those as env
+vars. Its `claim()` step and the endpoint gate are API-side logic that stays
+as-is.
+
+**Concurrency controls map to:**
+
+| Compose | k8s | Notes |
+|---|---|---|
+| `MAX_ACTIVE_PER_ENDPOINT` (default 1) | **Job count per endpoint** — the dispatcher's endpoint gate, or a label-selector count. This is the real scaling knob. | Per-endpoint cap; the API's connect gate is authoritative. |
+| `MAX_ACTIVE_AGENTS` (global cap, default 2) | **`maxConcurrentJobs` / a count** | Only honored when > 0. |
+| per-endpoint serialization (Spec 05) | keep in the API (sessions) — it's about LLM endpoint contention, not pod count | The dispatcher already mirrors this. |
+
+**Open design questions (defer to runtime-adaptation phase):**
+
+1. **Does the dispatcher become a k8s controller** (a Deployment that
+   creates Jobs via the API/SDK) — the most faithful port — or do we replace
+   the poll-and-spawn loop with a **queue + worker** pattern (e.g. a k8s Job
+   queue like `jobset`/`kueue`, or the API enqueues and a Job-creator
+   controller drains it)?
+2. **How do we bound concurrency?** Per-endpoint caps are the natural unit
+   (they map to LLM contention, which is the real bottleneck). But on a
+   single aggregator endpoint (see LLM routing above) the per-endpoint cap
+   becomes a single global cap — the same deferral as the model↔persona
+   redesign.
+3. **Job lifecycle:** the 30-min no-tokens watchdog (stalled kill) and the
+   operator-kill cooldown are currently docker-`kill` based. On k8s these
+   become Job deletion / `ttlSecondsAfterFinished` / a kill annotation the
+   controller watches.
+4. **`agents` scheduler vs `dispatcher` overlap.** Both drive pi cycles. In
+   the compose model the scheduler handles coordination/review roles and the
+   dispatcher handles execution roles. On k8s we could keep both as-is, or
+   unify them — but that's a bigger refactor, so probably keep the split
+   initially.
+
+**Recommendation:** keep the faithful port (dispatcher as a controller
+creating Jobs, `agent-worker` as a Job, `agents` as a Deployment), defer
+concurrency design (Q3) until the platform is running. The per-endpoint cap
+stays the natural scaling unit.
+
+### Do agents build docker images? No — image build is the deploy lane's job
+
+**Verified from `packages/mcp/src/index.ts` (2026-12-08): the agent tool
+surface has no docker/build/shell tool.** The full tool list is board/issue
+bookkeeping (ideas, projects, issues, channels, releases, PRs) plus git ops
+(`submit_change`, `open_pr`, `review_pr`, `create_repo`, `list_git_log`).
+There is no `docker`, `build`, `exec`, `shell`, or `run` tool — and no generic
+shell-exec escape hatch. An agent cannot build or push an image.
+
+What an agent does instead: **write code → `submit_change` (commit + open a
+PR) → review → merge.** The image build is a **deploy-lane** concern. In
+compose that was `trigger_deploy` → `deploy-runner`; on k8s it's **Flux**
+(builds from git source via the BuildKit path already wired up). So the
+pipeline is: agent writes code → PR → merge → Flux builds the image + deploys.
+
+**Consequence for the migration:** no agent worker needs a docker socket or
+BuildKit access. The dispatcher's only docker need was spawning workers
+(via `docker compose run`) — which on k8s becomes creating a Job. So we can
+**drop the host-docker-socket dependency entirely** from the agent path;
+only the (deploy) lane talks to a builder, and that's Flux.
+
 ### Database & configuration (SQLite, not a service)
 
 - The DB is a **single SQLite file** at `DSH_DB` (`/data/thecollective.db` in
