@@ -2,7 +2,11 @@ import { describe, it, expect } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GitWorkspace, gitOpsFromEnv, resolveRepoRoot, buildSeedReadme } from "./index.js";
+import {
+  GitWorkspace, gitOpsFromEnv, resolveRepoRoot, buildSeedReadme,
+  buildAppRepoFiles, buildGitopsAppFiles, appendGitopsAppToKustomization,
+  gitopsRepoFromEnv, repoSlug,
+} from "./index.js";
 import type { GitHostProvider } from "@collective/gitproviders";
 
 function fakeProvider(): GitHostProvider {
@@ -86,5 +90,82 @@ describe("buildSeedReadme", () => {
   it("omits the description block when there is none", () => {
     expect(buildSeedReadme("Plain", "")).toBe("# Plain\n");
     expect(buildSeedReadme("Plain")).toBe("# Plain\n");
+  });
+});
+
+describe("provisioned app repo files", () => {
+  const files = buildAppRepoFiles({
+    title: "AIPedia",
+    description: "AI-generated wiki-like search.",
+    slug: "aipedia",
+    imageRepo: "forgejo.schell.io/thecollective/aipedia",
+  });
+
+  it("carries the project README and a development section", () => {
+    expect(files["README.md"]).toContain("# AIPedia");
+    expect(files["README.md"]).toContain("AI-generated wiki-like search.");
+    expect(files["README.md"]).toContain("bun run server.ts");
+  });
+
+  it("ships a stand-in Bun hello-world Dockerfile and server", () => {
+    expect(files["Dockerfile"]).toContain("FROM oven/bun:1.4");
+    expect(files["Dockerfile"]).toContain("EXPOSE 3000");
+    expect(files["server.ts"]).toContain("Bun.serve");
+    expect(files["server.ts"]).toContain("process.env.PORT ?? 3000");
+  });
+
+  it("ships the Forgejo build/push workflow for the new image", () => {
+    const wf = files[".forgejo/workflows/docker.yml"];
+    expect(wf).toContain("IMAGE: forgejo.schell.io/thecollective/aipedia");
+    expect(wf).toContain("${{ env.BUILDKIT_HOST }}");
+    expect(wf).toContain("${{ env.IMAGE }}:main");
+  });
+});
+
+describe("provisioned gitops app files", () => {
+  const files = buildGitopsAppFiles({ slug: "aipedia", imageRepo: "forgejo.schell.io/thecollective/aipedia" });
+
+  it("writes the full app directory", () => {
+    for (const name of ["namespace", "externalsecret", "deployment", "service", "ingress", "imagerepository", "imagepolicy", "imageupdateautomation", "kustomization"]) {
+      expect(files[`apps/aipedia/${name}.yaml`]).toBeTruthy();
+    }
+  });
+
+  it("uses the tag + imagepolicy setter until Flux pins the digest", () => {
+    const dep = files["apps/aipedia/deployment.yaml"];
+    expect(dep).toContain('image: forgejo.schell.io/thecollective/aipedia:main # {"$imagepolicy": "aipedia:aipedia-main"}');
+    expect(dep).toContain("containerPort: 3000");
+  });
+
+  it("exposes the new hostname and default service port", () => {
+    expect(files["apps/aipedia/ingress.yaml"]).toContain("host: aipedia.schell.io");
+    expect(files["apps/aipedia/service.yaml"]).toContain("port: 3000");
+  });
+});
+
+describe("appendGitopsAppToKustomization", () => {
+  const root = "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - apps/thecollective\n";
+
+  it("adds the app once", () => {
+    const once = appendGitopsAppToKustomization(root, "aipedia");
+    expect(once).toContain("  - apps/aipedia\n  - apps/thecollective");
+    expect(appendGitopsAppToKustomization(once, "aipedia")).toBe(once);
+  });
+
+  it("rejects a root file without a resources block", () => {
+    expect(() => appendGitopsAppToKustomization("kind: Kustomization\n", "aipedia")).toThrow(/resources/);
+  });
+});
+
+describe("provisioning helpers", () => {
+  it("repoSlug produces a DNS-safe repo/namespace name", () => {
+    expect(repoSlug("Horse Tinder")).toBe("horse-tinder");
+    expect(repoSlug("  A CLI  ")).toBe("a-cli");
+    expect(repoSlug("!!!")).toBe("app");
+  });
+
+  it("gitopsRepoFromEnv defaults to thecollective/thecollective-gitops", () => {
+    expect(gitopsRepoFromEnv({})).toEqual({ owner: "thecollective", repo: "thecollective-gitops" });
+    expect(gitopsRepoFromEnv({ GITOPS_REPO: "dylan/gitops" } as any)).toEqual({ owner: "dylan", repo: "gitops" });
   });
 });

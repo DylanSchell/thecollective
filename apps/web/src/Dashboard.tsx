@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { IdeaDto, ProjectDto } from "@collective/contracts";
 import { api, type DashboardDto } from "./api.js";
-import { ProjectConfig } from "./ProjectConfig.js";
 
 const fmt = (t: number) => new Date(t).toLocaleString();
 
@@ -14,7 +13,6 @@ export function Dashboard() {
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [ideas, setIdeas] = useState<IdeaDto[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
-  const [configProject, setConfigProject] = useState<ProjectDto | null>(null);
   const [traceSession, setTraceSession] = useState<SessionRow | null>(null);
   const [traceHtml, setTraceHtml] = useState<string | null>(null);
   const [traceLoading, setTraceLoading] = useState(false);
@@ -80,13 +78,13 @@ export function Dashboard() {
     return Math.round(s / 3600) + "h ago";
   };
   const summaryOf = (a: string | null) => (a ?? "").replace(/^[a-z_]+:?\s*/i, "").slice(0, 90);
-  // Deployed apps run on this same host, on each project's own deploy_port
-  // (e.g. the dashboard on :3000, a deployed site on :8084). Build the link
-  // from the current origin so it always points at the host being viewed.
-  const deployUrl = (p: ProjectDto) =>
-    p.deployable && p.deploy_port
-      ? `${window.location.protocol}//${window.location.hostname}:${p.deploy_port}/`
-      : null;
+  // Deployed apps are addressed by their k8s ingress host, derived from the
+  // repo name: thecollective/<repo> -> https://<repo>.schell.io/.
+  const deployUrl = (p: ProjectDto) => {
+    if (!p.deployable || !p.git_repo) return null;
+    const repoName = p.git_repo.split("/")[1];
+    return repoName ? `https://${repoName}.schell.io/` : null;
+  };
   return (
     <div style={{ padding: 24, overflowY: "auto", height: "100%" }}>
       <h2 style={{ marginTop: 0 }}>Dashboard</h2>
@@ -155,21 +153,10 @@ export function Dashboard() {
                   <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "space-between" }}>
                     <div>
                       <strong>{p.name}</strong> <span style={{ color: "var(--text-muted)" }}>[{p.status}]</span>
-                      {p.deploy_port != null && <span style={{ color: "var(--text-faint)", fontSize: 11 }}> · :{p.deploy_port}</span>}
                     </div>
-                    {p.deployable && (
-                      <button
-                        onClick={() => setConfigProject(p)}
-                        title="Configure env vars + host port for this deployment"
-                        style={{ fontSize: 11, color: "#4f46e5", background: "none", border: "1px solid #c7d2fe", borderRadius: 6, padding: "2px 8px", cursor: "pointer", whiteSpace: "nowrap" }}
-                      >Configure</button>
-                    )}
                   </div>
                   {p.repo_url && <div><a href={p.repo_url} target="_blank" rel="noreferrer" style={{ color: "#4f46e5", fontSize: 12 }}>{p.git_repo} ↗</a></div>}
                   {du && <div><a href={du} target="_blank" rel="noreferrer" style={{ color: "#16a34a", fontSize: 12 }}>Deployed app ↗</a></div>}
-                  {p.deployable && Object.keys(p.env_vars ?? {}).length > 0 && (
-                    <div style={{ color: "var(--text-faint)", fontSize: 11 }}>{Object.keys(p.env_vars!).join(", ")}</div>
-                  )}
                 </li>
               );
             })}
@@ -222,16 +209,6 @@ export function Dashboard() {
           </ul>
         </>)}
       </div>
-      {configProject && (
-        <ProjectConfig
-          project={configProject}
-          onClose={() => setConfigProject(null)}
-          onSaved={(updated) => {
-            setProjects((ps) => ps.map((p) => (p.id === updated.id ? updated : p)));
-            setConfigProject(null);
-          }}
-        />
-      )}
       {traceSession && (
         <div onClick={() => setTraceSession(null)} style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: 24 }}>
           <div onClick={(e) => e.stopPropagation()} style={{ background: "var(--bg-elevated)", borderRadius: 12, maxWidth: 860, width: "100%", maxHeight: "86vh", display: "flex", flexDirection: "column", boxShadow: "0 20px 50px rgba(0,0,0,.3)" }}>

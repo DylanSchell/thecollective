@@ -35,8 +35,8 @@ Issue status (board columns): `todo | in_progress | review | done`.
 
 RBAC lives in `packages/auth`. Roles: `manager`, `architect`, `developer`,
 `junior`, `marketing`, `documentation`, `support`, `release` (`team-lead` and
-`devops` were removed — assignment is deterministic by spec rank, and the
-deploy lane is owned by the deterministic deploy-runner). Capabilities are
+`devops` were removed — assignment is deterministic by spec rank, and
+deploys are automatic via Forgejo CI + Flux). Capabilities are
 coarse product-level permissions (e.g. `ideas.seed`, `projects.assign`,
 `issues.update`, `chat.post`, `docs.write`, `marketing.build`).
 `assertCan(role, cap)` guards every tool dispatch — agents and humans share the

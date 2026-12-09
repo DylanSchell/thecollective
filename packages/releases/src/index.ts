@@ -11,9 +11,9 @@ export * from "./changelog.js";
  * lifecycle (draft -> ready -> deploying -> deployed / rolled_back) and
  * COMPUTABLE readiness — a release is ready when every issue in it is done.
  *
- * Deployment is a deterministic deploy-runner (no LLM in the critical path);
- * this package owns the release data + readiness state machine and exposes the
- * guarded transitions the API / release role call.
+ * Deployment is automatic: Forgejo CI publishes the app image and Flux
+ * reconciles the Deployment. This package owns the release data + readiness
+ * state machine and exposes the guarded transitions the API / release role call.
  */
 
 const RELEASE_STATUSES: ReleaseStatus[] = ["draft", "ready", "deploying", "deployed", "rolled_back"];
@@ -204,9 +204,8 @@ export interface ReadinessOpts {
 export function releaseReadiness(db: Db, id: number, opts: ReadinessOpts = {}): ReleaseReadiness {
   const release = getRelease(db, id);
   const issues = releaseIssues(db, id);
-  // 'done' OR 'deploy' counts as ready-to-ship: the deploy lane holds merged
-  // work awaiting deployment, so a release whose issues are all merged (or
-  // already done) is shippable.
+  // 'done' OR the legacy 'deploy' lane counts as ready-to-ship: merged work
+  // awaiting deployment and already-done work are both shippable.
   const done = issues.filter((i) => i.status === "done" || i.status === "deploy").length;
   const total = issues.length;
   const allDone = total > 0 && done === total;
@@ -252,8 +251,8 @@ export function markReady(db: Db, id: number, opts: ReadinessOpts = {}): Release
 
 /**
  * Trigger the deploy: validates readiness, moves the release to 'deploying'
- * (the deterministic deploy-runner picks it up from there). Throws when the
- * release is not ready.
+ * (Forgejo CI + Flux do the actual ship; the release manager marks it deployed).
+ * Throws when the release is not ready.
  */
 export function triggerDeploy(db: Db, id: number, opts: ReadinessOpts = {}): Release {
   const r = releaseReadiness(db, id, opts);

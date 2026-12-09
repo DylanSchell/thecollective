@@ -22,7 +22,7 @@ export type Capability =
   | "config.manage" // manage agent runtime configuration (role/provider/model)
   | "releases.create"  // release role: group issues into a new release
   | "releases.update"  // release role: edit a release / assign issues / set status
-  | "releases.deploy"; // release role: trigger the guarded deploy-runner
+  | "releases.deploy"; // release role: trigger the guarded release deploy
 
 export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
   // The manager seeds ideas and coordinates in chat. It NEVER submits or merges
@@ -39,9 +39,8 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
   // developer (it must push PRs to go through review), but no ideas.seed / deploy
   // / assign. It only ever touches issues assigned to it (workspace-scoped).
   junior:         ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "git.read", "git.submit"],
-  // Deploys are deterministic: the deploy-runner (no LLM) owns the deploy lane
-  // end-to-end (platform self-deploy, releases, and every-merge-ships site
-  // deploys). There is deliberately no devops agent role.
+  // Deploys are automatic: Forgejo CI builds/publishes every merge and Flux
+  // reconciles the Deployments. There is deliberately no devops agent role.
   marketing:      ["projects.list", "chat.read", "chat.post", "marketing.build"],
   documentation:  ["projects.list", "chat.read", "chat.post", "docs.write", "git.read", "git.submit"],
   support:        ["projects.list", "chat.read", "chat.post", "issues.create", "issues.update", "issues.assign", "git.read"],

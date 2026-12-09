@@ -1,4 +1,4 @@
-import type { ActivityDto, ChannelDto, DeletedIssueDto, EnvConfigDto, IdeaDto, ImportIssuesResult, IssueDto, MessageDto, ProjectActivityDto, ProjectDto, RecurrenceDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto, ViewDto, FollowingDto } from "@collective/contracts";
+import type { ActivityDto, ChannelDto, DeletedIssueDto, IdeaDto, ImportIssuesResult, IssueDto, MessageDto, ProjectActivityDto, ProjectDto, RecurrenceDto, ReleaseChangelogDto, ReleaseDto, ReleaseReadinessDto, ViewDto, FollowingDto } from "@collective/contracts";
 
 export interface BoardDto {
   projectId: number | null;
@@ -134,11 +134,7 @@ export const api = {
   // on the debounced query; the server returns a deterministic grouped payload.
   search: (q: string): Promise<SearchResultsDto> =>
     fetch(`${BASE}/search?q=${encodeURIComponent(q)}`).then((r) => j<SearchResultsDto>(r)),
-  // Issue #185: deployment configuration — set the host deploy port and the
-  // environment variables passed to the project's container at docker run.
-  updateProject: (id: number, patch: { deployPort?: number | null; envVars?: Record<string, string> }): Promise<ProjectDto> =>
-    fetch(`${BASE}/projects/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) }).then((r) => j<ProjectDto>(r)),
-  envConfig: (id: number): Promise<EnvConfigDto> => fetch(`${BASE}/projects/${id}/env-config`).then((r) => j<EnvConfigDto>(r)),
+
   ideas: (): Promise<IdeaDto[]> => fetch(`${BASE}/ideas`).then((r) => j<IdeaDto[]>(r)),
   issues: (q?: BoardQuery): Promise<IssueDto[]> => {
     const qs = new URLSearchParams();

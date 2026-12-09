@@ -14,7 +14,7 @@ import { subscribeBoard, emitBoard } from "@collective/issues";
 import * as releases from "@collective/releases";
 import * as search from "@collective/search";
 import { gitHostFromEnv } from "@collective/gitproviders";
-import { gitOpsFromEnv, seedEmptyRepo, type GitWorkspace } from "@collective/gitops";
+import { gitOpsFromEnv, provisionProjectRepo, type GitWorkspace } from "@collective/gitops";
 import { roleSystemPrompt } from "@collective/agentkit";
 import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, setSessionActivity, endSessionsForIdentity, setSessionTrace, setSessionTraceOnDisk, getSessionTrace, type ActivityActor } from "@collective/core";
 import { readTraceFile, resolveTraceDir, writeTraceFile } from "./trace-store.js";
@@ -461,36 +461,6 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     return out ? c.json(out) : c.json({ error: "not found" }, 404);
   });
 
-  /**
-   * GET /api/projects/:id/env-config — derive a deployable app's EXPECTED
-   * (required/optional) env vars from its repo and combine them with the
-   * operator's currently-configured values (issue #327). Read-only; the write
-   * path for env_vars is unchanged (updateProject.envVars).
-   */
-  app.get("/api/projects/:id/env-config", async (c) => {
-    const project = projects.getProject(db, Number(c.req.param("id")));
-    if (!project) return c.json({ error: "not found" }, 404);
-    const configured = project.env_vars ?? {};
-    const host = gitHostFromEnv();
-    if (!project.git_repo || !host) {
-      return c.json({ configured, expected: [], source: null, emptyState: "no-repo" });
-    }
-    const [owner, repo] = project.git_repo.split("/", 2);
-    const reader: projects.RepoReader = {
-      readFile: (path) => host.getFileContent(owner, repo, path),
-      listFiles: () => host.listRepoFiles(owner, repo),
-    };
-    try {
-      const loaded = await projects.loadEnvConfig(reader);
-      const expected = projects.sortExpected(projects.classifyEnv(loaded.entries, configured));
-      const emptyState = loaded.entries.length ? "none" : (loaded.scanned ? "scan-empty" : "no-repo");
-      return c.json({ configured, expected, source: loaded.source, emptyState });
-    } catch {
-      // git read failed — degrade to a helpful empty state rather than 500.
-      return c.json({ configured, expected: [], source: null, emptyState: "no-repo" });
-    }
-  });
-
   // ---------- File / git store ----------
   app.post("/api/projects/:id/git-repo", async (c) => {
     const project = projects.getProject(db, Number(c.req.param("id")));
@@ -504,12 +474,13 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
         name: project.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "project-" + project.id,
         description: project.description || undefined,
       });
-      // Deterministic seed (same as the create_repo tool path): the fresh repo
-      // must have a main branch with the initial README before any agent works
-      // against it — an empty repo has no base branch for the first PR.
-      seedEmptyRepo(repo, host.pushUrl(repo.owner, repo.name), {
+      // Deterministic provisioning (same as the create_repo tool path): seed
+      // the app repo with README/Dockerfile/hello-world server/CI workflow and,
+      // for a deployable project, commit its gitops manifests to main.
+      provisionProjectRepo(host, repo, {
         title: project.name,
         description: project.description,
+        deployable: project.deployable,
       });
       const updated = projects.updateProjectGit(db, project.id, host.kind, repo.fullName);
       return c.json({ project: updated, repo });
@@ -601,14 +572,14 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.patch("/api/issues/:id", zValidator("json", UpdateIssueInput), (c) => {
     const patch = c.req.valid("json");
     const id = Number(c.req.param("id"));
-    // Deterministic deploy lane (issue #47): only a verified merge may move
-    // an issue to deploy, and a merged deploy item stays in the lane until the
-    // deploy-runner ships it (deterministic — no agent judgment call). Reject agent/UI edits that would violate this.
+    // Deploy lane retired: a merge now routes straight to done and Flux owns
+    // deployment. Legacy deploy rows still reject agent/UI edits that would
+    // drag them back into the pipeline.
     // The web UI is sessionless (the human operator); a Bearer session is an
     // agent. canEditStatus uses this to enforce that only the human operator can
     // move a backlog item to todo (agents never move backlog items).
     if (patch.status !== undefined && !issues.canEditStatus(db, id, patch.status, { actorRole: bearer(c)?.role })) {
-      return c.json({ error: "invalid status transition: deploy is a deterministic lane (only a verified merge enters it) and backlog items can only be moved to todo by the human operator" }, 409);
+      return c.json({ error: "invalid status transition: the deploy lane is retired and backlog items can only be moved to todo by the human operator" }, 409);
     }
     const out = issues.updateIssue(db, id, patch, actorFrom(bearer(c)));
     return out ? c.json(out) : c.json({ error: "not found" }, 404);
@@ -1720,11 +1691,9 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   }
 
   // Deterministic post-merge reconciliation (no LLM): a review-lane issue whose
-  // PR is already merged but whose deploy-routing missed its window (manager
-  // forgot issueId AND the fallback failed, or the merge happened before the
-  // routing fix shipped) must still land in the deploy lane — the merge is the
-  // only event that enters deploy, and it happened. Re-check the git host on
-  // every dispatch poll; verified merges are routed deploy|done deterministically.
+  // PR is already merged but whose routing missed its window must still land in
+  // done. Re-check the git host on every dispatch poll; verified merges route
+  // straight to done deterministically.
   async function reconcileMergedReviewItems(): Promise<void> {
     if (!gitWorkspace) return;
     const items = db.query<{ id: number; pr_number: number; pr_repo: string | null }>(

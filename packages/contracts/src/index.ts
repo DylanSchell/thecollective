@@ -28,8 +28,6 @@ export const ProjectSchema = z.object({
   git_host: z.string().nullable(), git_repo: z.string().nullable(),
   repo_url: z.string().nullable().optional(),
   deployable: z.boolean(),
-  deploy_port: z.number().nullable(),
-  env_vars: z.record(z.string(), z.string()),
   created_at: z.number(), updated_at: z.number(),
 });
 export const IssueSchema = z.object({
@@ -124,36 +122,18 @@ export const DeleteIssueResultSchema = z.object({
   error: z.string().optional(),
 });
 export type DeleteIssueResult = z.infer<typeof DeleteIssueResultSchema>;
-export const EnvConfigSchema = z.object({
-  configured: z.record(z.string(), z.string()),
-  expected: z.array(z.object({
-    key: z.string(),
-    required: z.boolean(),
-    description: z.string(),
-    default: z.string(),
-    source: z.string(),
-    configured: z.boolean(),
-    missing: z.boolean(),
-  })),
-  source: z.string().nullable(),
-  emptyState: z.enum(["none", "scan-empty", "no-repo"]),
-});
 
 export const CreateProjectInput = z.object({
   name: z.string().min(1), description: z.string().optional(),
   ownerId: z.number().optional(), ideaId: z.number().optional(),
   gitHost: z.string().optional(), gitRepo: z.string().optional(),
   deployable: z.boolean().optional(),
-  deployPort: z.number().optional(),
-  envVars: z.record(z.string(), z.string()).optional(),
 });
 export const UpdateProjectInput = z.object({
   name: z.string().min(1).optional(), description: z.string().optional(),
   ownerId: z.number().nullable().optional(), ideaId: z.number().nullable().optional(),
   gitHost: z.string().nullable().optional(), gitRepo: z.string().nullable().optional(),
   deployable: z.boolean().optional(),
-  deployPort: z.number().nullable().optional(),
-  envVars: z.record(z.string(), z.string()).optional(),
   status: z.enum(["idea", "spec", "in_progress", "shipped"]).optional(),
 });
 
@@ -161,7 +141,6 @@ export type ChannelDto = z.infer<typeof ChannelSchema>;
 export type MessageDto = z.infer<typeof MessageSchema>;
 export type IdeaDto = z.infer<typeof IdeaSchema>;
 export type ProjectDto = z.infer<typeof ProjectSchema>;
-export type EnvConfigDto = z.infer<typeof EnvConfigSchema>;
 export type IssueDto = z.infer<typeof IssueSchema>;
 
 // ---------- Releases (Spec 06) ----------
@@ -209,7 +188,7 @@ export type ReleaseReadinessDto = z.infer<typeof ReleaseReadinessSchema>;
 export type ReleaseChangelogEntryDto = z.infer<typeof ReleaseChangelogEntrySchema>;
 export type ReleaseChangelogDto = z.infer<typeof ReleaseChangelogSchema>;
 
-// ---------- Agent dispatch (consumed by the dispatcher + deploy-runner) ----------
+// ---------- Agent dispatch (consumed by the dispatcher) ----------
 export const DispatchPendingRowSchema = z.object({
   identity: z.string(),
   role: z.string(),
@@ -230,7 +209,7 @@ export const DispatchPendingResponseSchema = z.object({
   maxPerEndpoint: z.number(),
   pending: z.array(DispatchPendingRowSchema),
 });
-// GET /api/releases/:id — the deploy-runner consumes { release, issues, readiness }.
+// GET /api/releases/:id — the release UI/API consumes { release, issues, readiness }.
 export const ReleaseDetailSchema = z.object({
   release: ReleaseSchema,
   issues: z.array(IssueSchema),

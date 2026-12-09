@@ -93,15 +93,14 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "create_project",
-    description: "Create a new project in the store.  When ideaId is given, the idea is consumed (status seeded) and its title + description become the project's initial feature-request ticket (created deterministically — linked to the new project). deployable is REQUIRED: pass true when the project ships as a container/site (has a Dockerfile) so merged work goes to the deploy lane; pass false for non-deploying projects.",
+    description: "Create a new project in the store.  When ideaId is given, the idea is consumed (status seeded) and its title + description become the project's initial feature-request ticket (created deterministically — linked to the new project). deployable is REQUIRED: pass true when the project ships as a container/site (has a Dockerfile) so Forgejo CI builds its image and Flux deploys it; pass false for non-deploying projects.",
     inputSchema: {
       type: "object",
       properties: {
         name: { type: "string", description: "Project name" },
         description: { type: "string", description: "Project description / goals" },
         ideaId: { type: "number", description: "Id of the idea this project is seeded from (optional)" },
-        deployable: { type: "boolean", description: "REQUIRED. Whether this project deploys (has a Dockerfile / ships as a container or site). Only deployable projects get merged work parked in the deploy lane." },
-        deployPort: { type: "number", description: "Host port to serve the deployed site on (optional — auto-assigned the next free port when deployable and omitted)" },
+        deployable: { type: "boolean", description: "REQUIRED. Whether this project deploys (has a Dockerfile / ships as a container or site). Deployable projects get a gitops app manifest committed to thecollective-gitops." },
       },
       required: ["name", "deployable"],
       additionalProperties: false,
@@ -112,11 +111,7 @@ export const TOOLS: CollectiveTool[] = [
         throw new Error("create_project requires 'deployable' (true when the project ships as a container/site, false otherwise)");
       }
       const deployable = Boolean(args.deployable);
-      let deployPort: number | undefined;
-      if (deployable) {
-        deployPort = args.deployPort !== undefined ? Number(args.deployPort) : projects.nextFreePort(ctx.db);
-      }
-      return text(projects.createProject(ctx.db, { name: String(args.name), description: args.description ? String(args.description) : undefined, ideaId: args.ideaId ? Number(args.ideaId) : undefined, ownerId: ctx.actorId, deployable, deployPort }, { actorId: ctx.actorId, actorRole: ctx.actorRole, actorEmail: ctx.actorEmail }));
+      return text(projects.createProject(ctx.db, { name: String(args.name), description: args.description ? String(args.description) : undefined, ideaId: args.ideaId ? Number(args.ideaId) : undefined, ownerId: ctx.actorId, deployable }, { actorId: ctx.actorId, actorRole: ctx.actorRole, actorEmail: ctx.actorEmail }));
     },
   },
   {
@@ -130,13 +125,12 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "update_project",
-    description: "Edit a project: mark it deployable (has a Dockerfile / ships as a container or site) so merged work goes to the deploy lane, or clear it; set its deploy port; advance a project's lifecycle stage (idea -> spec -> in_progress -> shipped).",
+    description: "Edit a project: mark it deployable (has a Dockerfile / ships as a container or site) so Forgejo CI builds its image and Flux deploys it, or clear it; advance a project's lifecycle stage (idea -> spec -> in_progress -> shipped).",
     inputSchema: {
       type: "object",
       properties: {
         projectId: { type: "number", description: "Id of the project to edit" },
-        deployable: { type: "boolean", description: "Whether this project deploys (Dockerfile/site). Only deployable projects get merged work parked in the deploy lane." },
-        deployPort: { type: "number", description: "Host port to serve the deployed site on (optional)" },
+        deployable: { type: "boolean", description: "Whether this project deploys (Dockerfile/site). Deployable projects get a gitops app manifest committed to thecollective-gitops." },
         status: { type: "string", enum: ["idea", "spec", "in_progress", "shipped"], description: "Lifecycle stage (idea -> spec -> in_progress -> shipped)" },
         name: { type: "string", description: "New project name (optional)" },
         description: { type: "string", description: "New description (optional)" },
@@ -150,7 +144,6 @@ export const TOOLS: CollectiveTool[] = [
         name: args.name !== undefined ? String(args.name) : undefined,
         description: args.description !== undefined ? String(args.description) : undefined,
         deployable: args.deployable !== undefined ? Boolean(args.deployable) : undefined,
-        deployPort: args.deployPort !== undefined ? Number(args.deployPort) : undefined,
         status: args.status !== undefined ? String(args.status) as any : undefined,
       }, { actorId: ctx.actorId, actorRole: ctx.actorRole, actorEmail: ctx.actorEmail });
       return text(out ?? "not found");
@@ -297,7 +290,7 @@ export const TOOLS: CollectiveTool[] = [
       return text({
         ...issue,
         project: project
-          ? { id: project.id, name: project.name, status: project.status, git_repo: project.git_repo, deployable: project.deployable, deploy_port: project.deploy_port }
+          ? { id: project.id, name: project.name, status: project.status, git_repo: project.git_repo, deployable: project.deployable }
           : undefined,
       });
     },
@@ -652,7 +645,7 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "create_repo",
-    description: "Provision a git repository on the configured host for a project (manager: complete project setup). The new repo is deterministically seeded with an initial README.md (project name + description) committed on main, so agents always have a base branch to work against.",
+    description: "Provision a git repository on the configured host for a project (manager: complete project setup). The new repo is deterministically seeded on main with a README (project name + description), a stand-in Bun hello-world server, a Dockerfile, and the Forgejo build/push workflow. Deployable projects also get gitops manifests committed to thecollective-gitops (namespace, Deployment, Service, Ingress <slug>.schell.io, Flux image automation), so the hostname is active immediately.",
     inputSchema: {
       type: "object",
       properties: {
@@ -664,15 +657,16 @@ export const TOOLS: CollectiveTool[] = [
     async run(args, ctx) {
       assertCan(ctx.actorRole, "projects.create");
       if (!ctx.git) return "ERROR: git host not configured";
-      const project = ctx.db.get<{ id: number; name: string; description: string }>("SELECT id, name, description FROM projects WHERE id = ?", Number(args.projectId));
+      const project = ctx.db.get<{ id: number; name: string; description: string; deployable: number }>("SELECT id, name, description, deployable FROM projects WHERE id = ?", Number(args.projectId));
       if (!project) return "ERROR: project not found";
       const repo = await ctx.git.createRepo({
         name: project.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "project-" + project.id,
         description: project.description || undefined,
         // README title/description come from the project's DISPLAY data (the
         // repo name is a slug — "aipedia" — while the README should say
-        // "AIPedia").
+        // "AIPedia"). Deployable projects also get gitops manifests.
         readme: { title: project.name, description: project.description },
+        deployable: project.deployable === 1,
       });
       ctx.db.run("UPDATE projects SET git_host = ?, git_repo = ?, updated_at = ? WHERE id = ?", ctx.git.kind, repo.fullName, Date.now(), project.id);
       return text({ projectId: project.id, repo: repo.fullName, cloneUrl: repo.cloneUrl });
@@ -893,7 +887,7 @@ export const TOOLS: CollectiveTool[] = [
   },
   {
     name: "trigger_deploy",
-    description: "Trigger the guarded deploy of a release. Enforces readiness: every issue in the release must be done (and CI green when a git host is configured). Moves the release to 'deploying' for the deterministic deploy-runner (release manager role).",
+    description: "Trigger the guarded deploy of a release. Enforces readiness: every issue in the release must be done (and CI green when a git host is configured). Moves the release to 'deploying'; the release manager marks it 'deployed' once Forgejo CI + Flux report success (release manager role).",
     inputSchema: {
       type: "object",
       properties: { releaseId: { type: "number", description: "Id of the release to deploy" } },

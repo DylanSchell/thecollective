@@ -56,30 +56,8 @@ interface ProjectRow {
   id: number; name: string; description: string; status: string;
   owner_id: number | null; idea_id: number | null;
   git_host: string | null; git_repo: string | null;
-  deployable: number; deploy_port: number | null;
-  env_vars: string | null;
+  deployable: number;
   created_at: number; updated_at: number;
-}
-
-/** Parse the projects.env_vars JSON column (a key -> value map) into an object. */
-export function parseEnvVars(raw: string | null | undefined): Record<string, string> {
-  if (!raw) return {};
-  try {
-    const obj = JSON.parse(raw);
-    if (obj && typeof obj === "object" && !Array.isArray(obj)) {
-      const out: Record<string, string> = {};
-      for (const [k, v] of Object.entries(obj)) if (k) out[k] = String(v);
-      return out;
-    }
-    return {};
-  } catch {
-    return {};
-  }
-}
-
-/** Serialize a key -> value map into the projects.env_vars JSON column. */
-export function serializeEnvVars(env: Record<string, string> | undefined): string {
-  return JSON.stringify(env ?? {});
 }
 
 function rowToProject(row: ProjectRow): Project {
@@ -88,29 +66,12 @@ function rowToProject(row: ProjectRow): Project {
     owner_id: row.owner_id, idea_id: row.idea_id,
     git_host: row.git_host, git_repo: row.git_repo,
     deployable: row.deployable === 1,
-    deploy_port: row.deploy_port ?? null,
-    env_vars: parseEnvVars(row.env_vars),
     created_at: row.created_at, updated_at: row.updated_at,
   };
 }
 
 export function listProjects(db: Db): Project[] {
   return db.query<ProjectRow>("SELECT * FROM projects ORDER BY updated_at DESC").map(rowToProject);
-}
-
-/**
- * Smallest free host port >= base not already allocated to another project's
- * deploy_port (8081 is the first site port — marketing site). Deterministic:
- * with the same allocation set the same port is returned, so agents always
- * agree on the next slot and never collide on a port.
- */
-export function nextFreePort(db: Db, base = 8081): number {
-  const used = new Set(
-    db.query<{ deploy_port: number }>("SELECT deploy_port FROM projects WHERE deploy_port IS NOT NULL").map((r) => r.deploy_port),
-  );
-  let port = base;
-  while (used.has(port)) port++;
-  return port;
 }
 
 export function getProject(db: Db, id: number): Project | undefined {
@@ -120,15 +81,14 @@ export function getProject(db: Db, id: number): Project | undefined {
 
 export function createProject(
   db: Db,
-  opts: { name: string; description?: string; ownerId?: number; ideaId?: number; gitHost?: string; gitRepo?: string; deployable?: boolean; deployPort?: number; envVars?: Record<string, string> },
+  opts: { name: string; description?: string; ownerId?: number; ideaId?: number; gitHost?: string; gitRepo?: string; deployable?: boolean },
   actor?: ActivityActor,
 ): Project {
   const now = Date.now();
   const { lastInsertRowid } = db.run(
-    "INSERT INTO projects (name, description, status, owner_id, idea_id, git_host, git_repo, deployable, deploy_port, env_vars, created_at, updated_at) VALUES (?, ?, 'idea', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO projects (name, description, status, owner_id, idea_id, git_host, git_repo, deployable, created_at, updated_at) VALUES (?, ?, 'idea', ?, ?, ?, ?, ?, ?, ?)",
     opts.name, opts.description ?? "", opts.ownerId ?? null, opts.ideaId ?? null,
-    opts.gitHost ?? null, opts.gitRepo ?? null, opts.deployable ? 1 : 0, opts.deployPort ?? null,
-    serializeEnvVars(opts.envVars), now, now,
+    opts.gitHost ?? null, opts.gitRepo ?? null, opts.deployable ? 1 : 0, now, now,
   );
   // Seeding an idea into a project consumes it: an idea that is already turned
   // into a project must not stay in the manager's pending queue ("open") forever.
@@ -163,7 +123,7 @@ export function createProject(
 export function updateProject(
   db: Db,
   id: number,
-  patch: { name?: string; description?: string; ownerId?: number | null; ideaId?: number | null; gitHost?: string | null; gitRepo?: string | null; deployable?: boolean; deployPort?: number | null; envVars?: Record<string, string>; status?: ProjectStatus },
+  patch: { name?: string; description?: string; ownerId?: number | null; ideaId?: number | null; gitHost?: string | null; gitRepo?: string | null; deployable?: boolean; status?: ProjectStatus },
   actor?: ActivityActor,
 ): Project | undefined {
   const prev = getProject(db, id);
@@ -177,8 +137,6 @@ export function updateProject(
   if (patch.gitHost !== undefined) { sets.push("git_host = ?"); params.push(patch.gitHost); }
   if (patch.gitRepo !== undefined) { sets.push("git_repo = ?"); params.push(patch.gitRepo); }
   if (patch.deployable !== undefined) { sets.push("deployable = ?"); params.push(patch.deployable ? 1 : 0); }
-  if (patch.deployPort !== undefined) { sets.push("deploy_port = ?"); params.push(patch.deployPort); }
-  if (patch.envVars !== undefined) { sets.push("env_vars = ?"); params.push(serializeEnvVars(patch.envVars)); }
   if (patch.status !== undefined) { sets.push("status = ?"); params.push(patch.status); }
   if (sets.length === 0) return prev;
   sets.push("updated_at = ?");
@@ -418,7 +376,7 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
         }));
       const deployable = listReleases(db, { status: "ready" }).map((r): WorkItem => ({
         kind: "issue", id: r.id, title: "Release ready to deploy: " + r.name,
-        hint: "Release is 'ready' — trigger the deploy (trigger_deploy) so the deterministic deploy-runner ships it.",
+        hint: "Release is 'ready' — trigger the deploy (trigger_deploy); Forgejo CI + Flux ship it and the release manager marks it deployed.",
       }));
       return [...draftItems, ...ready, ...deployable];
     }
@@ -458,5 +416,3 @@ export function updateProjectGit(db: Db, id: number, gitHost: string, gitRepo: s
   }
   return project;
 }
-
-export * from "./env-expect.js";

@@ -29,9 +29,6 @@ export interface Project {
   owner_id: number | null; idea_id: number | null;
   git_host: string | null; git_repo: string | null;
   deployable: boolean;
-  deploy_port: number | null;
-  /** Environment variables passed to the deployed container's docker run (key -> value). */
-  env_vars: Record<string, string>;
   created_at: number; updated_at: number;
 }
 export interface Issue {

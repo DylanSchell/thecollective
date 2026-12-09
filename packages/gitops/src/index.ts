@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createGitHostProvider, type GitHostProvider, type PullRequest, type GitRepo } from "@collective/gitproviders";
 
 /**
@@ -74,38 +74,224 @@ export function buildSeedReadme(title: string, description?: string): string {
   return desc ? `# ${title.trim()}\n\n${desc}\n` : `# ${title.trim()}\n`;
 }
 
+/** README for a provisioned app: what it is + how to run the stand-in server. */
+export function buildAppReadme(title: string, description?: string): string {
+  return buildSeedReadme(title, description) +
+    "\n## Development\n\n" +
+    "Run the hello-world server:\n\n" +
+    "```bash\nbun run server.ts\n```\n\n" +
+    "It listens on http://localhost:3000 by default (override with `PORT`).\n";
+}
+
+/** DNS-safe repo/namespace slug. Mirrors the API's create-repo naming rule. */
+export function repoSlug(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "app";
+}
+
+/** The simplest Bun hello-world server. */
+export function buildHelloServer(title: string): string {
+  return `const title = ${JSON.stringify(title)};\n\n` +
+    "Bun.serve({\n" +
+    "  port: Number(process.env.PORT ?? 3000),\n" +
+    "  hostname: \"0.0.0.0\",\n" +
+    "  fetch() {\n" +
+    "    return new Response(\`Hello from \${title}!\\n\`, {\n" +
+    "      headers: { \"content-type\": \"text/plain; charset=utf-8\" },\n" +
+    "    });\n" +
+    "  },\n" +
+    "});\n" +
+    "console.log(\"listening on :\" + (process.env.PORT ?? 3000));\n";
+}
+
+/** Stand-in Dockerfile: Bun runtime, fixed internal port 3000. */
+export function buildDockerfile(): string {
+  return [
+    "FROM oven/bun:1.4",
+    "WORKDIR /app",
+    "COPY server.ts ./",
+    "ENV PORT=3000",
+    "EXPOSE 3000",
+    'CMD ["bun", "run", "server.ts"]',
+    "",
+  ].join("\n");
+}
+
+/** Forgejo Actions build/push workflow (same remote-BuildKit shape as the apps). */
+export function buildDockerWorkflow(image: string): string {
+  return `name: Build and push image (Forgejo)\n\n` +
+    `# Native image build on the home-network k3s runner (central BuildKit, remote\n` +
+    `# driver). Registry creds come from the thecollective ORG secrets (inherited by\n` +
+    `# every org repo).\n\n` +
+    `on:\n` +
+    `  push:\n` +
+    `    branches: [main]\n` +
+    `  workflow_dispatch:\n\n` +
+    `env:\n` +
+    `  IMAGE: ${image}\n\n` +
+    `jobs:\n` +
+    `  build:\n` +
+    `    runs-on: ubuntu-latest\n` +
+    `    steps:\n` +
+    `      - name: Check out the repo\n` +
+    `        uses: actions/checkout@v4\n` +
+    `      - name: Set up Docker Buildx (remote BuildKit)\n` +
+    `        uses: docker/setup-buildx-action@v4\n` +
+    `        with:\n` +
+    `          driver: remote\n` +
+    `          endpoint: \${{ env.BUILDKIT_HOST }}\n` +
+    `      - name: Log in to Forgejo registry\n` +
+    `        uses: docker/login-action@v3\n` +
+    `        with:\n` +
+    `          registry: forgejo.schell.io\n` +
+    `          username: \${{ secrets.REGISTRY_USERNAME }}\n` +
+    `          password: \${{ secrets.REGISTRY_PASSWORD }}\n` +
+    `      - name: Build and push\n` +
+    `        uses: docker/build-push-action@v6\n` +
+    `        with:\n` +
+    `          context: .\n` +
+    `          push: true\n` +
+    `          tags: |\n` +
+    `            # Only the stable \`main\` tag (mutable, overwritten each build). No\n` +
+    `            # sha-<sha> tag — that accumulates an immutable image per build and\n` +
+    `            # clutters the registry. Flux image-automation tracks the \`main\`\n` +
+    `            # tag's digest to roll the Deployment.\n` +
+    `            \${{ env.IMAGE }}:main\n`;
+}
+
+/** Files committed to a freshly provisioned app repo. */
+export function buildAppRepoFiles(opts: { title: string; description?: string; slug: string; imageRepo: string }): Record<string, string> {
+  return {
+    "README.md": buildAppReadme(opts.title, opts.description),
+    "Dockerfile": buildDockerfile(),
+    "server.ts": buildHelloServer(opts.title),
+    ".forgejo/workflows/docker.yml": buildDockerWorkflow(opts.imageRepo),
+  };
+}
+
+/** Gitops manifests for a provisioned app (minimal stateless Bun workload). */
+export function buildGitopsAppFiles(opts: { slug: string; imageRepo: string }): Record<string, string> {
+  const { slug, imageRepo } = opts;
+  const app = `apps/${slug}`;
+  const host = `${slug}.schell.io`;
+  const labels = `  labels:\n    app.kubernetes.io/name: ${slug}\n    app.kubernetes.io/part-of: thecollective\n`;
+  return {
+    [`${app}/namespace.yaml`]: `apiVersion: v1\nkind: Namespace\nmetadata:\n  name: ${slug}\n  labels:\n    app.kubernetes.io/part-of: thecollective\n`,
+    [`${app}/externalsecret.yaml`]: `apiVersion: external-secrets.io/v1\nkind: ExternalSecret\nmetadata:\n  name: forgejo-registry\n  namespace: ${slug}\nspec:\n  secretStoreRef:\n    kind: ClusterSecretStore\n    name: vault\n  target:\n    name: forgejo-registry\n    template:\n      type: kubernetes.io/dockerconfigjson\n      data:\n        .dockerconfigjson: "{{ .dockerconfigjson }}"\n  data:\n    - secretKey: dockerconfigjson\n      remoteRef:\n        key: secret/cluster/forgejo-registry\n        property: dockerconfigjson\n`,
+    [`${app}/deployment.yaml`]: `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: ${slug}\n  namespace: ${slug}\n${labels}spec:\n  replicas: 1\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: ${slug}\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: ${slug}\n        app.kubernetes.io/part-of: thecollective\n    spec:\n      imagePullSecrets:\n        - name: forgejo-registry\n      containers:\n        - name: ${slug}\n          image: ${imageRepo}:main # {"$imagepolicy": "${slug}:${slug}-main"}\n          imagePullPolicy: Always\n          ports:\n            - containerPort: 3000\n              name: http\n          resources:\n            requests:\n              cpu: 50m\n              memory: 64Mi\n            limits:\n              cpu: 200m\n              memory: 128Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: http\n            initialDelaySeconds: 5\n            periodSeconds: 10\n          livenessProbe:\n            httpGet:\n              path: /\n              port: http\n            initialDelaySeconds: 15\n            periodSeconds: 20\n`,
+    [`${app}/service.yaml`]: `apiVersion: v1\nkind: Service\nmetadata:\n  name: ${slug}\n  namespace: ${slug}\n${labels}spec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: ${slug}\n  ports:\n    - name: http\n      port: 3000\n      targetPort: http\n`,
+    [`${app}/ingress.yaml`]: `apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: ${slug}\n  namespace: ${slug}\n${labels}  annotations:\n    cert-manager.io/cluster-issuer: cloudflare\nspec:\n  ingressClassName: nginx\n  tls:\n    - hosts:\n        - ${host}\n      secretName: ${slug}-tls\n  rules:\n    - host: ${host}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: ${slug}\n                port:\n                  name: http\n`,
+    [`${app}/imagerepository.yaml`]: `apiVersion: image.toolkit.fluxcd.io/v1\nkind: ImageRepository\nmetadata:\n  name: ${slug}\n  namespace: ${slug}\nspec:\n  image: ${imageRepo}\n  interval: 1m\n  provider: generic\n  secretRef:\n    name: forgejo-registry\n  exclusionList:\n  - ^.*\\.sig$\n`,
+    [`${app}/imagepolicy.yaml`]: `apiVersion: image.toolkit.fluxcd.io/v1\nkind: ImagePolicy\nmetadata:\n  name: ${slug}-main\n  namespace: ${slug}\nspec:\n  digestReflectionPolicy: Always\n  filterTags:\n    pattern: ^main$\n  imageRepositoryRef:\n    name: ${slug}\n  interval: 1m\n  policy:\n    alphabetical:\n      order: asc\n`,
+    [`${app}/imageupdateautomation.yaml`]: `apiVersion: image.toolkit.fluxcd.io/v1\nkind: ImageUpdateAutomation\nmetadata:\n  name: ${slug}\n  namespace: ${slug}\nspec:\n  git:\n    checkout:\n      ref:\n        branch: main\n    commit:\n      author:\n        email: flux@thecollective.local\n        name: flux\n    push:\n      branch: main\n  interval: 1m\n  sourceRef:\n    kind: GitRepository\n    name: thecollective-gitops\n    namespace: thecollective-gitops\n  update:\n    path: ${app}\n    strategy: Setters\n`,
+    [`${app}/kustomization.yaml`]: `apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - namespace.yaml\n  - externalsecret.yaml\n  - deployment.yaml\n  - service.yaml\n  - ingress.yaml\n  - imagerepository.yaml\n  - imagepolicy.yaml\n  - imageupdateautomation.yaml\n`,
+  };
+}
+
+/** Append the new app to the root gitops kustomization (idempotent). */
+export function appendGitopsAppToKustomization(content: string, slug: string): string {
+  const entry = `  - apps/${slug}`;
+  if (content.includes(entry)) return content;
+  if (!/^resources:\s*$/m.test(content)) {
+    throw new Error("gitops root kustomization.yaml has no resources: block");
+  }
+  return content.replace(/^resources:\s*$/m, `resources:\n${entry}`);
+}
+
+/** The gitops repo owner/name (env override: GITOPS_REPO=owner/repo). */
+export function gitopsRepoFromEnv(env: NodeJS.ProcessEnv = process.env): { owner: string; repo: string } {
+  const raw = env.GITOPS_REPO?.trim() || "thecollective/thecollective-gitops";
+  const [owner, repo] = raw.split("/", 2);
+  if (!owner || !repo) throw new Error(`GITOPS_REPO must be owner/repo (got ${JSON.stringify(raw)})`);
+  return { owner, repo };
+}
+
+function writeFiles(dir: string, files: Record<string, string>): void {
+  for (const [path, content] of Object.entries(files)) {
+    const full = join(dir, path);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  }
+}
+
+const GIT = process.env.GIT_BIN || (existsSync("/usr/bin/git") ? "/usr/bin/git" : "git");
+
+function runGit(cwd: string, args: string[]): string {
+  return execFileSync(GIT, args, { cwd, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+}
+
 /**
- * Deterministic repo seed (no LLM): give a newly created EMPTY repo a `main`
- * branch with an initial commit containing a README.md (project name + initial
- * description). Without this, a fresh repo has no base branch at all — the
- * PR discipline forbids agents pushing to main, so the first dev agent cannot
- * open a PR against a non-existent main (observed on the AIPedia seed: the dev
- * committed on a feature branch but could not establish the base branch).
- *
- * Runs in its own throwaway temp dir (never the agent workspace), so the
- * workspace's pre-push hook (which blocks refs/heads/main) does not apply —
- * this is deterministic infrastructure, the same class as the deploy-runner.
- * Uses the provider's authenticated push URL (token embedded).
+ * Deterministic app-repo seed (no LLM): a new repo gets a `main` branch with a
+ * README, a stand-in Bun hello-world server, a Dockerfile, and the Forgejo
+ * build/push workflow. Without a base branch, the first dev agent cannot open
+ * a PR; without the workflow, the new app would never publish an image.
  */
-export function seedEmptyRepo(
+export function seedProjectRepo(
   repo: Pick<GitRepo, "owner" | "name">,
   pushUrl: string,
-  opts: { title: string; description?: string; author?: { name: string; email: string } },
+  opts: { title: string; description?: string; slug: string; imageRepo: string; author?: { name: string; email: string } },
 ): void {
   const dir = mkdtempSync(join(tmpdir(), "collective-seed-"));
   const author = opts.author ?? { name: "The Collective", email: "thecollective@thecollective.local" };
   try {
-    const run = (args: string[], cwd = dir) =>
-      execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
-    run(["init", "-q"]);
-    run(["checkout", "-q", "-b", "main"]);
-    writeFileSync(join(dir, "README.md"), buildSeedReadme(opts.title, opts.description));
-    run(["add", "README.md"]);
-    run(["-c", "user.name=" + author.name, "-c", "user.email=" + author.email, "commit", "-q", "-m", "chore: seed repository with initial project README"]);
-    run(["remote", "add", "origin", pushUrl]);
-    run(["push", "-q", "-u", "origin", "main"]);
+    runGit(dir, ["init", "-q"]);
+    runGit(dir, ["checkout", "-q", "-b", "main"]);
+    writeFiles(dir, buildAppRepoFiles(opts));
+    runGit(dir, ["add", "-A"]);
+    runGit(dir, ["-c", "user.name=" + author.name, "-c", "user.email=" + author.email, "commit", "-q", "-m", `chore: seed ${opts.slug} hello-world app and CI`]);
+    runGit(dir, ["remote", "add", "origin", pushUrl]);
+    runGit(dir, ["push", "-q", "-u", "origin", "main"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Commit the app's gitops manifests directly to the gitops repo main branch.
+ * Flux reconciles immediately; the ingress hostname is active before the first
+ * image exists. Idempotent: a second call with no changes makes no commit.
+ */
+export function seedGitopsApp(
+  host: Pick<GitHostProvider, "pushUrl">,
+  opts: { slug: string; imageRepo: string; gitopsRepo?: { owner: string; repo: string } },
+): void {
+  const gitops = opts.gitopsRepo ?? gitopsRepoFromEnv();
+  const dir = mkdtempSync(join(tmpdir(), "collective-gitops-seed-"));
+  try {
+    runGit(dir, ["clone", "-q", "--depth", "1", host.pushUrl(gitops.owner, gitops.repo), dir]);
+    writeFiles(dir, buildGitopsAppFiles(opts));
+    const rootPath = join(dir, "kustomization.yaml");
+    writeFileSync(rootPath, appendGitopsAppToKustomization(readFileSync(rootPath, "utf8"), opts.slug));
+    if (!runGit(dir, ["status", "--porcelain"]).trim()) return;
+    runGit(dir, ["add", "-A"]);
+    runGit(dir, ["-c", "user.name=The Collective", "-c", "user.email=thecollective@thecollective.local", "commit", "-q", "-m", `feat(gitops): add ${opts.slug} app manifests`]);
+    try {
+      runGit(dir, ["push", "-q", "origin", "main"]);
+    } catch {
+      // Concurrent provisioning can race the direct-main push; rebase once.
+      runGit(dir, ["pull", "--rebase", "origin", "main"]);
+      runGit(dir, ["push", "-q", "origin", "main"]);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Full provisioning: seed the app repo (README/Dockerfile/server/workflow) and,
+ * for a deployable project, commit its gitops app manifests to main.
+ */
+export function provisionProjectRepo(
+  host: Pick<GitHostProvider, "pushUrl">,
+  repo: Pick<GitRepo, "owner" | "name">,
+  opts: { title: string; description?: string; deployable?: boolean; gitopsRepo?: { owner: string; repo: string } },
+): void {
+  const slug = repoSlug(repo.name);
+  const imageRepo = `forgejo.schell.io/${repo.owner}/${repo.name}`;
+  seedProjectRepo(repo, host.pushUrl(repo.owner, repo.name), {
+    title: opts.title, description: opts.description, slug, imageRepo,
+  });
+  if (opts.deployable) {
+    seedGitopsApp(host, { slug, imageRepo, gitopsRepo: opts.gitopsRepo });
   }
 }
 /** A git working directory plus the remote host used to open PRs. */
@@ -122,7 +308,7 @@ export class GitWorkspace {
   /** Run a git command, returning stdout trimmed. Throws with stderr on failure. */
   private git(args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
-      execFile("git", args, { cwd: this.workdir }, (err, stdout, stderr) => {
+      execFile(GIT, args, { cwd: this.workdir }, (err, stdout, stderr) => {
         if (err) {
           reject(new Error((stderr || err.message).trim()));
         } else {
@@ -330,19 +516,27 @@ export class GitWorkspace {
   }
 
   /** Provision a new repository on the git host (manager: project setup). */
-  async createRepo(input: { name: string; description?: string; private?: boolean; owner?: string; readme?: { title?: string; description?: string } }): Promise<GitRepo> {
+  async createRepo(input: {
+    name: string; description?: string; private?: boolean; owner?: string;
+    readme?: { title?: string; description?: string };
+    deployable?: boolean;
+    gitopsRepo?: { owner: string; repo: string };
+  }): Promise<GitRepo> {
     const repo = await this.provider.createRepo({
       name: input.name,
       description: input.description,
       private: input.private ?? false,
       owner: input.owner,
     });
-    // Deterministic seed: a freshly provisioned repo must have a main branch with
-    // the initial README (project name + description) BEFORE any agent touches it
-    // — otherwise the first dev cannot open a PR against a non-existent main.
-    seedEmptyRepo(repo, this.provider.pushUrl(repo.owner, repo.name), {
+    // Deterministic provisioning: seed the app repo (README/Dockerfile/server/
+    // workflow) BEFORE any agent touches it — otherwise the first dev cannot
+    // open a PR against a non-existent main. Deployable projects also get their
+    // gitops manifests committed to thecollective-gitops main.
+    provisionProjectRepo(this.provider, repo, {
       title: input.readme?.title ?? input.name,
       description: input.readme?.description ?? input.description,
+      deployable: input.deployable,
+      gitopsRepo: input.gitopsRepo,
     });
     return repo;
   }
@@ -353,7 +547,7 @@ export function resolveRepoRoot(start: string = process.cwd()): string {
   // stdio piped so a missing .git (e.g. the API container, which has no repo)
   // doesn't spam the parent's console with git's "fatal: not a git repository"
   // on every failed resolution — the caller catches the throw and falls back.
-  return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: start, stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
+  return execFileSync(GIT, ["rev-parse", "--show-toplevel"], { cwd: start, stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
 }
 
 /**

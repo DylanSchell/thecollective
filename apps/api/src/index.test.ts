@@ -2086,37 +2086,6 @@ describe("issue watchers / Following view (issue #389)", () => {
   });
 });
 
-describe("GET /api/projects/:id/env-config (issue #327)", () => {
-  it("404s for an unknown project", async () => {
-    const { db } = seedDb();
-    const { app } = createApp(db);
-    const res = await req(app, "/api/projects/9999/env-config");
-    expect(res.status).toBe(404);
-  });
-
-  it("returns the no-repo empty state when the project has no git repo", async () => {
-    const { db } = seedDb();
-    const { app } = createApp(db);
-    const p = createProject(db, { name: "Plain", deployable: true, deployPort: 8088, envVars: { PORT: "8088" } });
-    const res = await req(app, `/api/projects/${p.id}/env-config`);
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { configured: Record<string, string>; expected: unknown[]; emptyState: string };
-    expect(body.configured).toEqual({ PORT: "8088" });
-    expect(body.expected).toEqual([]);
-    expect(body.emptyState).toBe("no-repo");
-  });
-
-  it("degrades to no-repo when a git repo exists but no git host is configured", async () => {
-    const { db } = seedDb();
-    const { app } = createApp(db);
-    const p = createProject(db, { name: "Booker", deployable: true, gitHost: "forgejo", gitRepo: "thecollective/booker" });
-    const res = await req(app, `/api/projects/${p.id}/env-config`);
-    const body = (await res.json()) as { emptyState: string };
-    expect(res.status).toBe(200);
-    expect(body.emptyState).toBe("no-repo");
-  });
-});
-
 describe("guarded import of issues from CSV/JSON (issue #367)", () => {
   it("imports valid rows and skips invalid rows via POST /api/issues/import", async () => {
     const { db, devon } = seedDb();

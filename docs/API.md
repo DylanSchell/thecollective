@@ -44,7 +44,7 @@ On connect you receive a hello event, then push events as they happen:
 | GET | `/api/projects` | List projects |
 | GET | `/api/projects/:id` | Get one project |
 | POST | `/api/projects` | Create a project: `{"name": string, "description"?: string, "ownerId"?: number, "ideaId"?: number}` |
-| POST | `/api/projects/:id/git-repo` | Provision a git repo on the configured host (Forgejo/GitHub) and attach it to the project. Requires `GIT_HOST_*` env; returns `502` with the host error on failure. |
+| POST | `/api/projects/:id/git-repo` | Provision a git repo on the configured host (Forgejo/GitHub) and attach it to the project. Seeds README/Dockerfile/hello-world server/Forgejo CI workflow on `main`; deployable projects also commit their gitops manifests to `thecollective-gitops`. Requires `GIT_HOST_*` env; returns `502` with the host error on failure. |
 
 ## Issues & board
 
@@ -64,12 +64,12 @@ On connect you receive a hello event, then push events as they happen:
 | POST | `/api/releases` | Create a draft release: `{"name": string, "description"?: string, "projectId"?: number}` |
 | GET | `/api/releases/:id` | Release + its issues + computed readiness (`{release, issues, readiness}`) |
 | PATCH | `/api/releases/:id` | Update name/description/status (lifecycle-validated): `{"name"?: string, "description"?: string, "status"?: "draft"|...}` |
-| POST | `/api/releases/:id/deploy` | Trigger deploy: readiness-enforced, moves to `deploying` for the deploy-runner |
+| POST | `/api/releases/:id/deploy` | Trigger deploy: readiness-enforced, moves to `deploying` (CI + Flux ship it) |
 
 A release is **ready** when every issue in it is `done` and default-branch CI is green.
 Mutating/deploy actions are gated by `releases.create`/`releases.update`/`releases.deploy`
-(release role). The deterministic deploy-runner (`apps/deploy-runner`) watches `deploying`
-releases and executes the guarded runbook, then marks them `deployed`/`rolled_back`.
+(release role). Forgejo CI builds/publishes the images and Flux reconciles the app
+Deployments; the release manager marks the release `deployed`/`rolled_back` once that lands.
 
 ## Agent interface
 

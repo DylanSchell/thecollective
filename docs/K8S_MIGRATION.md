@@ -510,6 +510,27 @@ be re-dispatched until the session idles. Not a k8s issue.
 LLM endpoint is the OMV aggregator; simpler model↔persona mapping (Dylan
 rotates models). Deferred until the platform is running.
 
+## Project host-port / env-var retirement (2026-12-09)
+
+The dashboard project editor's `deploy_port` + `env_vars` fields were compose-era
+host-port assignments. They are meaningless on k8s (each app is its own
+Deployment/Service) and every live setting was validated against
+`thecollective-gitops` + the app image defaults:
+
+| Project | DB port | Flux/image port | DB env vars → Flux/image |
+| --- | --- | --- | --- |
+| Public marketing site | 8081 | **80** | — (nginx image) |
+| Aircade | 8084 | **80** | — (nginx image) |
+| AIPedia | 8085 | **80** | `PORT=80` → image `ENV PORT=80`; LLM vars → Flux overrides; `CACHE_DIR` → image default `/cache` + volume |
+| Horse Tinder | 8086 | **8086** | `PORT=8086` → image `ENV PORT=8086` |
+| News researcher | 8087 | **8087** | `PORT`/`HOST` → app defaults; LLM vars → Flux overrides; `LLM_TIMEOUT_MS` → Flux env; `CACHE_DIR`/`CACHE_TTL_MS` → app defaults + volume |
+| Booker | 8088 | **8082** | — (image `ENV PORT=8082`) |
+| The Collective | — | **3000** | Flux env (`PORT=3000`) |
+
+So no host-port setting survives. The columns (`deploy_port`, `env_vars`) are
+dropped on the next API migration (`DROP_COLUMN_SQL`), and the dashboard
+project-config editor is gone. Workloads use their stack's default port.
+
 ## Known issues (Collective tasks, not migration blockers)
 
 - **aircade CI unit test** fails on the k3s runner (`scoreCard.ts:84`

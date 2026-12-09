@@ -541,12 +541,9 @@ export function enforceSeniorFallback(db: Db, busyEmails: Set<string> = new Set(
 }
 
 /**
- * Deterministically route a merged issue's lane (issue #47). The deploy lane is
- * a state transition that ONLY a successful, verified merge may cause: a
- * deployable project's merged issue lands in 'deploy' (owned by the
- * deterministic deploy-runner — the implementer stays the assignee for
- * attribution, the runner closes it when shipped), otherwise it goes straight
- * to 'done'. Agents never judge the lane by hand.
+ * Deterministically route a merged issue's lane. A merge always routes straight
+ * to 'done': deploys are automatic via Forgejo CI + Flux image automation, so
+ * there is no deploy lane anymore. Agents never judge the lane by hand.
  */
 export function routeMergedIssue(
   db: Db,
@@ -577,10 +574,8 @@ export function canEditStatus(db: Db, id: number, next: IssueStatus, opts: { act
   if (next === "deploy") return false; // only a verified merge enters deploy
   const cur = getIssue(db, id);
   if (!cur) return true;
-  // A merged, deployable issue sits in 'deploy' until shipped+verified. The
-  // ONLY exit from the deploy lane is the deterministic shipping-completion
-  // (deploy -> done) performed by the deploy-runner after a successful deploy;
-  // agents must not drag it back into the pipeline.
+  // Legacy deploy rows may only move to done: agents must not drag them back
+  // into the pipeline. New merges route straight to done (deploy lane retired).
   if (cur.status === "deploy") return next === "done";
   // Backlog: only the human operator may move it to todo (see above).
   if (cur.status === "backlog") {

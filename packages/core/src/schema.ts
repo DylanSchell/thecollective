@@ -73,8 +73,6 @@ export const SCHEMA_SQL = [
     git_host TEXT,
     git_repo TEXT,
     deployable INTEGER NOT NULL DEFAULT 0,
-    deploy_port INTEGER,
-    env_vars TEXT NOT NULL DEFAULT '{}',
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
@@ -237,8 +235,6 @@ export const MIGRATION_SQL = [
   `ALTER TABLE issues ADD COLUMN due_date INTEGER`,
   `ALTER TABLE issues ADD COLUMN position INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE projects ADD COLUMN deployable INTEGER NOT NULL DEFAULT 0`,
-  `ALTER TABLE projects ADD COLUMN deploy_port INTEGER`,
-  `ALTER TABLE projects ADD COLUMN env_vars TEXT NOT NULL DEFAULT '{}'`,
   `ALTER TABLE messages ADD COLUMN mentions TEXT NOT NULL DEFAULT '[]'`,
   `ALTER TABLE issues ADD COLUMN release_id INTEGER`,
   `ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER`,
@@ -364,4 +360,14 @@ export const MIGRATION_SQL = [
   // releaseIssues selected the whole issues table and filtered in JS (O(releases
   // × issues) on the dashboard pending-work sweep).
   `CREATE INDEX IF NOT EXISTS idx_issues_release ON issues(release_id)`,
+];
+
+/**
+ * DROP_COLUMN_SQL removes columns that have been retired. SQLite has no
+ * `IF EXISTS` for columns, so the migration runner applies these best-effort:
+ * an absent column raises, and that error is ignored.
+ */
+export const DROP_COLUMN_SQL = [
+  `ALTER TABLE projects DROP COLUMN deploy_port`,
+  `ALTER TABLE projects DROP COLUMN env_vars`,
 ];

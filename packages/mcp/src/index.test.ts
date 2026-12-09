@@ -369,37 +369,19 @@ describe("create_project requires deployable (issue: Horse Tinder shipped nothin
     expect(out).toMatch(/requires 'deployable'/);
   });
 
-  it("auto-assigns the next free port when deployable and no port given", async () => {
+  it("creates a deployable project without a host-port field", async () => {
     const { db, ctx } = seed();
     const out = await callTool("create_project", { name: "Site A", deployable: true }, ctx);
     expect(out).toMatch(/Site A/);
     const proj = projects.listProjects(db)[0];
     expect(proj.deployable).toBe(true);
-    expect(proj.deploy_port).toBe(8081);
   });
 
-  it("honors an explicit deployPort", async () => {
-    const { db, ctx } = seed();
-    await callTool("create_project", { name: "Horse Tinder", deployable: true, deployPort: 8086 }, ctx);
-    const proj = projects.listProjects(db)[0];
-    expect(proj.deploy_port).toBe(8086);
-  });
-
-  it("non-deployable projects get no port and route merged work to done (not deploy)", async () => {
+  it("non-deployable projects route merged work to done (not deploy)", async () => {
     const { db, ctx } = seed();
     await callTool("create_project", { name: "CLI tool", deployable: false }, ctx);
     const proj = projects.listProjects(db)[0];
     expect(proj.deployable).toBe(false);
-    expect(proj.deploy_port).toBeNull();
-  });
-
-  it("update_project can set deployPort on an existing project", async () => {
-    const { db, ctx } = seed();
-    await callTool("create_project", { name: "Site B", deployable: true }, ctx);
-    const proj = projects.listProjects(db)[0];
-    const out = await callTool("update_project", { projectId: proj.id, deployPort: 8090 }, ctx);
-    expect(out).not.toMatch(/not found/);
-    expect(projects.getProject(db, proj.id)!.deploy_port).toBe(8090);
   });
 });
 

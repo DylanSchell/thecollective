@@ -17,10 +17,10 @@ either not implemented or not enforced.
 | Actor | Where | Responsibility |
 |---|---|---|
 | **API + board** | `apps/api` | The single source of truth (SQLite). Session lifecycle, tool dispatch, every gate and sweep below — including the deterministic merge sweep. |
-| **Merge policy** | `maybeMergeApprovedReview` (shared mcp/api) | **Merges are deterministic — no LLM ever merges.** An open PR that is formally APPROVED (required_approvals gate) is merged by code: immediately when the APPROVED verdict lands (`review_pr`), and re-checked by the API sweep every 60s + every dispatch poll (operator token, so it works even when the reviewer's token cannot). CI blocks only when FAILING; unknown/pending (no CI) does not hold the merge. The merge is the only event that enters the deploy lane (routeMergedIssue: deployable project → deploy owned by the deterministic deploy-runner, else done). |
+| **Merge policy** | `maybeMergeApprovedReview` (shared mcp/api) | **Merges are deterministic — no LLM ever merges.** An open PR that is formally APPROVED (required_approvals gate) is merged by code: immediately when the APPROVED verdict lands (`review_pr`), and re-checked by the API sweep every 60s + every dispatch poll (operator token, so it works even when the reviewer's token cannot). CI blocks only when FAILING; unknown/pending (no CI) does not hold the merge. Every merge routes straight to done (routeMergedIssue): Forgejo CI builds/pushes the app image and Flux reconciles the app Deployment — no deploy lane, no deploy-runner, no agent judgment. |
 | **Scheduler** | `apps/agents` (agentkit) | Peek-per-role (`/api/agent/work/peek`), change fingerprint + cooldown decide run/no-run. NO LLM in the decision. Launches coordination pi runs (manager, archi) via the executor. |
-| **Dispatcher** | `apps/workers` (tsx, shared contracts) | Polls `/api/dispatch/pending` every ~30s. **While the review lane is non-empty it dispatches ONLY the review worker**; otherwise round-robins execution work across identities. Claims the item deterministically, launches one ephemeral worker container per run. Deploys are NOT dispatchable — the deploy lane belongs to the deploy-runner. |
-| **Deploy-runner** | `apps/deploy-runner` (tsx, shared contracts) | NO LLM. **Owns the deploy lane end-to-end**: platform self-deploy (thecollective repo), releases in `deploying`, and every-merge-ships site deploys (deployable + `deploy_port`) — build → up → HTTP-verify → done. There is no devops agent (removed). |
+| **Dispatcher** | `apps/workers` (tsx, shared contracts) | Polls `/api/dispatch/pending` every ~30s. **While the review lane is non-empty it dispatches ONLY the review worker**; otherwise round-robins execution work across identities. Claims the item deterministically, launches one ephemeral worker Job per run. Deploys are NOT dispatchable — Flux owns deployment. |
+| **Flux image automation** | `thecollective-gitops` | NO LLM. Forgejo CI builds/pushes every app image on merge to main; Flux `ImageRepository`/`ImagePolicy` pins the digest and reconciles the app `Deployment`. There is no deploy-runner (retired) and no host-port setting. |
 | **Worker entrypoint + pi bridge** | `apps/workers/agent-entrypoint.sh`, `integrations/pi` | Per-run container-local workspace: clones `WORKSPACE_REPO` clean at `/workspace/<repo>` (default branch), fetches the PR head for review runs, cwd inside the repo. Connects its own session, heartbeats, ends the session on every exit path (incl. SIGTERM/SIGINT from deploys), exports a trace per run. |
 | **Forgejo** | external | PRs, reviews, merges. Branch protection on `main`: PRs-only, `required_approvals = 1`, status check. |
 | **llama-swap** | external | Model endpoint routing per role (e.g. junior on its own endpoint). Registered in pi as a plain OpenAI-compatible provider via the bridge-written `~/.pi/agent/models.json` (reasoning-capable models, per-request 4k reasoning budget) — no provider extension. |
@@ -69,7 +69,7 @@ either not implemented or not enforced.
 6. **Devon/Junior** implements, commits, pushes, `open_pr(issueId)` → board advances to **review** with the PR back-link.
 7. **Dispatcher** (review hold-off) launches the **archi review worker** for an unreviewed PR — same workspace contract, PR head checked out. Already-approved PRs are never re-dispatched.
 8. **Archi** inspects the real code and submits `review_pr`:
-   - APPROVED → the **merge policy runs immediately** (open + approved + CI not failing) → merged → routed to **deploy** → the **deterministic deploy-runner** deploys (site container or platform self-deploy) → **done**. If CI is still running/failing at that instant, the API sweep re-checks every 60s and merges when green — no agent involved.
+   - APPROVED → the **merge policy runs immediately** (open + approved + CI not failing) → merged → **done**. Forgejo CI publishes the app image; Flux pins the digest and reconciles the Deployment. If CI is still running/failing at that instant, the API sweep re-checks every 60s and merges when green — no agent involved.
    - REQUEST_CHANGES → issue returns to **in_progress** with the review feedback attached as a note (open-PR back-link kept) → the **dev rework run** is dispatched (same issue, rework instruction, no duplicate PR allowed) → pushes fixes to the SAME branch → the PR updates → review re-runs. If the rejected work was **junior-written, it is deterministically re-assigned to the senior developer** (devon) for the rework.
 
 ### F2 — Bug report (support path)
@@ -83,7 +83,7 @@ Human posts in #support → supportbot triages → files an issue → same as F1
 - Review REQUEST_CHANGES loop → closed by the verdict advance (issue leaves review).
 
 ### F4 — Self-improvement
-Any agent may file issues about the platform itself. They flow through F1 and the deploy-runner rebuilds api/agents/dispatcher/deploy-runner from `origin/main` — the loop has shipped real fixes (fallback instructions, feature-request form, review body defaults).
+Any agent may file issues about the platform itself. They flow through F1; Forgejo CI builds the platform image from `main` and Flux reconciles api/agents/dispatcher — the loop has shipped real fixes (fallback instructions, feature-request form, review body defaults).
 
 ---
 

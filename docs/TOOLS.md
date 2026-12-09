@@ -31,8 +31,8 @@ Notes:
 - **The manager has NO `git.submit` and NO `issues.assign`** — implementation
   assignment is deterministic by `spec_rank` and merges are deterministic (the
   API merge sweep); there is no merge tool in any role's surface.
-- **`devops` and `team-lead` were removed** (2025-08): the deploy lane is owned
-  by the deterministic deploy-runner, and assignment is deterministic.
+- **`devops` and `team-lead` were removed** (2025-08): deploys are automatic
+  via Forgejo CI + Flux image automation, and assignment is deterministic.
 - `tasks.assign` (old team-lead capability) was removed — no tasks domain exists.
 
 ## Ideas & projects
@@ -169,8 +169,9 @@ Group an issue into a release (`releaseId` null removes it). *Requires `releases
 - `issueId`, `releaseId` (required)
 
 ### `trigger_deploy`
-Trigger the guarded deploy — readiness-enforced, moves the release to `deploying` for the
-deterministic deploy-runner. *Requires `releases.deploy`.*
+Trigger the guarded deploy — readiness-enforced, moves the release to `deploying`.
+Forgejo CI + Flux ship it; the release manager marks it `deployed` once that lands.
+*Requires `releases.deploy`.*
 - `releaseId` (number, required)
 
 ## Errors

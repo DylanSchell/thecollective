@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { openDb, type Db } from "./db.js";
-import { SCHEMA_SQL, MIGRATION_SQL } from "./schema.js";
+import { SCHEMA_SQL, MIGRATION_SQL, DROP_COLUMN_SQL } from "./schema.js";
 
 // Mirror apps/api/src/db.ts migrate(): create tables (idempotent), then apply
 // the best-effort column backfills, ignoring duplicate-column errors.
@@ -173,5 +173,27 @@ describe("sessions/issues query indexes (API event-loop hang regression)", () =>
     }
     const names = db.query<{ name: string }>("PRAGMA index_list('sessions')").map((r) => r.name);
     expect(names.filter((n) => n === "idx_sessions_started_at")).toHaveLength(1);
+  });
+});
+
+describe("projects host-port/env-var column retirement", () => {
+  it("drops deploy_port and env_vars while preserving other project data", () => {
+    const db = openDb(":memory:");
+    db.run(
+      "CREATE TABLE projects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', deployable INTEGER NOT NULL DEFAULT 1, deploy_port INTEGER, env_vars TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
+    );
+    db.run("INSERT INTO projects (name, deploy_port, env_vars, created_at, updated_at) VALUES ('Booker', 8088, '{\"PORT\":\"8088\"}', 1, 1)");
+    for (const sql of DROP_COLUMN_SQL) db.run(sql);
+    const cols = db.query<{ name: string }>("PRAGMA table_info('projects')").map((r) => r.name);
+    expect(cols).not.toContain("deploy_port");
+    expect(cols).not.toContain("env_vars");
+    expect(db.get<{ name: string }>("SELECT name FROM projects WHERE id = 1")?.name).toBe("Booker");
+  });
+
+  it("is idempotent when the columns are already gone", () => {
+    const db = migrate(openDb(":memory:"));
+    for (const sql of DROP_COLUMN_SQL) {
+      try { db.run(sql); } catch { /* already dropped */ }
+    }
   });
 });
