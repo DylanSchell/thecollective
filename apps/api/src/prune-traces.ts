@@ -4,14 +4,15 @@ import { pruneTraceFiles } from "./trace-migration.js";
 
 /**
  * CLI retention: delete trace files for ended sessions older than
- * TRACE_RETENTION_DAYS (default 30) and clear their DB flags. Manual only — no
- * automatic deletion. Run inside the API pod:
+ * TRACE_RETENTION_DAYS and clear their DB flags. Manual only — no automatic
+ * deletion, and pruning is DISABLED unless an operator explicitly sets
+ * TRACE_RETENTION_DAYS > 0. Run inside the API pod:
  *   kubectl exec -n thecollective <api-pod> -- \
- *     bun run --filter @collective/api trace:prune
+ *     TRACE_RETENTION_DAYS=30 bun run --filter @collective/api trace:prune
  *
- * TRACE_RETENTION_DAYS=0 disables pruning.
+ * No TRACE_RETENTION_DAYS (or 0) = no-op.
  */
-const days = Number(process.env.TRACE_RETENTION_DAYS ?? 30);
+const days = Number(process.env.TRACE_RETENTION_DAYS ?? 0);
 const traceDir = resolveTraceDir();
 console.log(`[trace-prune] traceDir=${traceDir} retentionDays=${days}`);
 if (days <= 0) {
