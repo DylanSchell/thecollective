@@ -400,23 +400,27 @@ export function getPendingWork(db: Db, role: Role, identity?: string): WorkItem[
       // Release manager pending work (Spec 06): group issues into draft releases,
       // promote releases whose issues are all done to 'ready', and trigger the
       // deploy of ready releases. Deploying releases past a timeout get flagged.
-      const drafts = listReleases(db, { status: "draft" }).map((r): WorkItem => ({
+      //
+      // Readiness is computed ONLY for draft releases (the only ones that can
+      // become ready) and ready releases are listed directly. The old code
+      // computed readiness for EVERY release twice — 269 releases × 516 issues
+      // made the dashboard's pending-work sweep block the API for ~70s.
+      const drafts = listReleases(db, { status: "draft" });
+      const draftItems = drafts.map((r): WorkItem => ({
         kind: "issue", id: r.id, title: "Release (draft): " + r.name,
         hint: "Draft release — group open issues into it (assign_issue_to_release) and set a name/description (update_release).",
       }));
-      const ready = listReleases(db).map((r) => ({ release: r, readiness: releaseReadiness(db, r.id) }))
-        .filter((x) => x.readiness.allDone && x.release.status === "draft")
+      const ready = drafts.map((r) => ({ release: r, readiness: releaseReadiness(db, r.id) }))
+        .filter((x) => x.readiness.allDone)
         .map((x): WorkItem => ({
           kind: "issue", id: x.release.id, title: "Release ready to ship: " + x.release.name,
           hint: "All " + x.readiness.done + " issue(s) are done — mark the release 'ready' (update_release) so it can be deployed.",
         }));
-      const deployable = listReleases(db).map((r) => ({ release: r, readiness: releaseReadiness(db, r.id) }))
-        .filter((x) => x.release.status === "ready")
-        .map((x): WorkItem => ({
-          kind: "issue", id: x.release.id, title: "Release ready to deploy: " + x.release.name,
-          hint: "Release is 'ready' — trigger the deploy (trigger_deploy) so the deterministic deploy-runner ships it.",
-        }));
-      return [...drafts, ...ready, ...deployable];
+      const deployable = listReleases(db, { status: "ready" }).map((r): WorkItem => ({
+        kind: "issue", id: r.id, title: "Release ready to deploy: " + r.name,
+        hint: "Release is 'ready' — trigger the deploy (trigger_deploy) so the deterministic deploy-runner ships it.",
+      }));
+      return [...draftItems, ...ready, ...deployable];
     }
     case "support": {
       // Triage queue: recent messages in the #support channel (human/agent reports).

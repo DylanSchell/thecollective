@@ -103,3 +103,50 @@ describe("issues.spec_branch / spec_file migration (issue #517)", () => {
     expect(row?.spec_file).toBeNull();
   });
 });
+
+describe("sessions/issues query indexes (API event-loop hang regression)", () => {
+  const sessionListSql =
+    "SELECT id, identity, role, status, started_at, ended_at, last_seen_at, last_activity_at, " +
+    "(trace IS NOT NULL AND trace != '') AS has_trace FROM sessions ORDER BY started_at DESC LIMIT ?";
+
+  it("creates the index set on a fresh DB", () => {
+    const db = migrate(openDb(":memory:"));
+    const names = db.query<{ name: string }>("PRAGMA index_list('sessions')").map((r) => r.name);
+    expect(names).toContain("idx_sessions_started_at");
+    expect(names).toContain("idx_sessions_token");
+    expect(names).toContain("idx_sessions_status");
+    expect(names).toContain("idx_sessions_identity_status");
+    const issueNames = db.query<{ name: string }>("PRAGMA index_list('issues')").map((r) => r.name);
+    expect(issueNames).toContain("idx_issues_status");
+    expect(issueNames).toContain("idx_issues_project");
+    expect(issueNames).toContain("idx_issues_release");
+  });
+
+  it("listSessions orders from the started_at index instead of a full scan + temp sort", () => {
+    const db = migrate(openDb(":memory:"));
+    const plan = db.query<{ detail: string }>("EXPLAIN QUERY PLAN " + sessionListSql, 30);
+    const text = plan.map((p) => p.detail).join(" | ");
+    expect(text).toContain("idx_sessions_started_at");
+    expect(text).not.toContain("TEMP B-TREE FOR ORDER BY");
+  });
+
+  it("setSessionTrace's UPDATE by token searches the token index instead of scanning", () => {
+    const db = migrate(openDb(":memory:"));
+    const plan = db.query<{ detail: string }>(
+      "EXPLAIN QUERY PLAN UPDATE sessions SET trace = ? WHERE token = ?",
+      "x",
+      "t",
+    );
+    const text = plan.map((p) => p.detail).join(" | ");
+    expect(text).toContain("idx_sessions_token");
+  });
+
+  it("is idempotent: re-applying the index statements twice never throws", () => {
+    const db = migrate(openDb(":memory:"));
+    for (const sql of MIGRATION_SQL) {
+      try { db.run(sql); } catch { /* already present */ }
+    }
+    const names = db.query<{ name: string }>("PRAGMA index_list('sessions')").map((r) => r.name);
+    expect(names.filter((n) => n === "idx_sessions_started_at")).toHaveLength(1);
+  });
+});

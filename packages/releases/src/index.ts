@@ -183,7 +183,11 @@ export async function releaseChangelogEntries(
 
 /** Issues grouped into a release. */
 export function releaseIssues(db: Db, id: number): ReturnType<typeof listIssues> {
-  return listIssues(db, {}).filter((i) => i.release_id === id);
+  // Query the release's rows directly (release_id index) instead of selecting
+  // every issue and filtering in JS. Readiness runs per release from the
+  // dashboard's pending-work sweep, so the old all-issues filter was O(releases
+  // × issues) and blocked the API for ~70s on the production board.
+  return listIssues(db, { releaseId: id });
 }
 
 export interface ReadinessOpts {

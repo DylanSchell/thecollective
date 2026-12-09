@@ -59,7 +59,7 @@ function getIssueRow(db: Db, id: number, opts: { includeDeleted?: boolean } = {}
 
 export function listIssues(
   db: Db,
-  opts?: { projectId?: number; assigneeId?: number; status?: string; priority?: string; label?: string; excludeDone?: boolean; includeDeleted?: boolean },
+  opts?: { projectId?: number; assigneeId?: number; status?: string; priority?: string; label?: string; releaseId?: number; excludeDone?: boolean; includeDeleted?: boolean },
 ): Issue[] {
   const where: string[] = [];
   const params: unknown[] = [];
@@ -69,6 +69,11 @@ export function listIssues(
   if (opts?.assigneeId != null) { where.push("assignee_id = ?"); params.push(opts.assigneeId); }
   if (opts?.status != null) { where.push("status = ?"); params.push(opts.status); }
   if (opts?.priority != null) { where.push("priority = ?"); params.push(opts.priority); }
+  // Release membership is a first-class filter (not an in-JS filter over every
+  // issue): readiness is computed per release, and the dashboard calls it for
+  // every release. Without this, each call selected ALL issues — 269 releases ×
+  // 516 issues made the dashboard scan ~138k full rows and block the API.
+  if (opts?.releaseId != null) { where.push("release_id = ?"); params.push(opts.releaseId); }
   if (opts?.label != null) { where.push("EXISTS (SELECT 1 FROM json_each(issues.labels) WHERE json_each.value = ?)"); params.push(opts.label); }
   // Context hygiene: when the caller did not ask for a specific column, skip
   // the done lane — a list that dumps every shipped issue (often dozens) is

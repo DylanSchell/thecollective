@@ -33,6 +33,20 @@ describe("releases", () => {
     expect(issues.every((i) => i.release_id === r.id)).toBe(true);
   });
 
+  it("releaseIssues returns only that release's issues (no cross-release leakage)", () => {
+    const db = seedDb();
+    const r1 = createRelease(db, { name: "v1" });
+    const r2 = createRelease(db, { name: "v2" });
+    const a = createIssue(db, { title: "A" });
+    const b = createIssue(db, { title: "B" });
+    const c = createIssue(db, { title: "C" });
+    setIssueRelease(db, a.id, r1.id);
+    setIssueRelease(db, b.id, r1.id);
+    setIssueRelease(db, c.id, r2.id);
+    expect(releaseIssues(db, r1.id).map((i) => i.id).sort((x, y) => x - y)).toEqual([a.id, b.id].sort((x, y) => x - y));
+    expect(releaseIssues(db, r2.id).map((i) => i.id)).toEqual([c.id]);
+  });
+
   it("computes readiness: not ready until every issue is done", () => {
     const db = seedDb();
     const r = createRelease(db, { name: "v1.1" });

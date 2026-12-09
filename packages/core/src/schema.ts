@@ -336,4 +336,25 @@ export const MIGRATION_SQL = [
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
+  // Performance: `sessions` is by far the largest table (each completed run
+  // stores its full pi trace body in `trace`). Without indexes, the dashboard's
+  // listSessions and every trace/touch update (`WHERE token=?`) do a full-table
+  // scan of the ~800MB production DB. Those queries are synchronous inside the
+  // single Bun event loop, so a dashboard refresh can block the API for tens of
+  // seconds and trip the k8s liveness probe (pod restart). The indexes cover
+  // integer/token/status columns only — they never copy the trace body — so
+  // creation is cheap even on an existing large DB. Idempotent, so re-applying
+  // on every boot is a no-op.
+  `CREATE INDEX IF NOT EXISTS idx_sessions_started_at ON sessions(started_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token)`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status)`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_identity_status ON sessions(identity, status)`,
+  // Same rationale for the board/dashboard hot paths: listIssues filters by
+  // status/project and the issues table carries full descriptions + specs.
+  `CREATE INDEX IF NOT EXISTS idx_issues_status ON issues(status)`,
+  `CREATE INDEX IF NOT EXISTS idx_issues_project ON issues(project_id)`,
+  // Release readiness asks for a release's issues per release; without this,
+  // releaseIssues selected the whole issues table and filtered in JS (O(releases
+  // × issues) on the dashboard pending-work sweep).
+  `CREATE INDEX IF NOT EXISTS idx_issues_release ON issues(release_id)`,
 ];
