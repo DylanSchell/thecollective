@@ -54,7 +54,13 @@ counts; the API inventory below is current as of that version:
 | PR ↔ issue | "closes #N" on merge | ✅ kills the issueId hack |
 | Hooks/events | 11 paths (repo/org hooks) | ✅ activity mirror via webhooks |
 | Org teams/members | 11 paths | ✅ agent identities as org members |
-| **Projects/kanban** | **0 paths** (UI-only; Gitea has 28, Forgejo dropped) | ❌ board stays local |
+| **Projects/kanban** | **0 paths** in v17.0.2 (UI-only; upstream Project API still unmerged) | ❌ board stays local |
+
+> The upstream Project API effort (forgejo/forgejo#5330; PRs !13714, !15145,
+> !15457) is still unmerged. v17.0.2 ships no project endpoints: direct calls to
+> `/api/v1/projects`, `/api/v1/repos/{owner}/{repo}/projects`,
+> `/api/v1/orgs/{org}/projects`, and `/api/v1/kanban` all return 404. The board
+> therefore remains a Collective-local derived view.
 
 ## Design
 
