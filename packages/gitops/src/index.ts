@@ -151,10 +151,6 @@ export function buildDockerWorkflow(image: string): string {
     `          context: .\n` +
     `          push: true\n` +
     `          tags: |\n` +
-    `            # Only the stable \`main\` tag (mutable, overwritten each build). No\n` +
-    `            # sha-<sha> tag — that accumulates an immutable image per build and\n` +
-    `            # clutters the registry. Flux image-automation tracks the \`main\`\n` +
-    `            # tag's digest to roll the Deployment.\n` +
     `            \${{ env.IMAGE }}:main\n`;
 }
 
