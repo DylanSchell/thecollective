@@ -104,6 +104,14 @@ describe("issues.spec_branch / spec_file migration (issue #517)", () => {
   });
 });
 
+describe("SQLite connection settings", () => {
+  it("sets a busy timeout so concurrent writers wait instead of crashing the API", () => {
+    const db = openDb(":memory:");
+    const timeout = db.get<{ timeout: number }>("PRAGMA busy_timeout")?.timeout ?? 0;
+    expect(timeout).toBeGreaterThan(0);
+  });
+});
+
 describe("sessions/issues query indexes (API event-loop hang regression)", () => {
   const sessionListSql =
     "SELECT id, identity, role, status, started_at, ended_at, last_seen_at, last_activity_at, " +
