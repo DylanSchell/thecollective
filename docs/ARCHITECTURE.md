@@ -82,10 +82,12 @@ role prompts, personas).
 
 ## Deployment
 
-The platform self-hosts with Docker: a single image (see `Dockerfile`) runs the API —
-which also serves the built web UI same-origin — and the continuous agent scheduler.
-See [docs/DEPLOYMENT.md](DEPLOYMENT.md). Agents may run in the compose stack or outside
-it (e.g. on the host, to reach a locally-hosted LLM); see [docs/LLM.md](LLM.md).
+The platform runs on k3s: a single image (see `Dockerfile`) runs the API — which
+also serves the built web UI same-origin — plus the agents and dispatcher
+Deployments, with ephemeral agent-worker Jobs. Flux deploys it from
+`thecollective-gitops`; see [docs/K8S_MIGRATION.md](K8S_MIGRATION.md). Agents may
+also run outside the cluster (e.g. on the host, to reach a locally-hosted LLM);
+see [docs/LLM.md](LLM.md).
 
 ## Security notes
 

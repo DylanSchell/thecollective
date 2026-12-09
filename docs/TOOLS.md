@@ -102,8 +102,8 @@ is deterministic by spec rank.*
 ## Git & pull requests
 
 The git tools use the configured git host (`GIT_HOST_*` env, see
-[docs/DEPLOYMENT.md](DEPLOYMENT.md)). They require the host to be configured; otherwise
-they return an error.
+[docs/K8S_MIGRATION.md](K8S_MIGRATION.md)). They require the host to be configured;
+otherwise they return an error.
 
 ### The agent workspace model
 

@@ -1,7 +1,10 @@
 # Migrating the Collective to the k3s cluster
 
-> Status: **in progress.** The image now **builds and pushes** to the Forgejo
-> registry from the home-network k3s cluster's Forgejo Actions runner. **All
+> Status: **complete (2026-12-09).** The image **builds and pushes** to the
+> Forgejo registry from the home-network k3s cluster's Forgejo Actions runner.
+> The docker-compose stack was retired: `docker-compose.yml`, `deploy/`, and
+> `collective.sh` were removed from this repo. This doc remains as the migration
+> record; current cluster manifests live in `thecollective-gitops`. **All
 > six collective apps are live on k8s** — built by CI, deployed by Flux from
 > `thecollective-gitops`, served at `*.schell.io` (aircade, public-marketing-site,
 > aipedia, news-researcher, booker, horse-tinder). **The platform `api` slice
@@ -86,11 +89,11 @@ required status check and no approvals.
 > non-author owner — e.g. `cluster` or an agent bot — since a PR author can't
 > approve their own PR.)
 
-## First bring-up: landmines to watch (from the compose stack)
+## First bring-up: landmines to watch (historical, from the retired compose stack)
 
-These are the things most likely to bite when we first run the image on k8s.
-Facts verified 2026-12-08 from `docker-compose.yml`, `packages/config/src/index.ts`,
-and the live OMV llama-swap aggregator.
+These were the things most likely to bite when the image first ran on k8s.
+Facts verified 2026-12-08 from the then-current `docker-compose.yml` (removed
+since), `packages/config/src/index.ts`, and the live OMV llama-swap aggregator.
 
 ### Container topology (4 services on k8s; deploy-runner is dropped)
 
@@ -370,8 +373,9 @@ topology table above). That's the design work, not a storage problem.
   k8s equivalent; replaced by the OMV aggregator URL.
 - `FORGEJO_TOKENS_FILE` per-identity token mount + `FG_TOKEN` injection —
   becomes a Secret per identity on k8s.
-- `GIT_HOST_BASE_URL: http://forgejo.schell.io:3001` — k8s should use
-  `https://forgejo.schell.io` (no port).
+- `GIT_HOST_BASE_URL: https://forgejo.schell.io` — Forgejo moved off plain
+  HTTP `:3001` to HTTPS on the default port; compose and k8s both use the
+  HTTPS base.
 - `COLLECTIVE_DEPLOY_DIR` host mount — **moot** (deploy-runner dropped; Flux
   owns the deploy lane).
 
@@ -528,6 +532,7 @@ rotates models). Deferred until the platform is running.
 
 ## Context
 
-This is part of transplanting the Collective (currently self-hosted via docker
-compose on the MacStudio) to the k3s cluster on the Turing Pi. See
-`docs/DEPLOYMENT.md` for the current compose-based deployment.
+This doc records transplanting the Collective from the MacStudio docker-compose
+stack to the k3s cluster on the Turing Pi. The compose stack is retired; current
+manifests live in `thecollective-gitops`, and this file remains the migration
+record.

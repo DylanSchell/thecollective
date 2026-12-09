@@ -1,16 +1,28 @@
 #!/bin/bash
 # ci-status.sh — Forgejo Actions runs + PR heads + commit statuses.
+#
+# Runs inside the thecollective-api pod (it carries GIT_HOST_TOKEN and bun).
+#
 # Usage: bash scripts/ci-status.sh [limit] [pr,...]
 #   limit  number of recent runs to show (default 5)
 #   pr,... comma-separated PR numbers to show heads for (default: 162 178 179 183)
 set -euo pipefail
-API=thecollective-api
+
+NS=thecollective
+KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config-k3s}"
 LIMIT="${1:-5}"
 PRS="${2:-162,178,179,183}"
-TOKEN=$(docker exec "$API" sh -c 'echo "$GIT_HOST_TOKEN"' 2>/dev/null || true)
+
+POD=$(kubectl --kubeconfig "$KUBECONFIG" -n "$NS" get pods -o name 2>/dev/null \
+  | grep thecollective-api | head -1 | sed 's|^pod/||')
+if [ -z "$POD" ]; then
+  echo "error: thecollective-api pod not found in namespace $NS" >&2
+  exit 2
+fi
+
 SCRIPT=$(cat <<EOF
 const api = (u) => {
-  const r = new Request('http://forgejo.schell.io:3001/api/v1' + u, { headers: { Authorization: 'token ' + process.env.GIT_HOST_TOKEN } });
+  const r = new Request('https://forgejo.schell.io/api/v1' + u, { headers: { Authorization: 'token ' + process.env.GIT_HOST_TOKEN } });
   return fetch(r).then((x) => x.json());
 };
 (async () => {
@@ -27,4 +39,5 @@ const api = (u) => {
 })();
 EOF
 )
-docker exec -e GIT_HOST_TOKEN="$TOKEN" "$API" node -e "$SCRIPT"
+
+kubectl --kubeconfig "$KUBECONFIG" -n "$NS" exec "$POD" -- bun -e "$SCRIPT"

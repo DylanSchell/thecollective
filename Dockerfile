@@ -3,8 +3,8 @@
 # Runs the API (which also serves the built web UI same-origin) via bun's native
 # TS execution, since the monorepo resolves @collective/* packages directly to
 # their TypeScript sources (no build step needed for module resolution). The
-# same image can run the agent scheduler by overriding the command (see
-# docker-compose.yml).
+# same image can run the agent scheduler by overriding the command (see the k8s
+# Deployment manifests in thecollective-gitops).
 #
 # Requires a writable volume for the SQLite DB (DSH_DB) and the GIT_HOST_* envs
 # for git-backed features. .dockerignore keeps node_modules/.env/data out.
@@ -25,29 +25,17 @@ RUN bun install --frozen-lockfile
 # Build the web UI (served same-origin by the API).
 RUN bun run --filter @collective/web build
 
-# docker CLI for the devops worker + dispatcher (talks to the HOST daemon through
-# the mounted second socket /var/run/docker-host.sock; the daemon never runs here).
-# This image is Debian trixie, which no longer ships the docker.io package, so the
-# official static docker client binary is used. The compose v2 plugin is added so
-# the dispatcher can run ephemeral workers via docker compose. git is required by
-# the agent worker bootstrap (apps/workers/agent-entrypoint.sh: per-identity
-# credentials, workspace clone, PR/rework checkout) — the old node:24-bookworm
-# base shipped git, oven/bun:1.4 does not. curl is needed for the pi binary
-# download below.
-ARG DOCKER_CLI_VERSION=28.5.0
+# Runtime tools: git is required by the agent worker bootstrap
+# (apps/workers/agent-entrypoint.sh: per-identity credentials, workspace clone,
+# PR/rework checkout); curl is used by the worker and the pi binary download
+# below. No docker CLI/compose: k8s dispatches workers as Jobs and Flux owns
+# deploys.
 RUN apt-get update && apt-get install -y --no-install-recommends git curl \
- && mkdir -p /usr/libexec/docker/cli-plugins \
- && curl -fsSL "https://download.docker.com/linux/static/stable/$(uname -m)/docker-${DOCKER_CLI_VERSION}.tgz" -o /tmp/docker.tgz \
- && tar -xzf /tmp/docker.tgz -C /usr/local/bin --strip-components=1 docker/docker \
- && curl -fsSL "https://github.com/docker/compose/releases/download/v2.24.7/docker-compose-linux-$(uname -m)" -o /usr/libexec/docker/cli-plugins/docker-compose \
- && chmod +x /usr/libexec/docker/cli-plugins/docker-compose \
- && docker --version \
- && docker compose version \
- && rm -rf /var/lib/apt/lists/* /tmp/docker.tgz
+ && rm -rf /var/lib/apt/lists/*
 
 # --- In-stack agent runtime (Spec 01/02): pi ---
-# The pi CLI is the hands-on agent harness for the agent-worker / devops-worker
-# services, installed as the standalone bun-compiled binary from the GitHub
+# The pi CLI is the hands-on agent harness for agent-worker Jobs, installed as
+# the standalone bun-compiled binary from the GitHub
 # release (no node in this image). The provider config is NOT baked here: the
 # bridge writes ~/.pi/agent/{models,settings}.json per run in worker containers
 # (PI_STACK_CONFIG=1), registering llama-swap as a plain OpenAI-compatible

@@ -30,37 +30,37 @@ self-deploy ships this branch.**
 
 ## ▶ Start here next session
 
-1. **Read this file**, then check the live state: `curl -s localhost:3000/api/issues | python3 -m json.tool | head` (or open http://localhost:3000).
-2. **Platform is healthy** — all containers Up, API :3000, sites marketing :8081 + aircade :8084 healthy, agent scheduler running. Verify:
+1. **Read this file**, then check the live state: `curl -s https://thecollective.schell.io/api/issues | python3 -m json.tool | head` (or open https://thecollective.schell.io).
+2. **Platform is healthy** — pods Running in namespace `thecollective`, API + web on `https://thecollective.schell.io`, sites on `*.schell.io`, agents/dispatcher Deployments running. Verify:
 ```bash
-docker ps | grep -E 'thecollective|marketing|aircade'
-curl -s -o /dev/null -w '%{http_code}\n' http://localhost:3000/api/issues
+kubectl --kubeconfig ~/.kube/config-k3s -n thecollective get pods
+curl -s -o /dev/null -w '%{http_code}\n' https://thecollective.schell.io/api/issues
 ```
-3. **In flight when this was written**: issue #47 (Enforce deploy-lane transitions deterministically) is in **review** — devon implemented it (likely a PR on Forgejo), manager/archi are running the review pipeline. Check the board + Forgejo PRs for its fate (merged → deploy lane → platform self-deploy ships it — that is the live test of the self-deploy loop).
-4. **Support queue**: Ada's support report (message #56, "management channel messages appearing…") still awaits triage — supportbot should have been dispatched to it (create issue + in-thread reply). If not, check the dispatcher log.
+3. **Board state is the source of truth** — check the live board and `/api/dashboard` rather than this old handoff's in-flight list.
 
 ## TL;DR — where we are
 
-- **The Collective platform is self-hosted in Docker**, fully operational, and now **deploys itself end-to-end** (issue #52 DONE): a deploy-lane item on the platform project triggers a deterministic self-deploy that builds from the Collective's OWN workspace checkout; the host launchd agent applies it.
+- **The Collective platform runs on k3s** in namespace `thecollective`, deployed by Flux from `thecollective-gitops`; the docker-compose/launchd/deploy-runner stack was retired.
 - **LLM churn fixed**: scheduler agents (managerbot/archi) skip with zero LLM calls when their queues are empty OR unchanged (fingerprint gate). SupportBot's self-reports no longer feed its own queue.
-- main = `227e201`, running image = `6f30b4a01802`, 121 unit tests green.
-- Board: 53 done, 1 review (#47), 4 todo (#44 #46 #21 #48 — all assigned to devon).
+- main = current `main`; `bun run test` (630 tests) green; image built by Forgejo Actions and rolled by Flux.
+- Board: query `https://thecollective.schell.io/api/board` for the current lanes.
 
 ## Repos / locations
 
-- Platform repo: `/Users/dylan/Developer/thecollective` (operator checkout, branch `main`, remote `http://forgejo.schell.io:3001/dylan/thecollective.git`).
+- Platform repo: `/Users/dylan/Developer/thecollective` (operator checkout, branch `main`, remote `https://forgejo.schell.io/thecollective/thecollective.git`).
 - **The Collective's own workspace checkout** (what self-improvement builds from): `/Users/dylan/Developer/thecollective/data/workspace/thecollective` (clean main; the deploy-runner ff-merges it to origin/main before building — NEVER the operator tree).
-- Forgejo: `forgejo.schell.io:3001` (ssh `mac-mini-desktop.local`). Agent tokens: `~/.collective/forgejo-agent-tokens.json` (keys: devon, archi, managerbot, supportbot, devopsbot, juniorbot). Admin API token: `GIT_HOST_TOKEN` in `.env` (user dylan, scopes all).
+- Forgejo: `forgejo.schell.io` (HTTPS, default port; ssh `mac-mini-desktop.local`). Agent tokens: `~/.collective/forgejo-agent-tokens.json` (keys: devon, archi, managerbot, supportbot, devopsbot, juniorbot). Admin API token: `GIT_HOST_TOKEN` in `.env` (user dylan, scopes all).
 - LLM: llama-swap on `host.docker.internal:8080` from containers (deepseek-v4-flash-0731); junior uses `http://192.168.178.197:8080` (mac-mini qwen36-35b).
 
 ## Deployment model (read this before touching deploys)
 
-- **launchd agent** `com.thecollective.deploy` (plist `~/Library/LaunchAgents/com.thecollective.deploy.plist`): KeepAlive, runs foreground `docker compose --profile deploy-runner up --abort-on-container-exit api agents dispatcher deploy-runner` from the operator checkout. Restarts the platform when the deploy-runner self-stops. Log: `/tmp/collective-deploy-launchd.log`. Kickstart: `launchctl kickstart -k gui/501/com.thecollective.deploy`.
-- **Self-deploy loop (proven end-to-end)**: platform deploy-lane issue → deploy-runner `deployPlatform()` → ff-merge origin/main into `/deploy/data/workspace/thecollective` → `compose build api` (host daemon via socket mount) → close issues (draft/ready releases → deployed; rolled_back left alone) → **self-stop** `docker stop thecollective-deploy-runner` → launchd restarts compose up → all containers recreated from the new image. Workspace is at `/deploy/data/workspace/thecollective` inside the container (operator tree is the `/deploy` mount).
-- **VERIFY, never rebuild-compare (PRs #238 #239)**: docker image IDs are nondeterministic across builds of identical source, so "api on freshly-built id" NEVER matches after a hand-off — a naive verify loop rebuilt + self-stopped every tick and took the whole platform down (observed 2026-08-28). The runner instead tracks the commit the current `thecollective:latest` tag was built from in `DEPLOY_DIR/data/.platform-built-sha` (written after every build): verify = marker == workspace HEAD AND api runs the current tag id. Rebuild ONLY when HEAD advanced past the marker, then write the marker and hand off. The runner NEVER runs compose up itself — a runner-side apply races the launchd compose for the same container_names (api recreate triggers launchd's `--abort-on-container-exit` mid-verify → orphaned Created containers, dead stack).
-- **Site convention** (aircade/marketing): image `thecollective/<repo>:local`, container `<repo>`, port from `projects.deploy_port`; verify via `http://host.docker.internal:<port>` (never 127.0.0.1 — container loopback bug, PR #94).
-- **Forgejo as Docker registry (verified working)**: plain-HTTP registry on `forgejo.schell.io:3001`; daemon.json has `insecure-registries: ["forgejo.schell.io:3001"]` (backup: `~/.docker/daemon.json.bak`). Pushed tags: `dylan/thecollective:api-0dbc61a`, `:api-c564ad9`. deploy-runner has an env-gated push (`REGISTRY_PUSH=1` + `REGISTRY_HOST/USER/TOKEN`) — **not enabled**; not needed for same-host (socket mount delivers images), useful for multi-host/durable artifacts.
-- **Image**: all platform services share ONE image `thecollective:latest` (api/agents/dispatcher/deploy-runner/agent-worker/devops-worker). Rebuild: `docker compose -p thecollective build api` then kickstart launchd (foreground compose up does NOT pick up image changes mid-run — this is why the self-stop exists).
+- **Platform runs on k3s** in namespace `thecollective`; manifests live in the separate `thecollective-gitops` repo and Flux owns the rollout. There is no docker-compose stack, launchd agent, or deploy-runner anymore.
+- **Image**: one image `forgejo.schell.io/thecollective/thecollective:main`, built by Forgejo Actions (`.forgejo/workflows/docker.yml`) and pinned by Flux ImagePolicy/ImageUpdateAutomation. API, agents, and dispatcher are Deployments; the dispatcher creates ephemeral agent-worker **Jobs** (no docker socket).
+- **API**: single replica, `strategy: Recreate` (RWO PVC `collective-data` mounted at `/data`), DB `/data/thecollective.db`, traces `/data/traces`, web UI served same-origin on port 3000.
+- **Git host**: `https://forgejo.schell.io` (HTTPS, default port). Per-identity tokens are individual Secrets `forgejo-token-<localpart>`; the API mounts them at `/etc/forgejo/tokens`, each worker receives only its own as `FG_TOKEN`.
+- **Deploy lane**: Flux-owned. Merge to `main` → CI builds/pushes the image → ImagePolicy resolves the new digest → ImageUpdateAutomation commits it to `thecollective-gitops` → kustomize applies → Deployment rolls. Releases no longer need the deterministic deploy-runner.
+- **Sites** (aircade, aipedia, booker, news-researcher, horse-tinder, public-marketing-site): each app has its own namespace/Deployment/Ingress in `thecollective-gitops`, served at `<app>.schell.io`.
+- **Forgejo registry**: HTTPS on `forgejo.schell.io` (default port); the old plain-HTTP `:3001` / insecure-registries entry is stale.
 
 ## LLM-churn fixes (this session, PRs #100 #101 — deployed)
 

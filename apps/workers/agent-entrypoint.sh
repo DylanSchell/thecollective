@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
 # In-stack agent entrypoint (Spec 01/02).
 #
-# Runs one standard pi cycle as <identity> inside an ephemeral container:
-#   docker compose run --rm agent-worker /app/apps/workers/agent-entrypoint.sh devon@thecollective.com
+# Runs one standard pi cycle as <identity> inside an ephemeral agent-worker Job
+# created by the k8s dispatcher.
 #
 # Responsibilities:
 #   1. Provision git credentials for the AGENT's Forgejo identity (per-identity
@@ -15,8 +15,8 @@
 # the FG_TOKEN env var, scoped per dispatched identity. A worker therefore cannot
 # read another identity's token and cannot impersonate them on git.
 #
-# Env (from compose): IDENTITY (or argv[1]), DSH_API, WORKSPACE_DIR, PI_*,
-# LLAMA_SWAP_URL, GIT_HOST_BASE_URL, FG_TOKEN, GIT_COMMITTER_NAME/EMAIL.
+# Env (from the dispatcher Job): IDENTITY (or argv[1]), DSH_API, WORKSPACE_DIR,
+# PI_*, LLAMA_SWAP_URL, GIT_HOST_BASE_URL, FG_TOKEN, GIT_COMMITTER_NAME/EMAIL.
 set -eu
 
 IDENTITY="${1:-${IDENTITY:?missing identity}}"
@@ -130,7 +130,7 @@ fi
 # API (falls back to a local rework-pr-<n> branch named from the PR ref).
 if [ -n "${REWORK_PR:-}" ] && [ -n "${WORKSPACE_DIR:-}" ] && [ -d "$WORKSPACE_DIR/.git" ] && [ -n "${TOKEN:-}" ] && [ -n "${GIT_HOST_BASE_URL:-}" ]; then
   REWORK_BRANCH=""
-  REWORK_HEAD_REF=$(curl -s -m 15 -H "Authorization: token $TOKEN" "${GIT_HOST_BASE_URL%/}/api/v1/repos/${WORKSPACE_REPO}/pulls/${REWORK_PR}" 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const p=JSON.parse(d);process.stdout.write(p.head?.ref||"")}catch{}})' 2>/dev/null || true)
+  REWORK_HEAD_REF=$(curl -s -m 15 -H "Authorization: token $TOKEN" "${GIT_HOST_BASE_URL%/}/api/v1/repos/${WORKSPACE_REPO}/pulls/${REWORK_PR}" 2>/dev/null | bun -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const p=JSON.parse(d);process.stdout.write(p.head?.ref||"")}catch{}})' 2>/dev/null || true)
   if [ -n "$REWORK_HEAD_REF" ] && [ "$REWORK_HEAD_REF" != "main" ]; then
     if git -C "$WORKSPACE_DIR" fetch -q origin "pull/${REWORK_PR}/head:refs/remotes/origin/${REWORK_HEAD_REF}" 2>/dev/null; then
       git -C "$WORKSPACE_DIR" checkout -q -f "$REWORK_HEAD_REF" 2>/dev/null && REWORK_BRANCH="$REWORK_HEAD_REF" && echo "[workspace] rework PR #${REWORK_PR} head branch '${REWORK_HEAD_REF}' checked out — push fixes to THIS branch, do NOT create a new PR" || true

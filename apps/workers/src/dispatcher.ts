@@ -103,8 +103,8 @@ async function deleteWorkerJob(name: string): Promise<boolean> {
 }
 
 /**
- * Build the agent-worker Job spec. Carries the full agent-worker env (the
- * compose agent-worker service block) plus the per-run overrides, and injects
+ * Build the agent-worker Job spec. Carries the full agent-worker env plus the
+ * per-run overrides, and injects
  * FG_TOKEN from the identity's own Secret (never a map, never another identity).
  */
 export function workerJobSpec(job: {

@@ -1,29 +1,40 @@
 #!/bin/bash
-# agent-health.sh — worker containers, agent sessions (heartbeats), trace freshness.
-# Usage: bash scripts/agent-health.sh
+# agent-health.sh — worker Jobs, active sessions, and trace freshness on k8s.
+#
+# Usage:
+#   bash scripts/agent-health.sh
 set -euo pipefail
-API=thecollective-api
-echo "=== worker containers ==="
-docker ps --format '{{.Names}} | {{.Status}}' | grep worker | head -6 || echo "(none)"
+
+NS=thecollective
+KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config-k3s}"
+API_URL="${API_URL:-https://thecollective.schell.io}"
+
+echo "=== worker pods ==="
+kubectl --kubeconfig "$KUBECONFIG" -n "$NS" get pods 2>/dev/null \
+  | grep agent-worker | head -6 || echo "(none)"
+
 echo "=== worker identities/tasks ==="
-for c in $(docker ps --format '{{.Names}}' | grep worker | head -4); do
-  ID=$(docker logs "$c" 2>&1 | grep -oE "identity: [a-z]+@" | head -1)
-  TASK=$(docker logs "$c" 2>&1 | grep -oE "(issue [0-9]+|review PR #[0-9]+|rework PR #[0-9]+)" | head -1)
-  echo "$c | $ID $TASK"
-done 2>/dev/null || true
-echo "=== sessions (heartbeats, ms ago) ==="
-SCRIPT=$(cat <<'EOF'
-const { DatabaseSync } = require('node:sqlite');
-const db = new DatabaseSync('/data/thecollective.db', { readOnly: true });
-const ss = db.prepare("SELECT identity, status, last_seen_at FROM sessions WHERE status='active' ORDER BY last_seen_at DESC LIMIT 6").all();
-for (const s of ss) console.log(String(s.identity||'').split('@')[0].padEnd(12), s.status, 'ms ago:', Math.round((Date.now()-s.last_seen_at)/1000));
-EOF
-)
-docker exec "$API" node -e "$SCRIPT" 2>/dev/null
-echo "=== newest traces (mtime) ==="
-W=$(docker ps --format '{{.Names}}' | grep worker | head -1)
-if [ -n "$W" ]; then
-  docker exec "$W" sh -c 'ls -la --time-style=+%H:%M /collective-traces/sessions/ 2>/dev/null | tail -4'
-else
-  echo "(no workers)"
-fi
+for p in $(kubectl --kubeconfig "$KUBECONFIG" -n "$NS" get pods -o name 2>/dev/null \
+  | grep agent-worker | head -4 | sed 's|^pod/||'); do
+  LOG=$(kubectl --kubeconfig "$KUBECONFIG" -n "$NS" logs "$p" 2>&1 || true)
+  ID=$(printf '%s\n' "$LOG" | grep -oE 'identity: [a-z]+@' | head -1)
+  TASK=$(printf '%s\n' "$LOG" \
+    | grep -oE '(issue [0-9]+|review PR #[0-9]+|rework PR #[0-9]+)' | head -1)
+  echo "$p | ${ID:-?} ${TASK:-?}"
+done
+
+echo "=== sessions (active, last_seen age) ==="
+curl -sS "$API_URL/api/sessions?active=1&limit=6" | python3 -c '
+import json, sys, time
+data = json.load(sys.stdin)
+if isinstance(data, dict):
+    data = data.get("sessions", [])
+for s in data:
+    age = round((time.time() * 1000 - (s.get("last_seen_at") or 0)) / 1000)
+    print(
+        str(s.get("identity", "")).split("@")[0].ljust(12),
+        str(s.get("status", "")).ljust(10),
+        "last_seen:", age, "s ago",
+        "trace:", s.get("has_trace")
+    )
+'

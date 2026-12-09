@@ -18,9 +18,6 @@
     "dev:web": "bun run --filter @collective/web dev",
     "dev:agents": "bun run --filter @collective/agents dev",
     "db:seed": "bun run --filter @collective/api seed",
-    "deploy:build": "docker compose build",
-    "deploy:up": "docker compose up -d",
-    "deploy:down": "docker compose down",
     "agent:pi": "bun run --filter @collective/pi-bridge agent",
     "agent:workspace": "bun run --filter @collective/pi-bridge agent",
     "test": "bun --no-env-file test"

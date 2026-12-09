@@ -12,7 +12,6 @@ import { readFileSync } from "node:fs";
 import { workerJobSpec, tokenSecretName } from "./src/dispatcher.js";
 
 const ROOT = join(__dirname, "..", "..");
-const COMPOSE = join(ROOT, "docker-compose.yml");
 const ENTRYPOINT = join(ROOT, "apps", "workers", "agent-entrypoint.sh");
 
 describe("issue #110 — workers hold exactly one token, their own (impersonation is structurally impossible)", () => {
@@ -50,19 +49,6 @@ describe("issue #110 — workers hold exactly one token, their own (impersonatio
     expect(json).not.toContain("tokens.json");
   });
 
-  it("compose: agent-worker does NOT mount or reference the all-identities tokens file", () => {
-    const yaml = readFileSync(COMPOSE, "utf8");
-    const block = serviceBlock(yaml, "agent-worker");
-    expect(block).not.toContain("/run/secrets/forgejo-tokens.json");
-    expect(block).not.toContain("FORGEJO_TOKENS_FILE");
-    expect(block).not.toContain("FORGEJO_TOKENS_HOST_FILE");
-  });
-
-  it("compose: the devops-worker service was removed (deploy lane owned by the deterministic deploy-runner)", () => {
-    const yaml = readFileSync(COMPOSE, "utf8");
-    expect(yaml).not.toMatch(/^  devops-worker:/m);
-  });
-
   it("entrypoint provisions git credentials from FG_TOKEN only — no tokens-file fallback exists", () => {
     const sh = readFileSync(ENTRYPOINT, "utf8");
     expect(sh).toContain("FG_TOKEN");
@@ -73,16 +59,3 @@ describe("issue #110 — workers hold exactly one token, their own (impersonatio
     expect(sh).not.toContain("readFileSync(process.env.FORGEJO_TOKENS_FILE");
   });
 });
-
-/** Extract one top-level compose service block (2-space-indent `name:` -> next). */
-function serviceBlock(yaml: string, name: string): string {
-  const start = yaml.indexOf(`  ${name}:`);
-  expect(start, `compose service '${name}' not found`).toBeGreaterThanOrEqual(0);
-  const lines = yaml.slice(start).split("\n");
-  const out: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (i > 0 && /^  [A-Za-z0-9_-]+:/.test(lines[i])) break; // next service at same indent
-    out.push(lines[i]);
-  }
-  return out.join("\n");
-}

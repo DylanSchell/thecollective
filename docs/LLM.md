@@ -39,10 +39,11 @@ export LLM_BASE_URL=http://localhost:8080/v1
 export LLM_MODEL=deepseek-v4-flash   # or any model id llama-swap serves
 ```
 
-### Local llama-swap from inside a Docker container
+### Local llama-swap from a container
 
-The `agents` service in `docker-compose.yml` maps `host.docker.internal` to the host,
-so it can reach a model running on the host:
+The agents runtime uses the endpoint in `LLM_BASE_URL`. On k8s the deployed
+value is `https://llama-swap.schell.io/v1`; from a host-local container that
+maps `host.docker.internal`, use that hostname instead:
 
 ```bash
 export LLM_BASE_URL=http://host.docker.internal:8080/v1
@@ -59,8 +60,8 @@ export LLM_MODEL=llama3.1
 ## Where it applies
 
 - **`apps/agents`** (continuous scheduler) and **`apps/harness`** read these env vars
-  when choosing the LLM provider. Set them in the shell, or in the repo `.env` for the
-  Docker stack (see [deploy/.env.example](../deploy/.env.example)).
+  when choosing the LLM provider. Set them in the shell for local runs; the k8s
+  Deployments set them in their manifests (`LLM_BASE_URL` / `LLM_MODEL`).
 - **`packages/agentkit`** — `OpenAICompatibleProvider` implements the resolution order
   above; `PiProvider` delegates to an OpenAI-compatible endpoint too.
 
