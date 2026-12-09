@@ -11,7 +11,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
-    "seed": "bun src/seed.ts"
+    "seed": "bun src/seed.ts",
+    "trace:migrate": "bun src/migrate-traces.ts",
+    "trace:prune": "bun src/prune-traces.ts"
   },
   "dependencies": {
     "@collective/core": "workspace:*",

@@ -88,7 +88,10 @@ export const SCHEMA_SQL = [
     ended_at INTEGER,
     last_seen_at INTEGER,
     last_activity_at INTEGER,
-    trace TEXT
+    trace TEXT,
+    -- True when a trace exists on the /data trace volume (see apps/api/src/trace-store.ts).
+    -- The legacy trace TEXT column stays as a read fallback until migrated.
+    has_trace INTEGER NOT NULL DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS activity (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -240,6 +243,10 @@ export const MIGRATION_SQL = [
   `ALTER TABLE issues ADD COLUMN release_id INTEGER`,
   `ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER`,
   `ALTER TABLE sessions ADD COLUMN trace TEXT`,
+  // Trace files moved off SQLite (see apps/api/src/trace-store.ts): the DB keeps
+  // only a boolean flag so listSessions can render the trace link without
+  // reading/checking 800MB of trace bodies or doing per-row filesystem checks.
+  `ALTER TABLE sessions ADD COLUMN has_trace INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE issues ADD COLUMN claimed_by TEXT`,
   `ALTER TABLE issues ADD COLUMN claimed_at INTEGER`,
   `ALTER TABLE issues ADD COLUMN pr_number INTEGER`,

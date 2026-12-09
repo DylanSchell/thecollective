@@ -1,10 +1,14 @@
 import { describe, it, expect } from "bun:test";
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { openDb, SCHEMA_SQL } from "@collective/core";
 import { createChannel } from "@collective/chat";
 import { createIssue, updateIssueStatus, subscribeBoard } from "@collective/issues";
 import { createProject } from "@collective/projects";
 import { createApp } from "./app.js";
 import { ensureAgentUsers } from "./agent-users.js";
+import { tracePath } from "./trace-store.js";
 
 /**
  * Integration test for the harness standard cycle against the real API app:
@@ -147,7 +151,8 @@ describe("harness standard cycle (integration)", () => {
 
   it("heartbeat stamps token activity; the live trace endpoint stores the rendered HTML without ending the session", async () => {
     const { db } = seedDb();
-    const { app } = createApp(db);
+    const traceDir = mkdtempSync(join(tmpdir(), "collective-api-trace-"));
+    const { app } = createApp(db, { traceDir });
     const s = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
 
     // 1. heartbeat with the session-file mtime (token activity)
@@ -159,10 +164,13 @@ describe("harness standard cycle (integration)", () => {
     // 2. live trace: stored, session stays ACTIVE, trace queryable
     const live = await req(app, "/api/agent/trace", { token: s.token, body: { trace: "<html>live</html>" } });
     expect(live.status).toBe(200);
-    const still = db.get<{ status: string; trace: string | null }>("SELECT status, trace FROM sessions WHERE token = ?", s.token)!;
+    const still = db.get<{ status: string; trace: string | null; has_trace: number }>("SELECT status, trace, has_trace FROM sessions WHERE token = ?", s.token)!;
     expect(still.status).toBe("active"); // not ended by the trace push
-    expect(still.trace).toContain("live");
-    const t = await (await req(app, "/api/sessions/" + db.get<{ id: number }>("SELECT id FROM sessions WHERE token = ?", s.token)!.id + "/trace")).json();
+    expect(still.trace).toBeNull(); // moved out of SQLite
+    expect(still.has_trace).toBe(1);
+    const sessionId = db.get<{ id: number }>("SELECT id FROM sessions WHERE token = ?", s.token)!.id;
+    expect(existsSync(tracePath(traceDir, sessionId))).toBe(true);
+    const t = await (await req(app, "/api/sessions/" + sessionId + "/trace")).json();
     expect(t.trace).toContain("live");
     expect(t.status).toBe("active");
   });
@@ -609,7 +617,8 @@ describe("harness standard cycle (integration)", () => {
 
   it("sessions store + serve a pi trace on completion (trace read API + no-trace state)", async () => {
     const { db } = seedDb();
-    const { app } = createApp(db, { git: null });
+    const traceDir = mkdtempSync(join(tmpdir(), "collective-api-trace-"));
+    const { app } = createApp(db, { git: null, traceDir });
 
     // connect a session and end it WITHOUT a trace -> no-trace state, no link
     const noTraceSession = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
@@ -629,11 +638,21 @@ describe("harness standard cycle (integration)", () => {
     const traced = await (await req(app, "/api/agent/session", { body: { identity: "devon@thecollective.com" } })).json();
     const traceHtml = "<html><body><h1>trace</h1></body></html>";
     await req(app, "/api/agent/session/end", { method: "POST", token: traced.token, body: { trace: traceHtml } });
-    const tracedRow = db.get<{ id: number }>("SELECT id FROM sessions WHERE token=?", traced.token)!;
+    const tracedRow = db.get<{ id: number; trace: string | null; has_trace: number }>("SELECT id, trace, has_trace FROM sessions WHERE token=?", traced.token)!;
+    expect(tracedRow.trace).toBeNull(); // disk is the source of truth
+    expect(tracedRow.has_trace).toBe(1);
+    expect(existsSync(tracePath(traceDir, tracedRow.id))).toBe(true);
     const traceRes = await (await req(app, `/api/sessions/${tracedRow.id}/trace`)).json();
     expect(traceRes.hasTrace).toBe(true);
     expect(traceRes.trace).toBe(traceHtml);
     expect(traceRes.sessionId).toBe(tracedRow.id);
+
+    // Legacy fallback: a pre-migration DB body with no file still serves.
+    const legacyId = db.run("INSERT INTO sessions (identity, role, status, started_at, trace) VALUES ('legacy@x.com','developer','ended',?,?)", Date.now(), "<html>legacy</html>").lastInsertRowid;
+    const legacyRes = await (await req(app, `/api/sessions/${legacyId}/trace`)).json();
+    expect(legacyRes.hasTrace).toBe(true);
+    expect(legacyRes.trace).toBe("<html>legacy</html>");
+    expect(existsSync(tracePath(traceDir, Number(legacyId)))).toBe(false);
 
     const list2 = await (await req(app, "/api/sessions")).json();
     const listed2 = list2.find((s: any) => s.id === tracedRow.id);

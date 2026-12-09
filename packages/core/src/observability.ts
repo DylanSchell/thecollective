@@ -114,7 +114,7 @@ export function listSessions(db: Db, limit = 30, activeOnly = false): SessionRow
   // flag telling the UI which completed sessions have a renderable trace.
   const cols =
     "SELECT id, identity, role, status, started_at, ended_at, last_seen_at, last_activity_at, " +
-    "(trace IS NOT NULL AND trace != '') AS has_trace FROM sessions";
+    "((trace IS NOT NULL AND trace != '') OR has_trace = 1) AS has_trace FROM sessions";
   return (db.query<SessionRow & { has_trace: number | boolean }>(
     activeOnly
       ? cols + " WHERE status='active' ORDER BY started_at DESC LIMIT ?"
@@ -123,9 +123,23 @@ export function listSessions(db: Db, limit = 30, activeOnly = false): SessionRow
   ) as unknown as SessionRow[]).map((s) => ({ ...s, has_trace: Boolean(s.has_trace) }));
 }
 
-/** Store (or clear) the recorded pi trace body for a session. */
+/** Store (or clear) the recorded pi trace body for a session (DB fallback). */
 export function setSessionTrace(db: Db, token: string, trace: string | null): void {
   db.run("UPDATE sessions SET trace = ? WHERE token = ?", trace, token);
+}
+
+/**
+ * Record that the session's trace now lives on disk. Clears the legacy DB body
+ * so the ~800MB `trace` column stops growing (the file is the source of truth;
+ * reads fall back to the DB only when the file is absent).
+ */
+export function setSessionTraceOnDisk(db: Db, token: string): void {
+  db.run("UPDATE sessions SET trace = NULL, has_trace = 1 WHERE token = ?", token);
+}
+
+/** Same as setSessionTraceOnDisk, addressed by session id (migration script). */
+export function setSessionTraceOnDiskById(db: Db, id: number): void {
+  db.run("UPDATE sessions SET trace = NULL, has_trace = 1 WHERE id = ?", id);
 }
 
 /** Read the recorded trace body for a session id (or null when none exists). */

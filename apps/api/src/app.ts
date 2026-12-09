@@ -16,7 +16,8 @@ import * as search from "@collective/search";
 import { gitHostFromEnv } from "@collective/gitproviders";
 import { gitOpsFromEnv, seedEmptyRepo, type GitWorkspace } from "@collective/gitops";
 import { roleSystemPrompt } from "@collective/agentkit";
-import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, setSessionActivity, endSessionsForIdentity, setSessionTrace, getSessionTrace, type ActivityActor } from "@collective/core";
+import { getCounts, listActivity, listSessions, listUsers, startSession, endSessionByToken, expireStaleSessions, logActivity, touchSession, setSessionActivity, endSessionsForIdentity, setSessionTrace, setSessionTraceOnDisk, getSessionTrace, type ActivityActor } from "@collective/core";
+import { readTraceFile, resolveTraceDir, writeTraceFile } from "./trace-store.js";
 import { AGENT_USERS } from "./agent-users.js";
 import { buildAgentHealth, type AgentHealthInput } from "./agent-health.js";
 import { endIdentitySessions, recordKill, recentlyKilled, pruneStaleKills, DEFAULT_KILL_COOLDOWN_MS } from "./agent-kill.js";
@@ -43,6 +44,24 @@ function normalizeEndpointKey(baseUrl: string): string {
   // Authority is everything up to the first path separator.
   return noProto.split("/")[0].toLowerCase();
 }
+
+/**
+ * Store a session trace on disk (disk is the source of truth) and clear the
+ * legacy DB body. If the file write fails, keep the DB fallback so a transient
+ * volume error never loses the trace. The session id is resolved from the
+ * bearer token; an invalid token is a no-op (same as the old UPDATE).
+ */
+async function persistSessionTrace(db: Db, traceDir: string, token: string, trace: string): Promise<void> {
+  const row = db.get<{ id: number }>("SELECT id FROM sessions WHERE token = ?", token);
+  if (!row) return;
+  try {
+    await writeTraceFile(traceDir, row.id, trace);
+    setSessionTraceOnDisk(db, token);
+  } catch (err) {
+    console.error("[trace] disk write failed; storing in DB:", err instanceof Error ? err.message : err);
+    setSessionTrace(db, token, trace);
+  }
+}
 import type { Db, Role } from "@collective/core";
 import { CreateChannelInput, CreateMessageInput, CreateIdeaInput, CreateProjectInput, CreateIssueInput, UpdateIssueInput, ReorderIssuesInput, UpdateProjectInput, CreateReleaseInput, UpdateReleaseInput, CreateRecurrenceInput, UpdateRecurrenceInput, CreateViewInput, UpdateViewInput, ImportIssuesInput, WatchInput } from "@collective/contracts";
 
@@ -64,8 +83,12 @@ export interface CollectiveApp { app: Hono; websocket: ReturnType<typeof createB
  * image came back up after the self-update hand-off (see STATE.md "API log marker").
  */
 export const BUILD_MARKER = "self-deploy-v3";
-export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: string | null; sessionTtlMs?: number; maxActivePerEndpoint?: number; maxAgentIdleMs?: number; workerStallMs?: number } = {}): CollectiveApp {
+export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: string | null; traceDir?: string; sessionTtlMs?: number; maxActivePerEndpoint?: number; maxAgentIdleMs?: number; workerStallMs?: number } = {}): CollectiveApp {
   const gitWorkspace = opts.git !== undefined ? opts.git : gitOpsFromEnv();
+  // Session traces live on the /data volume (apps/api/src/trace-store.ts), not
+  // in SQLite. resolveTraceDir derives /data/traces from DSH_DB in production;
+  // tests pass an explicit temp dir.
+  const traceDir = resolveTraceDir(opts.traceDir);
   const webDist = opts.webDist !== undefined ? opts.webDist : (process.env.WEB_DIST || null);
   const sessionTtlMs = opts.sessionTtlMs !== undefined ? opts.sessionTtlMs : Number(process.env.SESSION_TTL_MS || 24 * 3600 * 1000);
   // Concurrency model (Spec 05): ONE agent = ONE individual = one active
@@ -1316,7 +1339,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
     try {
       const body = (await c.req.json()) as { trace?: string | null };
       if (token && body && typeof body.trace === "string" && body.trace.length > 0) {
-        setSessionTrace(db, token, body.trace);
+        await persistSessionTrace(db, traceDir, token, body.trace);
       }
     } catch {
       return c.json({ error: "bad body" }, 400);
@@ -1394,7 +1417,7 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
       try {
         const body = (await c.req.json()) as { trace?: string | null };
         if (body && typeof body.trace === "string" && body.trace.length > 0) {
-          setSessionTrace(db, token, body.trace);
+          await persistSessionTrace(db, traceDir, token, body.trace);
         }
       } catch {
         // non-JSON or empty body (e.g. curl) — nothing to store
@@ -2141,13 +2164,20 @@ export function createApp(db: Db, opts: { git?: GitWorkspace | null; webDist?: s
   app.get("/api/sessions", (c) => c.json(listSessions(db, Number(c.req.query("limit") ?? 30), c.req.query("active") === "1")));
   // Read a completed session's recorded pi trace for rendering in the dashboard's
   // session audit section. Returns the trace HTML (or a clean no-trace state).
-  app.get("/api/sessions/:id/trace", (c) => {
+  app.get("/api/sessions/:id/trace", async (c) => {
     const id = Number(c.req.param("id"));
     const row = db.get<{ identity: string; role: string; status: string; started_at: number; ended_at: number | null }>(
       "SELECT identity, role, status, started_at, ended_at FROM sessions WHERE id = ?", id,
     );
     if (!row) return c.json({ error: "session not found" }, 404);
-    const trace = getSessionTrace(db, id);
+    // Disk first; the DB body is only the legacy fallback until migrated.
+    let trace: string | null = null;
+    try {
+      trace = await readTraceFile(traceDir, id);
+    } catch (err) {
+      console.error("[trace] disk read failed, falling back to DB:", err instanceof Error ? err.message : err);
+    }
+    if (trace === null) trace = getSessionTrace(db, id);
     return c.json({
       sessionId: id,
       identity: row.identity,

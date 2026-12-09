@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test";
 import { openDb, SCHEMA_SQL, type Db } from "@collective/core";
-import { startSession, endSessionByToken, listSessions, expireStaleSessions, logActivity, listActivity } from "./observability.js";
+import { startSession, endSessionByToken, listSessions, expireStaleSessions, logActivity, listActivity, setSessionTrace, setSessionTraceOnDisk, setSessionTraceOnDiskById, getSessionTrace } from "./observability.js";
 
 function seed(): Db {
   const db = openDb(":memory:");
@@ -17,6 +17,31 @@ describe("sessions", () => {
     const row = db.get<{ status: string; ended_at: number | null }>("SELECT status, ended_at FROM sessions WHERE id = ?", s.id)!;
     expect(row.status).toBe("ended");
     expect(row.ended_at).not.toBeNull();
+  });
+
+  it("has_trace reflects a DB fallback body and the disk flag", () => {
+    const db = seed();
+    const s = startSession(db, { identity: "devon@thecollective.com", role: "developer", token: "t1" });
+    const listed = () => listSessions(db, 10).find((x) => x.id === s.id)!;
+    expect(listed().has_trace).toBe(false);
+
+    setSessionTrace(db, "t1", "<html>legacy</html>");
+    expect(listed().has_trace).toBe(true);
+    expect(getSessionTrace(db, s.id)).toBe("<html>legacy</html>");
+
+    // Moving the body to disk clears the legacy blob but keeps the link flag.
+    setSessionTraceOnDisk(db, "t1");
+    expect(listed().has_trace).toBe(true);
+    expect(getSessionTrace(db, s.id)).toBeNull();
+  });
+
+  it("setSessionTraceOnDiskById is the migration path for completed sessions", () => {
+    const db = seed();
+    const s = startSession(db, { identity: "a@x.com", role: "developer", token: "t1" });
+    setSessionTrace(db, "t1", "<html>legacy</html>");
+    setSessionTraceOnDiskById(db, s.id);
+    expect(listSessions(db, 10).find((x) => x.id === s.id)?.has_trace).toBe(true);
+    expect(getSessionTrace(db, s.id)).toBeNull();
   });
 
   it("expireStaleSessions ends sessions older than the TTL only", () => {

@@ -107,7 +107,7 @@ describe("issues.spec_branch / spec_file migration (issue #517)", () => {
 describe("sessions/issues query indexes (API event-loop hang regression)", () => {
   const sessionListSql =
     "SELECT id, identity, role, status, started_at, ended_at, last_seen_at, last_activity_at, " +
-    "(trace IS NOT NULL AND trace != '') AS has_trace FROM sessions ORDER BY started_at DESC LIMIT ?";
+    "((trace IS NOT NULL AND trace != '') OR has_trace = 1) AS has_trace FROM sessions ORDER BY started_at DESC LIMIT ?";
 
   it("creates the index set on a fresh DB", () => {
     const db = migrate(openDb(":memory:"));
@@ -139,6 +139,23 @@ describe("sessions/issues query indexes (API event-loop hang regression)", () =>
     );
     const text = plan.map((p) => p.detail).join(" | ");
     expect(text).toContain("idx_sessions_token");
+  });
+
+  it("adds the has_trace flag for disk-stored traces and backfills old DBs", () => {
+    const db = migrate(openDb(":memory:"));
+    db.run("INSERT INTO sessions (identity, role, status, started_at) VALUES ('a','developer','ended',1)");
+    expect(db.get<{ has_trace: number }>("SELECT has_trace FROM sessions WHERE id = 1")?.has_trace).toBe(0);
+
+    // Pre-existing DB without the column: the ALTER backfill adds it defaulting to 0.
+    const old = openDb(":memory:");
+    old.run(
+      "CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, identity TEXT NOT NULL, role TEXT NOT NULL, token TEXT, status TEXT NOT NULL DEFAULT 'active', started_at INTEGER NOT NULL, ended_at INTEGER, last_seen_at INTEGER, last_activity_at INTEGER, trace TEXT)",
+    );
+    old.run("INSERT INTO sessions (identity, role, status, started_at) VALUES ('a','developer','ended',1)");
+    const alter = MIGRATION_SQL.find((s) => s.includes("ADD COLUMN has_trace"));
+    expect(alter).toBeDefined();
+    old.run(alter!);
+    expect(old.get<{ has_trace: number }>("SELECT has_trace FROM sessions WHERE id = 1")?.has_trace).toBe(0);
   });
 
   it("is idempotent: re-applying the index statements twice never throws", () => {
