@@ -56,7 +56,7 @@ the work that does not require deployment privileges.
 - `integrations/pi/src/agent.ts` (the wrapper) already supports the env knobs we need:
   `IDENTITY`, `WORKSPACE_DIR`, `DSH_API`, `PI_PROJECT_DIR`, `CONTEXT_MODE_PROJECT_DIR`,
   `PI_PROVIDER`, `PI_MODEL`, `PI_API_KEY`, `PI_APPROVE`.
-- Containers can already reach Forgejo directly (verified: `forgejo.schell.io:3001`
+- Containers can already reach Forgejo directly (verified: `https://forgejo.schell.io`
   answers from inside `thecollective-api`).
 
 ## Design

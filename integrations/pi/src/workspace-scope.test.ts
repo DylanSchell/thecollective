@@ -16,7 +16,7 @@ const issue = (id: number, status: string, assigneeId: number | null): Collectiv
 
 describe("workspace-scope", () => {
   it("extracts the repo name from git remote URLs", () => {
-    expect(repoNameFromRemote("http://forgejo.schell.io:3001/thecollective/public-marketing-site.git")).toBe("public-marketing-site");
+    expect(repoNameFromRemote("https://forgejo.schell.io/thecollective/public-marketing-site.git")).toBe("public-marketing-site");
     expect(repoNameFromRemote("git@host:thecollective/a-cli-for-the-collective.git")).toBe("a-cli-for-the-collective");
   });
 

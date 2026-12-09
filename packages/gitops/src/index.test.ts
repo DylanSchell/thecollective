@@ -66,7 +66,7 @@ describe("GitWorkspace", () => {
 describe("git host resolution resilience (issue #109: .env is gitignored, so the runner's workspace-compose apply leaves GIT_HOST_TOKEN empty)", () => {
   const env = {
     GIT_HOST_KIND: "forgejo",
-    GIT_HOST_BASE_URL: "http://forgejo.schell.io:3001",
+    GIT_HOST_BASE_URL: "https://forgejo.schell.io",
     GIT_HOST_DEFAULT_OWNER: "thecollective",
     GIT_HOST_TOKEN: "",
     COLLECTIVE_REPO_DIR: "/tmp/collective-gitops-test",

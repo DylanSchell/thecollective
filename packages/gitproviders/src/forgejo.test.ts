@@ -127,8 +127,8 @@ describe("ForgejoProvider PR methods", () => {
 });
 describe("ForgejoProvider.pushUrl", () => {
   it("embeds the token as the basic-auth username (token-as-username works on Forgejo) and keeps the host path", () => {
-    const p = new ForgejoProvider({ kind: "forgejo", token: "tok123", baseUrl: "http://forgejo.schell.io:3001" });
-    expect(p.pushUrl("thecollective", "aipedia")).toBe("http://tok123@forgejo.schell.io:3001/thecollective/aipedia.git");
+    const p = new ForgejoProvider({ kind: "forgejo", token: "tok123", baseUrl: "https://forgejo.schell.io" });
+    expect(p.pushUrl("thecollective", "aipedia")).toBe("https://tok123@forgejo.schell.io/thecollective/aipedia.git");
   });
 
   it("encodes token characters that would break a URL", () => {
