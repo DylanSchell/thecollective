@@ -36,23 +36,24 @@ second source of truth to keep in sync.
   gate — all things Forgejo cannot express — but drive them from canonical Forgejo
   state.
 
-## Evidence: what Forgejo 15.0.0 actually exposes
+## Evidence: what Forgejo 17.0.2 actually exposes
 
-Verified against the live instance (forgejo.schell.io:3001, v15.0.0) swagger
-(314 paths) and the upstream Gitea API:
+Re-verified against the live instance (https://forgejo.schell.io, v17.0.2) swagger
+(331 paths) on 2026-12-09. Path counts are swagger path counts, not endpoint
+counts; the API inventory below is current as of that version:
 
-| Concept | Forgejo API (v15.0.0) | Verdict |
+| Concept | Forgejo API (v17.0.2) | Verdict |
 |---|---|---|
-| Issues | 33 paths (search, CRUD, templates) | ✅ canonical home |
-| Labels | 8 paths (org + repo, issue labels) | ✅ priorities/labels move here |
+| Issues | 31 paths (search, CRUD, templates) | ✅ canonical home |
+| Labels | 6 paths (org + repo, issue labels) | ✅ priorities/labels move here |
 | Milestones | 2 paths (list/CRUD) | ✅ release grouping moves here |
 | Releases | 6 paths (tags + assets) | ✅ spec-06 releases map here |
-| Due dates | `/issues/{index}/deadline` | ✅ moves here |
-| Reviews | 8 paths (pulls/{index}/reviews) | ✅ already native |
-| CI status | `/commits/{ref}/statuses` | ✅ already native |
+| Due dates | `/issues/{index}/deadline` (1 path) | ✅ moves here |
+| Reviews | 6 paths (pulls/{index}/reviews) | ✅ already native |
+| CI status | `/commits/{ref}/statuses` (2 paths) | ✅ already native |
 | PR ↔ issue | "closes #N" on merge | ✅ kills the issueId hack |
 | Hooks/events | 11 paths (repo/org hooks) | ✅ activity mirror via webhooks |
-| Org teams/members | 6 paths | ✅ agent identities as org members |
+| Org teams/members | 11 paths | ✅ agent identities as org members |
 | **Projects/kanban** | **0 paths** (UI-only; Gitea has 28, Forgejo dropped) | ❌ board stays local |
 
 ## Design
